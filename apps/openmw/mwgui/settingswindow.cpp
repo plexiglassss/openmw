@@ -82,13 +82,15 @@ namespace
     constexpr std::array<std::string_view, 4> dialogueColourToggleSettings{
         "dialogue colouring", "dialogue use system colour", "dialogue classify narration", "journal colour narration"
     };
-    constexpr std::array<std::string_view, 8> dialogueColourSettings{ "color dialogue normal",
-        "color dialogue inventory", "color dialogue stat", "color dialogue narration", "color dialogue journal",
-        "color journal narration", "color dialogue topic", "color dialogue inventory removal" };
-    constexpr std::array<std::string_view, 8> dialogueColourSamples{ "#{OMWEngine:DialogueColourSampleNormal}",
+    constexpr std::array<std::string_view, 9> dialogueColourSettings{ "color dialogue normal",
+        "color dialogue inventory", "color dialogue stat", "color dialogue stat negative", "color dialogue narration",
+        "color dialogue journal", "color journal narration", "color dialogue topic",
+        "color dialogue inventory removal" };
+    constexpr std::array<std::string_view, 9> dialogueColourSamples{ "#{OMWEngine:DialogueColourSampleNormal}",
         "#{OMWEngine:DialogueColourSampleInventory}", "#{OMWEngine:DialogueColourSampleStat}",
-        "#{OMWEngine:DialogueColourSampleNarration}", "#{OMWEngine:DialogueColourSampleJournal}",
-        "#{OMWEngine:DialogueColourSampleJournalNarration}", "#{OMWEngine:DialogueColourSampleTopic}", "#{OMWEngine:DialogueColourSampleRemoval}" };
+        "#{OMWEngine:DialogueColourSampleStatNegative}", "#{OMWEngine:DialogueColourSampleNarration}",
+        "#{OMWEngine:DialogueColourSampleJournal}", "#{OMWEngine:DialogueColourSampleJournalNarration}",
+        "#{OMWEngine:DialogueColourSampleTopic}", "#{OMWEngine:DialogueColourSampleRemoval}" };
 
     std::array<Settings::SettingValue<bool>*, 8> tooltipToggleSettings()
     {
@@ -1033,7 +1035,8 @@ namespace MWGui
             mDialogueColourControls.mReset->setEnabled(!useTheme);
             // Journal text is previewed against paper, not the dark dialogue box.
             mDialogueColourControls.mPreviewBackground->setColour(
-                role == 5 ? MyGUI::Colour(0.87f, 0.83f, 0.69f) : MyGUI::Colour(0.06f, 0.06f, 0.06f));
+                dialogueColourSettings[role] == "color journal narration" ? MyGUI::Colour(0.87f, 0.83f, 0.69f)
+                                                                          : MyGUI::Colour(0.06f, 0.06f, 0.06f));
             mDialogueColourControls.mPreview->setCaptionWithReplacing(dialogueColourSamples[role]);
             mDialogueColourControls.mPreview->setTextColour(colour);
         }

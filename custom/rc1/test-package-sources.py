@@ -69,9 +69,15 @@ class PackageSources(unittest.TestCase):
         )]
         fixtures = {
             "components-tests.xml": [("LuaScriptsContainerTest", "RealTimersRemainLiveDuringIdleAndPausedSimulation"),
-                                     ("LuaScriptsContainerTest", "RealTimersRestoreRelativeDeadlinesAndRunWhilePaused")],
+                                     ("LuaScriptsContainerTest", "RealTimersRestoreRelativeDeadlinesAndRunWhilePaused"),
+                                     ("DialogueText", "NegativeChangesIncludeLossVerbsAndSignedDeltas"),
+                                     ("DialogueText", "ZeroDeltasShareThePositiveColourEvenWithMinusOrLossVerbs"),
+                                     ("DialogueText", "LossTargetsAtZeroRemainNegativeAndMixedTextKeepsEachDirection"),
+                                     ("SettingsValuesTest", "dialogueColoursRoundTripAllRolesWithoutChangingOtherInterfaceSettings"),
+                                     ("SettingsValuesTest", "resettingOneDialogueColourKeepsOtherColoursAndThemeChoice")],
             "openmw-tests.xml": [("LuaUiLayoutTest", "Rc1CursorsAndLegacyPointersPreservePrecedenceAndInheritance"),
                                  ("ModKeybindings", "RuntimeDiscoveryWritebackConflictSemanticsAndCaptureLifecycle"),
+                                 ("DialogueFormattingTest", "PositiveZeroAndNegativeStatNoticesUseSeparateColours"),
                                  *interactions],
             "lua-ui-legacy-tests.xml": interactions,
             "lua-ui-legacy-updates-tests.xml": interactions,
@@ -88,7 +94,9 @@ class PackageSources(unittest.TestCase):
             "MinimumSizeAppliesBeforeCenteringAndCustomHostsTrackProgrammaticResize",
             "ProductionLayoutPreservesStockHierarchyAndScriptsViewport",
             "CategorySelectionSurvivesResizeAndReleasesHiddenInputFocus",
-            "WrappedSectionsScrollOverBodyLabelsButtonsAndRevealFocusedControls")]
+            "WrappedSectionsScrollOverBodyLabelsButtonsAndRevealFocusedControls",
+            "NativeCustomFormsScrollThroughRealPointerWheelEvents",
+            "NestedScrollViewsKeepWheelOwnershipAndValueControlsKeepTheirPolicy")]
         for name, cases in fixtures.items():
             content = '<testsuites>' + ''.join(f'<testcase classname="{suite}" name="{case}" status="run" result="completed"/>' for suite, case in cases) + '</testsuites>'
             (self.root / name).write_text(content)

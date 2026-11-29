@@ -127,6 +127,9 @@ namespace MWGui
         controls.mContent = controls.mView->createWidget<MyGUI::Widget>(
             {}, { 0, 0, minimumWidth, 1 }, MyGUI::Align::Default);
         controls.mContent->setNeedMouseFocus(false);
+        // Blank space passes through to the scroll canvas, but its controls
+        // must still participate in pointer hit testing.
+        controls.mContent->setInheritsPick(true);
         const auto text = [&](std::string_view caption) {
             auto* widget = controls.mContent->createWidget<MyGUI::EditBox>("SandText", {}, MyGUI::Align::Default);
             widget->setEditStatic(true);

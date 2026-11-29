@@ -67,15 +67,29 @@ namespace MWGui
 
         void bindScrolling(MyGUI::Widget* widget)
         {
-            // Nested native/Lua views retain their own wheel and focus policies.
-            if (widget->castType<MyGUI::ScrollView>(false))
+            // These explicitly owned custom pages already contain native
+            // ScrollViews. Their canvas receives wheel input, but MyGUI does
+            // not bubble wheel events from the controls placed on it.
+            if (auto* view = widget->castType<MyGUI::ScrollView>(false))
+            {
+                for (auto* child : childrenOf(view->getClientWidget()))
+                    bindScrolling(child);
                 return;
+            }
             const auto* edit = widget->castType<MyGUI::EditBox>(false);
-            if (!widget->castType<MyGUI::ScrollBar>(false) && !widget->castType<MyGUI::ComboBox>(false)
-                && !widget->castType<MyGUI::ListBox>(false) && (!edit || edit->getEditStatic())
-                && widget->eventMouseWheel.empty())
+            // Native forms can already reveal focused controls. Keep that
+            // policy instead of adding an equivalent callback; optimized
+            // linkers can fold the functions to the same delegate address.
+            if (widget->eventKeySetFocus.empty())
+                widget->eventKeySetFocus += MyGUI::newDelegate(&revealSectionControl);
+            // Value controls and editable text retain their own wheel policy,
+            // including their internal widgets/popups. Do not scroll the page
+            // while changing a slider, choosing a list item or editing text.
+            if (widget->castType<MyGUI::ScrollBar>(false) || widget->castType<MyGUI::ComboBox>(false)
+                || widget->castType<MyGUI::ListBox>(false) || (edit && !edit->getEditStatic()))
+                return;
+            if (widget->eventMouseWheel.empty())
                 widget->eventMouseWheel += MyGUI::newDelegate(&scrollSection);
-            widget->eventKeySetFocus += MyGUI::newDelegate(&revealSectionControl);
             for (auto* child : childrenOf(widget))
                 bindScrolling(child);
         }
@@ -206,8 +220,7 @@ namespace MWGui
             child->attachToWidget(content);
             child->setCoord(coord);
         }
-        if (view)
-            bindScrolling(content);
+        bindScrolling(content);
         page.mSelector->addItem(translated(caption));
         page.mSections.push_back({ id, host, view, content, width, bottom });
         return content;

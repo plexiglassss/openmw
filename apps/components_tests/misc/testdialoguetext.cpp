@@ -109,14 +109,48 @@ namespace
 
     TEST(DialogueText, StatChangesRecogniseGainsLossesAndNumericalResults)
     {
-        for (std::string_view text : { "Your Strength has increased by 5.", "Strength +5", "Fatigue -10",
+        for (std::string_view text : { "Your Strength has increased by 5.", "Strength +5",
                  "Your Alchemy increased to 40.", "Your reputation has increased.",
                  "Your Health has been restored by 25 points.", "Your Magicka is now 105.",
                  "Your base Strength increased from 40 to 45.", "Your skill in Long Blade has increased by 2.",
                  "Your Mercantile skill has increased to 20.", "Your Strength attribute has increased by 1.",
-                 "Sneak decreased to 35.", "You gain 5 Strength.", "You have gained 2 points of Intelligence.",
-                 "You lost 5 points of Reputation.", "Your Personality has been reduced by 2.5." })
+                 "You gain 5 Strength.", "You have gained 2 points of Intelligence." })
             expectOnly(text, Category::Stat);
+        for (std::string_view text : { "Fatigue -10", "Sneak decreased to 35.", "You lost 5 points of Reputation.",
+                 "Your Personality has been reduced by 2.5." })
+            expectOnly(text, Category::StatNegative);
+    }
+
+    TEST(DialogueText, NegativeChangesIncludeLossVerbsAndSignedDeltas)
+    {
+        for (std::string_view text : { "Strength -1", "Fatigue - 10", "Fatigue \xe2\x88\x92 10", "Hand-to-hand -2",
+                 "Health damaged by 12.", "Magicka drained by 5.", "Your Strength has decreased.",
+                 "You have lost 2 points of Intelligence.", "Your Strength increased by -5.",
+                 "Strength \xe2\x88\x92"
+                 "0.5",
+                 "Strength increased by (-5).", "Strength increased by (\xe2\x88\x92 5)." })
+            expectOnly(text, Category::StatNegative);
+    }
+
+    TEST(DialogueText, ZeroDeltasShareThePositiveColourEvenWithMinusOrLossVerbs)
+    {
+        for (std::string_view text :
+            { "Strength +0", "Strength -0", "Fatigue - 0.00", "Strength \xe2\x88\x92 0.0", "Strength increased by 0.",
+                "Health decreased by 0 points.", "You lost 0 Reputation.", "You have gained 0 points of Intelligence.",
+                "Your Strength decreased by - 5.", "Your Strength increased from -5 to 0.", "Hand-to-hand +1",
+                "Your Magicka is now -5.", "Strength decreased by (0).", "Strength decreased by (-0.00)." })
+            expectOnly(text, Category::Stat);
+    }
+
+    TEST(DialogueText, LossTargetsAtZeroRemainNegativeAndMixedTextKeepsEachDirection)
+    {
+        for (std::string_view text :
+            { "Health decreased to 0.", "Fatigue reduced from 10 to 0.", "Your Strength decreased from 0 to -5." })
+            expectOnly(text, Category::StatNegative);
+        const std::string text = "Strength +0. Fatigue -5. Items added: a note.";
+        expectPart(text, "Strength +0.", Category::Stat);
+        expectPart(text, "Fatigue -5.", Category::StatNegative);
+        expectPart(text, "Items added: a note.", Category::Inventory);
     }
 
     TEST(DialogueText, OrdinaryDiscussionOfStatsKeepsDialogueColour)

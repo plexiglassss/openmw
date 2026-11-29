@@ -15,6 +15,7 @@ namespace Misc::DialogueText
         Narration,
         Journal,
         InventoryRemoval,
+        StatNegative,
         Count,
     };
 
