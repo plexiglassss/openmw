@@ -62,16 +62,24 @@ def require_rc1_cases(evidence_root):
             "ProductionLayoutPreservesStockHierarchyAndScriptsViewport",
             "CategorySelectionSurvivesResizeAndReleasesHiddenInputFocus",
             "WrappedSectionsScrollOverBodyLabelsButtonsAndRevealFocusedControls",
+            "NativeCustomFormsScrollThroughRealPointerWheelEvents",
+            "NestedScrollViewsKeepWheelOwnershipAndValueControlsKeepTheirPolicy",
         )
     }
     required = {
         "components-tests.xml": {
             ("LuaScriptsContainerTest", "RealTimersRemainLiveDuringIdleAndPausedSimulation"),
             ("LuaScriptsContainerTest", "RealTimersRestoreRelativeDeadlinesAndRunWhilePaused"),
+            ("DialogueText", "NegativeChangesIncludeLossVerbsAndSignedDeltas"),
+            ("DialogueText", "ZeroDeltasShareThePositiveColourEvenWithMinusOrLossVerbs"),
+            ("DialogueText", "LossTargetsAtZeroRemainNegativeAndMixedTextKeepsEachDirection"),
+            ("SettingsValuesTest", "dialogueColoursRoundTripAllRolesWithoutChangingOtherInterfaceSettings"),
+            ("SettingsValuesTest", "resettingOneDialogueColourKeepsOtherColoursAndThemeChoice"),
         } | slicing,
         "openmw-tests.xml": {
             ("LuaUiLayoutTest", "Rc1CursorsAndLegacyPointersPreservePrecedenceAndInheritance"),
             ("ModKeybindings", "RuntimeDiscoveryWritebackConflictSemanticsAndCaptureLifecycle"),
+            ("DialogueFormattingTest", "PositiveZeroAndNegativeStatNoticesUseSeparateColours"),
         } | interactions | categories,
     }
     for name in ("lua-ui-legacy-tests.xml", "lua-ui-legacy-updates-tests.xml", "combined-performance-off-tests.xml"):

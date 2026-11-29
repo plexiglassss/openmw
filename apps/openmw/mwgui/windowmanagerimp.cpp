@@ -858,14 +858,13 @@ namespace MWGui
             if (category == Misc::DialogueText::Category::Default)
             {
                 using Misc::DialogueText::Category;
-                for (const auto& [setting, candidate] : {
-                         std::pair{ "sJournalEntry", Category::Journal },
+                for (const auto& [setting, candidate] : { std::pair{ "sJournalEntry", Category::Journal },
                          std::pair{ "sNotifyMessage60", Category::Inventory },
                          std::pair{ "sNotifyMessage61", Category::Inventory },
                          std::pair{ "sNotifyMessage62", Category::InventoryRemoval },
                          std::pair{ "sNotifyMessage63", Category::InventoryRemoval },
                          std::pair{ "sNotifyMessage39", Category::Stat },
-                         std::pair{ "sNotifyMessage44", Category::Stat } })
+                         std::pair{ "sNotifyMessage44", Category::StatNegative } })
                 {
                     const auto* gmst = mStore->get<ESM::GameSetting>().search(setting);
                     if (gmst && gmst->mValue.getType() == ESM::VT_String

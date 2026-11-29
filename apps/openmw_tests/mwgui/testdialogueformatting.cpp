@@ -244,6 +244,29 @@ namespace MWGui
                 EXPECT_EQ(run.mColour, Settings::gui().mColorDialogueInventoryRemoval.get());
         }
 
+        TEST_F(DialogueFormattingTest, PositiveZeroAndNegativeStatNoticesUseSeparateColours)
+        {
+            for (std::string_view text : { "Strength +5", "Strength +0", "Strength -0", "Strength -5" })
+            {
+                const auto spans = Misc::DialogueText::classify(text, Misc::DialogueText::Context::Dialogue);
+                const auto book = render(text, spans, {}, getDialoguePalette(theme(), true));
+                ASSERT_FALSE(book->getTextRuns().empty());
+                const auto expected = text == "Strength -5" ? Settings::gui().mColorDialogueStatNegative.get()
+                                                            : Settings::gui().mColorDialogueStat.get();
+                for (const auto& run : book->getTextRuns())
+                    EXPECT_EQ(run.mColour, expected);
+            }
+            const std::string localized = "Votre compétence a diminué à 0.";
+            const auto book = render(
+                localized, { { 0, localized.size(), Category::StatNegative } }, {}, getDialoguePalette(theme(), true));
+            for (const auto& run : book->getTextRuns())
+                EXPECT_EQ(run.mColour, Settings::gui().mColorDialogueStatNegative.get());
+
+            Settings::gui().mDialogueColouring.set(false);
+            EXPECT_EQ(
+                getDialoguePalette(theme(), true).mText[static_cast<size_t>(Category::StatNegative)], theme().notify);
+        }
+
         TEST_F(DialogueFormattingTest, DisabledFeatureRestoresBothOriginalTextColours)
         {
             Settings::gui().mDialogueColouring.set(false);

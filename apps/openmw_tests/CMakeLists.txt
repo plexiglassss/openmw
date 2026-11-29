@@ -104,10 +104,12 @@ target_compile_definitions(openmw-tests
 # This target has no game/component-library dependency and is not installed.
 openmw_add_executable(openmw-controls-tests EXCLUDE_FROM_ALL
     controls-test-main.cpp
+    mwgui/testdialoguecolourcontrols.cpp
     mwgui/testmessagepositioncontrols.cpp
     mwgui/testtraveltooltipdata.cpp
     mwgui/testsmartmap.cpp
     ../openmw/mwgui/mapiconcontrols.cpp
+    ../openmw/mwgui/dialoguecolourcontrols.cpp
     ../openmw/mwgui/smartmapcontrols.cpp
     ../openmw/mwgui/settingscategories.cpp
     ../openmw/mwgui/messagepositioncontrols.cpp

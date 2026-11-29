@@ -1,14 +1,15 @@
-#include "apps/openmw/mwgui/messagepositioncontrols.hpp"
-#include "apps/openmw/mwgui/settingscategories.hpp"
+#include "apps/openmw/mwgui/dialoguecolourcontrols.hpp"
 #include "apps/openmw/mwgui/mapiconcontrols.hpp"
 #include "apps/openmw/mwgui/mapimagemarker.hpp"
+#include "apps/openmw/mwgui/messagepositioncontrols.hpp"
+#include "apps/openmw/mwgui/resourceskin.hpp"
+#include "apps/openmw/mwgui/settingscategories.hpp"
 #include "apps/openmw/mwgui/smartmapcontrols.hpp"
 #include "apps/openmw/mwgui/tooltipcontrols.hpp"
 #include "apps/openmw/mwgui/tooltipvisibility.hpp"
 #include "apps/openmw/mwgui/traveltooltipview.hpp"
 #include "components/mapmarkers/classification.hpp"
 #include "components/widgets/windowcaption.hpp"
-#include "apps/openmw/mwgui/resourceskin.hpp"
 
 #include <MyGUI_Button.h>
 #include <MyGUI_ComboBox.h>
@@ -19,19 +20,20 @@
 #include <MyGUI_FactoryManager.h>
 #include <MyGUI_FontManager.h>
 #include <MyGUI_Gui.h>
+#include <MyGUI_IRenderTarget.h>
 #include <MyGUI_ImageBox.h>
 #include <MyGUI_InputManager.h>
-#include <MyGUI_IRenderTarget.h>
 #include <MyGUI_LanguageManager.h>
 #include <MyGUI_LayerManager.h>
 #include <MyGUI_LogManager.h>
+#include <MyGUI_OverlappedLayer.h>
 #include <MyGUI_RenderManager.h>
 #include <MyGUI_ResourceManager.h>
 #include <MyGUI_ScrollBar.h>
 #include <MyGUI_ScrollView.h>
-#include <MyGUI_TextBox.h>
 #include <MyGUI_TabControl.h>
 #include <MyGUI_TabItem.h>
+#include <MyGUI_TextBox.h>
 #include <MyGUI_Window.h>
 
 #ifndef OPENMW_CONTROLS_STANDALONE
@@ -271,8 +273,10 @@ namespace MWGui
                     resources.getCategoryName());
                 MyGUI::FactoryManager::getInstance().registerFactory<Gui::WindowCaption>("Widget");
                 auto& layers = MyGUI::LayerManager::getInstance();
-                layers.createLayerAt("Settings", "OverlappedLayer", 0);
-                layers.createLayerAt("Popup", "OverlappedLayer", 1);
+                layers.createLayerAt("Settings", "OverlappedLayer", 0)
+                    ->castType<MyGUI::OverlappedLayer>()
+                    ->setPick(true);
+                layers.createLayerAt("Popup", "OverlappedLayer", 1)->castType<MyGUI::OverlappedLayer>()->setPick(true);
                 for (const auto* file : { "core.skin", "openmw_resources.xml", "openmw_text.skin.xml",
                          "openmw_windows.skin.xml", "openmw_button.skin.xml", "openmw_list.skin.xml",
                          "openmw_box.skin.xml", "openmw_scroll.skin.xml", "openmw_edit.skin.xml" })
@@ -1775,6 +1779,116 @@ namespace MWGui
             categories.layout();
             EXPECT_EQ(pick->getIndexSelected(), 1u);
             EXPECT_FALSE(ancestor<MyGUI::ScrollView>(field)->getParent()->getVisible());
+        }
+
+        TEST_F(SettingsCategoriesTest, NativeCustomFormsScrollThroughRealPointerWheelEvents)
+        {
+            createTabs();
+            page("Preferences");
+            auto dialogue = createDialogueColourControls(customPage("Dialogue"), "WheelDialogue");
+            auto messages = createMessagePositionControls(customPage("Messages"), "WheelMessages");
+            auto icons = createMapIconControls(customPage("MapIcons"), "WheelIcons");
+            auto map = createSmartMapControls(customPage("SmartMap"), "WheelMap");
+            auto tooltips = createTooltipControls(customPage("Tooltips"), "WheelTooltips");
+            SettingsCategories categories(mTabs);
+            mTabs->setIndexSelected(1);
+            auto* pick = selector(1);
+            auto& input = MyGUI::InputManager::getInstance();
+            int wheel = 0;
+            struct Form
+            {
+                MyGUI::ScrollView* view;
+                MyGUI::Widget* content;
+                MyGUI::Widget* label;
+                MyGUI::Widget* button;
+            };
+            const std::array<Form, 5> forms{ {
+                { dialogue.mView, dialogue.mContent, dialogue.mToggleLabels[0], dialogue.mToggles[0] },
+                { messages.mView, messages.mContent, messages.mPositionLabel, messages.mReset },
+                { icons.mView, icons.mContent, icons.mToggleLabels[0], icons.mToggles[0] },
+                { map.mView, map.mContent, map.mToggleLabels[0], map.mToggles[0] },
+                { tooltips.mView, tooltips.mContent, tooltips.mToggleLabels[0], tooltips.mToggles[0] },
+            } };
+            for (const MyGUI::IntSize size : { MyGUI::IntSize(640, 330), MyGUI::IntSize(460, 260) })
+            {
+                mTabs->setSize(size);
+                categories.layout();
+                layoutDialogueColourControls(dialogue);
+                layoutMessagePositionControls(messages);
+                layoutMapIconControls(icons);
+                layoutSmartMapControls(map);
+                layoutTooltipControls(tooltips);
+                for (size_t i = 0; i < forms.size(); ++i)
+                {
+                    SCOPED_TRACE(i);
+                    pick->setIndexSelected(i);
+                    pick->eventComboChangePosition(pick, i);
+                    const auto& form = forms[i];
+                    const int maximum = form.view->getCanvasSize().height - form.view->getViewCoord().height;
+                    ASSERT_GT(maximum, 0);
+                    for (auto* target : { form.content, form.label, form.button })
+                    {
+                        form.view->setViewOffset({ 0, 0 });
+                        const int top = target->getAbsoluteTop() - form.view->getClientWidget()->getAbsoluteTop();
+                        form.view->setViewOffset({ 0, -std::clamp(top - 30, 0, maximum) });
+                        const int x = target->getAbsoluteLeft() + 3;
+                        const int y = target->getAbsoluteTop() + 3;
+                        // MyGUI processes wheel on the existing focused widget:
+                        // establish pointer focus before changing its Z position.
+                        input.injectMouseMove(x, y, wheel);
+                        auto* focused = input.getMouseFocusWidget();
+                        ASSERT_NE(focused, nullptr);
+                        // A passive label can intentionally leave mouse focus
+                        // on its content parent; both must scroll this page.
+                        EXPECT_TRUE(focused == target
+                            || (!target->getNeedMouseFocus()
+                                && (focused == form.content || focused == form.view->getClientWidget())))
+                            << "target=" << target->getName() << " focused=" << focused->getName();
+                        const int before = form.view->getViewOffset().top;
+                        const int delta = before < 0 ? 120 : -120;
+                        wheel += delta;
+                        input.injectMouseMove(x, y, wheel);
+                        if (delta > 0)
+                            EXPECT_GT(form.view->getViewOffset().top, before);
+                        else
+                            EXPECT_LT(form.view->getViewOffset().top, before);
+                    }
+                    form.view->setViewOffset({ 0, 0 });
+                    form.content->_riseMouseWheel(120);
+                    EXPECT_EQ(form.view->getViewOffset().top, 0);
+                    form.view->setViewOffset({ 0, -maximum });
+                    form.content->_riseMouseWheel(-120);
+                    EXPECT_EQ(form.view->getViewOffset().top, -maximum);
+                }
+            }
+        }
+
+        TEST_F(SettingsCategoriesTest, NestedScrollViewsKeepWheelOwnershipAndValueControlsKeepTheirPolicy)
+        {
+            createTabs();
+            auto dialogue = createDialogueColourControls(customPage("Dialogue"), "WheelOwnership");
+            auto* nested = dialogue.mContent->createWidget<MyGUI::ScrollView>(
+                "MW_ScrollViewVH", { 4, 1200, 260, 100 }, MyGUI::Align::Default);
+            auto* button = nested->createWidget<MyGUI::Button>("MW_Button", { 4, 4, 200, 28 }, MyGUI::Align::Default);
+            nested->setCanvasAlign(MyGUI::Align::Left | MyGUI::Align::Top);
+            nested->setCanvasSize(260, 500);
+            SettingsCategories categories(mTabs);
+            mTabs->setSize(640, 280);
+            categories.layout();
+            layoutDialogueColourControls(dialogue);
+            dialogue.mView->setViewOffset({ 0, -40 });
+            const auto outer = dialogue.mView->getViewOffset();
+            button->_riseMouseWheel(-120);
+            EXPECT_LT(nested->getViewOffset().top, 0);
+            EXPECT_EQ(dialogue.mView->getViewOffset(), outer);
+
+            auto* slider = dialogue.mSliders[0];
+            slider->setScrollPosition(100);
+            slider->_riseMouseWheel(120);
+            EXPECT_NE(slider->getScrollPosition(), 100u);
+            EXPECT_EQ(dialogue.mView->getViewOffset(), outer);
+            EXPECT_TRUE(slider->eventMouseWheel.empty());
+            EXPECT_TRUE(dialogue.mRole->eventMouseWheel.empty());
         }
 
         TEST_F(SettingsCategoriesTest, WrappedSectionsScrollOverBodyLabelsButtonsAndRevealFocusedControls)

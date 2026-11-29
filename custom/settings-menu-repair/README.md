@@ -35,3 +35,24 @@ subtab, Language and the Scripts list/detail panel. Open Custom and visit each
 section, change a disposable option, close/reopen Options and restore the option.
 Check at normal UI scale and after resizing. If an older UI resource override
 provides an unmarked custom page, it is intentionally left in its original place.
+
+## Native page wheel repair (2026-11-29)
+
+The original grouping attached wheel forwarding only to newly wrapped Gameplay
+and Journal sections, and stopped at existing ScrollViews. Consequently Dialogue
+colours, Messages, Map icons and Tooltips received no forwarding from their
+passive child widgets. MyGUI does not bubble those wheel events automatically.
+Smart Map already had its own wheel delegates, but its mouse-transparent content
+container also excluded its controls from pointer hit testing. Setting
+`InheritsPick` keeps blank-space pass-through while allowing those child controls
+to receive mouse input.
+
+All explicitly owned Custom sections now bind their passive content and forward
+to the closest containing ScrollView. Nested views retain ownership. Sliders,
+dropdowns, lists and editable text keep their existing wheel handling, including
+their internal controls. Existing nonempty handlers are preserved.
+
+Regression tests drive actual MyGUI pointer movement followed by wheel input on
+all five native forms at two window sizes, and cover nested views, bounds, slider
+behaviour and the previously wrapped sections. These use real MyGUI widgets and
+input routing with substitute render/font services; they are not an in-game test.

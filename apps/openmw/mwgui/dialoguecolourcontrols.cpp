@@ -157,9 +157,10 @@ namespace MWGui
             "MW_ComboBox", {}, rowAlign, std::string(prefix) + "DialogueColourRole");
         controls.mRole->setComboModeDrop(true);
         for (std::string_view caption : { "#{OMWEngine:DialogueColourNormal}", "#{OMWEngine:DialogueColourInventory}",
-                 "#{OMWEngine:DialogueColourStat}", "#{OMWEngine:DialogueColourNarration}",
-                 "#{OMWEngine:DialogueColourJournal}", "#{OMWEngine:DialogueColourJournalNarration}",
-                 "#{OMWEngine:DialogueColourTopic}", "#{OMWEngine:DialogueColourRemoval}" })
+                 "#{OMWEngine:DialogueColourStat}", "#{OMWEngine:DialogueColourStatNegative}",
+                 "#{OMWEngine:DialogueColourNarration}", "#{OMWEngine:DialogueColourJournal}",
+                 "#{OMWEngine:DialogueColourJournalNarration}", "#{OMWEngine:DialogueColourTopic}",
+                 "#{OMWEngine:DialogueColourRemoval}" })
             controls.mRole->addItem(translated(caption));
         controls.mRole->setIndexSelected(0);
 

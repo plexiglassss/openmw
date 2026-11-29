@@ -35,6 +35,7 @@ namespace MWGui
             palette.mText[static_cast<size_t>(Category::Inventory)] = settings.mColorDialogueInventory;
             palette.mText[static_cast<size_t>(Category::InventoryRemoval)] = settings.mColorDialogueInventoryRemoval;
             palette.mText[static_cast<size_t>(Category::Stat)] = settings.mColorDialogueStat;
+            palette.mText[static_cast<size_t>(Category::StatNegative)] = settings.mColorDialogueStatNegative;
             palette.mText[static_cast<size_t>(Category::Narration)] = settings.mColorDialogueNarration;
             palette.mText[static_cast<size_t>(Category::Journal)] = settings.mColorDialogueJournal;
         }

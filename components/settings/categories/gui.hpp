@@ -52,6 +52,7 @@ namespace Settings
         SettingValue<MyGUI::Colour> mColorDialogueInventoryRemoval{ mIndex, "GUI", "color dialogue inventory removal" };
         SettingValue<MyGUI::Colour> mColorDialogueInventory{ mIndex, "GUI", "color dialogue inventory" };
         SettingValue<MyGUI::Colour> mColorDialogueStat{ mIndex, "GUI", "color dialogue stat" };
+        SettingValue<MyGUI::Colour> mColorDialogueStatNegative{ mIndex, "GUI", "color dialogue stat negative" };
         SettingValue<MyGUI::Colour> mColorDialogueNarration{ mIndex, "GUI", "color dialogue narration" };
         SettingValue<MyGUI::Colour> mColorDialogueJournal{ mIndex, "GUI", "color dialogue journal" };
         SettingValue<MyGUI::Colour> mColorJournalNarration{ mIndex, "GUI", "color journal narration" };

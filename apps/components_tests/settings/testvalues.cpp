@@ -173,6 +173,7 @@ namespace Settings
             EXPECT_TRUE(values.mGUI.mDialogueClassifyNarration.get());
             EXPECT_TRUE(values.mGUI.mJournalColourNarration.get());
             EXPECT_EQ(values.mGUI.mColorDialogueTopic.get(), MyGUI::Colour(0.55f, 0.85f, 0.85f));
+            EXPECT_EQ(values.mGUI.mColorDialogueStatNegative.get(), MyGUI::Colour(0.95f, 0.36f, 0.32f));
             const auto& journalNotice = values.mGUI.mColorDialogueJournal.get();
             EXPECT_FLOAT_EQ(journalNotice.red, journalNotice.green);
             EXPECT_FLOAT_EQ(journalNotice.green, journalNotice.blue);
@@ -182,11 +183,13 @@ namespace Settings
         TEST_F(SettingsValuesTest, dialogueColoursRoundTripAllRolesWithoutChangingOtherInterfaceSettings)
         {
             const auto path = TestingOpenMW::outputFilePath("dialogue-colour-settings.cfg");
-            const std::array<std::pair<std::string_view, MyGUI::Colour>, 7> colours{ {
+            const std::array<std::pair<std::string_view, MyGUI::Colour>, 9> colours{ {
                 { "color dialogue normal", MyGUI::Colour(37.f / 255.f, 121.f / 255.f, 231.f / 255.f) },
                 { "color dialogue topic", MyGUI::Colour(0.17f, 0.63f, 0.89f) },
                 { "color dialogue inventory", MyGUI::Colour(0.13f, 0.37f, 0.61f) },
                 { "color dialogue stat", MyGUI::Colour(0.71f, 0.19f, 0.83f) },
+                { "color dialogue stat negative", MyGUI::Colour(0.91f, 0.23f, 0.17f) },
+                { "color dialogue inventory removal", MyGUI::Colour(0.87f, 0.33f, 0.27f) },
                 { "color dialogue narration", MyGUI::Colour(0.21f, 0.51f, 0.81f) },
                 { "color dialogue journal", MyGUI::Colour(0.31f, 0.41f, 0.51f) },
                 { "color journal narration", MyGUI::Colour(0.11f, 0.22f, 0.33f) },
@@ -238,6 +241,7 @@ namespace Settings
             // default palette before reading the saved user settings.
             Values defaultValues(index);
             const auto defaultStatColour = defaultValues.mGUI.mColorDialogueStat.get();
+            const auto defaultNegativeStatColour = defaultValues.mGUI.mColorDialogueStatNegative.get();
             const auto defaultTopicColour = defaultValues.mGUI.mColorDialogueTopic.get();
             const MyGUI::Colour customNormal(0.123456f, 0.345678f, 0.567891f);
             const MyGUI::Colour customInventory(0.15f, 0.35f, 0.75f);
@@ -251,11 +255,21 @@ namespace Settings
             EXPECT_EQ(values.mGUI.mColorDialogueNormal.get(), customNormal);
             EXPECT_EQ(values.mGUI.mColorDialogueInventory.get(), customInventory);
             EXPECT_EQ(values.mGUI.mColorDialogueStat.get(), MyGUI::Colour(0.9f, 0.8f, 0.7f));
+            // A saved pre-split stat colour applies only to gains/zero; losses
+            // start red without migrating or overwriting the user's colour.
+            EXPECT_EQ(values.mGUI.mColorDialogueStatNegative.get(), defaultNegativeStatColour);
+            const MyGUI::Colour customNegative(0.8f, 0.2f, 0.1f);
+            values.mGUI.mColorDialogueStatNegative.set(customNegative);
             EXPECT_EQ(values.mGUI.mColorDialogueTopic.get(), customTopic);
             EXPECT_FALSE(values.mGUI.mDialogueUseSystemColour.get());
             values.mGUI.mColorDialogueStat.set(MyGUI::Colour::Black);
             index.get<MyGUI::Colour>("GUI", "color dialogue stat").reset();
             EXPECT_EQ(values.mGUI.mColorDialogueStat.get(), defaultStatColour);
+            EXPECT_EQ(values.mGUI.mColorDialogueStatNegative.get(), customNegative);
+            values.mGUI.mColorDialogueStat.set(MyGUI::Colour::White);
+            index.get<MyGUI::Colour>("GUI", "color dialogue stat negative").reset();
+            EXPECT_EQ(values.mGUI.mColorDialogueStatNegative.get(), defaultNegativeStatColour);
+            EXPECT_EQ(values.mGUI.mColorDialogueStat.get(), MyGUI::Colour::White);
             EXPECT_EQ(values.mGUI.mColorDialogueTopic.get(), customTopic);
             EXPECT_EQ(values.mGUI.mColorDialogueNormal.get(), customNormal);
             EXPECT_EQ(values.mGUI.mColorDialogueInventory.get(), customInventory);

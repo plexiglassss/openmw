@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <string>
 
 namespace Misc::DialogueText
@@ -97,6 +98,8 @@ namespace Misc::DialogueText
                 }
                 else if (space(text[i]) || std::string_view("+-.%,/()").find(text[i]) != std::string_view::npos)
                     ++i;
+                else if (text.substr(i).starts_with("\xe2\x88\x92")) // Unicode minus
+                    i += 3;
                 else
                 {
                     const std::size_t start = i;
@@ -114,7 +117,51 @@ namespace Misc::DialogueText
             return hasNumber;
         }
 
-        bool statNotice(std::string_view text)
+        Category statDelta(std::string_view change, bool decrease = false)
+        {
+            change = trim(change);
+            if (change.starts_with("by "))
+                change = trim(change.substr(3));
+            if (change.starts_with('('))
+            {
+                const auto end = change.find(')');
+                if (end != std::string_view::npos && change.substr(1, end - 1).find('(') == std::string_view::npos)
+                    change = trim(change.substr(1, end - 1));
+            }
+
+            // Inspect only an explicit delta. A target ("decreased to 0")
+            // or a starting value ("increased from -5 to 0") must not erase
+            // or reverse the direction expressed by the verb.
+            bool minus = false;
+            if (change.starts_with("\xe2\x88\x92"))
+            {
+                minus = true;
+                change.remove_prefix(3);
+            }
+            else if (!change.empty() && (change.front() == '-' || change.front() == '+'))
+            {
+                minus = change.front() == '-';
+                change.remove_prefix(1);
+            }
+            change = trim(change);
+            bool hasDigit = false;
+            bool nonzero = false;
+            for (char ch : change)
+            {
+                if (digit(ch))
+                {
+                    hasDigit = true;
+                    nonzero = nonzero || ch != '0';
+                }
+                else if (ch != '.' && ch != ',')
+                    break;
+            }
+            if (hasDigit)
+                decrease = nonzero && (decrease != minus);
+            return decrease ? Category::StatNegative : Category::Stat;
+        }
+
+        std::optional<Category> statNotice(std::string_view text)
         {
             std::string_view subject = text;
             if (subject.starts_with("your "))
@@ -138,21 +185,25 @@ namespace Misc::DialogueText
                         change = trim(change.substr(label.size()));
                 if (change.empty())
                     continue;
-                if ((change.front() == '+' || change.front() == '-') && numericChange(change))
-                    return true;
+                if ((change.front() == '+' || change.front() == '-' || change.starts_with("\xe2\x88\x92"))
+                    && numericChange(change))
+                    return statDelta(change);
                 for (std::string_view verb : { "has been increased", "has been decreased", "has been raised",
                          "has been reduced", "has been restored", "has increased", "has decreased", "has improved",
                          "was increased", "was decreased", "was restored", "increased", "decreased", "improved",
                          "raised", "reduced", "restored", "drained", "fortified", "damaged" })
                 {
+                    const bool decrease = hasAnyWord(verb, { "decreased", "reduced", "drained", "damaged" });
                     if (change == verb)
-                        return true;
+                        return statDelta({}, decrease);
                     if (change.starts_with(verb) && change.size() > verb.size() && space(change[verb.size()])
                         && numericChange(trim(change.substr(verb.size()))))
-                        return true;
+                        return statDelta(change.substr(verb.size()), decrease);
                 }
                 if (change.starts_with("is now ") && numericChange(change.substr(7)))
-                    return true;
+                    // An absolute result does not establish a loss. Retain
+                    // the existing colour unless the text states a delta.
+                    return Category::Stat;
             }
 
             for (std::string_view prefix : { "you gain ", "you gained ", "you have gained ", "you lose ",
@@ -166,10 +217,11 @@ namespace Misc::DialogueText
                     if (rest.size() > name.size() && rest.ends_with(name)
                         && space(rest[rest.size() - name.size() - 1])
                         && numericChange(rest.substr(0, rest.size() - name.size())))
-                        return true;
+                        return statDelta(
+                            rest.substr(0, rest.size() - name.size()), hasAnyWord(prefix, { "lose", "lost" }));
                 }
             }
-            return false;
+            return std::nullopt;
         }
 
         bool inventoryNotice(std::string_view text)
@@ -348,8 +400,8 @@ namespace Misc::DialogueText
                 return startsAny(text, { "item removed:", "items removed:" })
                         || text.ends_with("removed from your inventory")
                     ? Category::InventoryRemoval : Category::Inventory;
-            if (statNotice(text))
-                return Category::Stat;
+            if (const auto stat = statNotice(text))
+                return *stat;
             if (detectNarration
                 && (narration(original, text, context) || (stage && stageDirection(original, text, context))))
                 return Category::Narration;
