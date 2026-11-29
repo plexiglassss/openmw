@@ -1,0 +1,30 @@
+{
+  "openmw": {
+    "version": "2026-10-10",
+    "archive": "vcpkg-x64-windows-2022-2026-10-10.7z",
+    "manifest_url": "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/vcpkg-x64-windows-2022-2026-10-10-manifest.txt",
+    "release_url": "https://github.com/OpenMW/openmw-deps-build/releases/download/2026-10-10/vcpkg-x64-windows-2022-2026-10-10.7z",
+    "asset_url": "https://api.github.com/repos/OpenMW/openmw-deps-build/releases/assets/626672698",
+    "sha512": "6a56397eaad1e825732507069ca2e7c701ce3b2b685519ed29bd9fbb6d611c0bd09a032d870b204ee761b7a238d6421382440a435d77819b76252cf2cda8c49a"
+  },
+  "khronos": [
+    {
+      "repository": "Vulkan-Headers",
+      "version": "vulkan-sdk-1.3.290.0",
+      "commit": "b379292b2ab6df5771ba9870d53cf8b2c9295daf",
+      "url": "https://codeload.github.com/KhronosGroup/Vulkan-Headers/tar.gz/b379292b2ab6df5771ba9870d53cf8b2c9295daf",
+      "sha256": "2ad177c0e468ac2eb3db9b5be6b8a18a6730d339378ac670e5fbda3503ac7d64"
+    },
+    {
+      "repository": "Vulkan-Loader",
+      "version": "vulkan-sdk-1.3.290.0",
+      "commit": "40b8e6eeead809a62c708cb48fdd9f8f2eab3f15",
+      "url": "https://codeload.github.com/KhronosGroup/Vulkan-Loader/tar.gz/40b8e6eeead809a62c708cb48fdd9f8f2eab3f15",
+      "sha256": "00e49f74067e65f1de913c47964a9e110202453a9c209694194104f8c5417201"
+    }
+  ],
+  "vsg": {
+    "commit": "f0110c5fc83858d662101cdcb2018d38b43a1054",
+    "sha256": "9f606ccaacb136109a9b2205fcc932afe4761a70237f978a0b2cb9680187f60b"
+  }
+}

@@ -1,0 +1,155 @@
+name: Experimental Vulkan asset preview
+
+on:
+  push:
+    branches: [experimental/vulkan-renderer-20261129]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: experimental-vulkan-preview-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  LinuxRender:
+    if: github.ref == 'refs/heads/experimental/vulkan-renderer-20261129'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify isolation from the accepted cumulative engine
+        run: |
+          python3 custom/vulkan-preview/ci/check-scope.py --output preview-isolation.json
+          python3 custom/rc1/verify-source.py
+      - name: Install official Linux build and software Vulkan dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ python3 pkg-config libopenscenegraph-dev libbullet-dev libvulkan-dev glslang-tools mesa-vulkan-drivers vulkan-validationlayers vulkan-tools libxcb1-dev xvfb xauth
+      - name: Select lavapipe and record the actual Vulkan environment
+        run: |
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          paths = list(Path('/usr/share/vulkan/icd.d').glob('lvp*.json'))
+          if len(paths) != 1:
+              raise RuntimeError('Expected exactly one Mesa lavapipe ICD')
+          runtime = Path(os.environ['RUNNER_TEMP']) / 'vulkan-runtime'
+          runtime.mkdir(mode=0o700, exist_ok=True)
+          with open(os.environ['GITHUB_ENV'], 'a') as env:
+              print('VK_DRIVER_FILES=' + str(paths[0]), file=env)
+              print('VK_ICD_FILENAMES=' + str(paths[0]), file=env)
+              print('LIBGL_ALWAYS_SOFTWARE=1', file=env)
+              print('XDG_RUNTIME_DIR=' + str(runtime), file=env)
+          PY
+      - name: Configure and compile the separate preview
+        run: |
+          xvfb-run -a vulkaninfo --summary > vulkan-environment.txt
+          cmake -S custom/vulkan-preview -B preview-build -G Ninja -D CMAKE_BUILD_TYPE=Release -D BUILD_TESTING=ON -D PREVIEW_ENABLE_GPU_TESTS=ON
+          cmake --build preview-build --parallel 2
+      - name: Run actual parser and Vulkan pixel validation regressions
+        run: ctest --test-dir preview-build --output-on-failure --output-junit "$GITHUB_WORKSPACE/preview-build/linux-preview-tests.xml"
+      - name: Run a real validated Vulkan window and swapchain
+        run: |
+          set -euo pipefail
+          xvfb-run -a ./preview-build/openmw-vulkan-preview --data preview-build/gpu-fixtures/base --model meshes/fixture.nif --front --frames 3 --validate 2>&1 | tee preview-build/window-smoke.log
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path('preview-build/window-smoke.log').read_text()
+          assert 'Rendered Vulkan window frames: 3' in text, text
+          assert 'Validation errors: 0; warnings: 0' in text, text
+          PY
+      - name: Bind the rendered shaders to this exact source commit
+        run: python3 custom/vulkan-preview/ci/shaders.py record --build preview-build --stage preview-shaders
+      - uses: actions/upload-artifact@v6
+        with:
+          name: experimental-vulkan-shaders-${{ github.sha }}
+          path: preview-shaders/*
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: experimental-vulkan-linux-evidence-${{ github.sha }}
+          path: |
+            preview-isolation.json
+            rc1-source-manifest.json
+            vulkan-environment.txt
+            preview-build/linux-preview-tests.xml
+            preview-build/Testing/Temporary/LastTest.log
+            preview-build/cpu-fixtures/execution.json
+            preview-build/gpu-fixtures/execution.json
+            preview-build/gpu-fixtures/*.ppm
+            preview-build/window-smoke.log
+            preview-shaders/SHADERS.json
+          if-no-files-found: error
+
+  WindowsPreview:
+    if: github.ref == 'refs/heads/experimental/vulkan-renderer-20261129'
+    needs: LinuxRender
+    runs-on: windows-2022
+    timeout-minutes: 50
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - name: Verify the same engine isolation on Windows
+        run: python custom/vulkan-preview/ci/check-scope.py --output preview-isolation.json
+      - uses: actions/download-artifact@v5
+        with:
+          name: experimental-vulkan-shaders-${{ github.sha }}
+          path: preview-shaders
+      - name: Verify Linux shader identities before building
+        run: python custom/vulkan-preview/ci/shaders.py verify --stage preview-shaders
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/cache@v5
+        with:
+          path: preview-deps/downloads
+          key: vulkan-preview-source-deps-20261010-1.3.290-${{ hashFiles('custom/vulkan-preview/ci/dependency-lock.json') }}
+      - name: Build the pinned official Vulkan loader and verify existing engine dependencies
+        shell: pwsh
+        env:
+          OPENMW_RELEASE_TOKEN: ${{ github.token }}
+        run: ./custom/vulkan-preview/ci/windows-dependencies.ps1 -Root preview-deps
+      - name: Configure the separate preview with the Linux-validated SPIR-V
+        shell: pwsh
+        run: >
+          cmake -S custom/vulkan-preview -B preview-build -G Ninja
+          -D CMAKE_BUILD_TYPE=Release -D BUILD_TESTING=ON -D PREVIEW_ENABLE_GPU_TESTS=OFF
+          -D "CMAKE_TOOLCHAIN_FILE=$env:PREVIEW_VCPKG/scripts/buildsystems/vcpkg.cmake"
+          -D "CMAKE_PREFIX_PATH=$env:PREVIEW_VULKAN"
+          -D "Vulkan_INCLUDE_DIR=$env:PREVIEW_VULKAN/include"
+          -D "Vulkan_LIBRARY=$env:PREVIEW_VULKAN/lib/vulkan-1.lib"
+          -D "PREVIEW_PRECOMPILED_SHADER_DIR=${{ github.workspace }}/preview-shaders"
+          -D "CMAKE_CXX_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG"
+      - name: Compile the experimental Windows preview
+        run: cmake --build preview-build --parallel 2
+      - name: Stage portable runtimes and execute packaged parser tests
+        run: python custom/vulkan-preview/ci/package-windows.py --build preview-build --deps preview-deps --shaders preview-shaders --output preview-package
+      - uses: actions/upload-artifact@v6
+        with:
+          name: EXPERIMENTAL-openmw-vulkan-preview-windows-x64-${{ github.sha }}
+          path: preview-package/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: experimental-vulkan-windows-evidence-${{ github.sha }}
+          path: |
+            preview-isolation.json
+            preview-deps/dependency-receipt.json
+            preview-build/CMakeCache.txt
+            preview-build/packaged-cpu-fixtures/execution.json
+            preview-package/verification/*
+            preview-package/PREVIEW-PACKAGE-SHA256.json
+          if-no-files-found: error
