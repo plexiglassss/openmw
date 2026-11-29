@@ -1872,12 +1872,20 @@ namespace MWGui
             auto* button = nested->createWidget<MyGUI::Button>("MW_Button", { 4, 4, 200, 28 }, MyGUI::Align::Default);
             nested->setCanvasAlign(MyGUI::Align::Left | MyGUI::Align::Top);
             nested->setCanvasSize(260, 500);
+            auto* ownedFocus = dialogue.mContent->createWidget<MyGUI::Button>(
+                "MW_Button", { 4, 1100, 200, 28 }, MyGUI::Align::Default);
+            ownedFocus->eventKeySetFocus += MyGUI::newDelegate(+[](MyGUI::Widget* sender, MyGUI::Widget*) {
+                sender->setUserString("ExistingFocusPolicyCalled", "true");
+            });
             SettingsCategories categories(mTabs);
             mTabs->setSize(640, 280);
             categories.layout();
             layoutDialogueColourControls(dialogue);
             dialogue.mView->setViewOffset({ 0, -40 });
             const auto outer = dialogue.mView->getViewOffset();
+            MyGUI::InputManager::getInstance().setKeyFocusWidget(ownedFocus);
+            EXPECT_EQ(ownedFocus->getUserString("ExistingFocusPolicyCalled"), "true");
+            EXPECT_EQ(dialogue.mView->getViewOffset(), outer);
             button->_riseMouseWheel(-120);
             EXPECT_LT(nested->getViewOffset().top, 0);
             EXPECT_EQ(dialogue.mView->getViewOffset(), outer);

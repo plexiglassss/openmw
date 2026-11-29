@@ -77,7 +77,11 @@ namespace MWGui
                 return;
             }
             const auto* edit = widget->castType<MyGUI::EditBox>(false);
-            widget->eventKeySetFocus += MyGUI::newDelegate(&revealSectionControl);
+            // Native forms can already reveal focused controls. Keep that
+            // policy instead of adding an equivalent callback; optimized
+            // linkers can fold the functions to the same delegate address.
+            if (widget->eventKeySetFocus.empty())
+                widget->eventKeySetFocus += MyGUI::newDelegate(&revealSectionControl);
             // Value controls and editable text retain their own wheel policy,
             // including their internal widgets/popups. Do not scroll the page
             // while changing a slider, choosing a list item or editing text.
