@@ -6,6 +6,11 @@
 #include <string>
 #include <vector>
 #include <functional>
+#include <chrono>
+#include <deque>
+#include <set>
+
+#include "localmapextraction.hpp"
 
 #include <components/esm/refid.hpp>
 
@@ -54,9 +59,12 @@ namespace OMW
 
         void setLocalMap(MWRender::LocalMap* localMap) { mLocalMap = localMap; }
         void setFitLocalMaps(bool fit) { mFitLocalMaps = fit; }
+        void setAmbiguousInteriorStems(const std::set<std::string>& stems) { mAmbiguousInteriorStems = stems; }
 
         void extractWorldMap(int cellSize = 32, int borderWidth = 0, bool waterAlphaMode = true);
-        void extractLocalMaps(const std::vector<const MWWorld::CellStore*>& activeCells);
+        void extractLocalMaps(const std::vector<const MWWorld::CellStore*>& activeCells, std::uint64_t generation);
+        const LocalMapExtractionResult& getLocalMapExtractionResult() const { return mExtractionResult; }
+        void cancelLocalMaps();
         
         // Called every frame to process pending extractions
         void update();
@@ -70,8 +78,8 @@ namespace OMW
             const MWWorld::CellStore* cellStore;
             bool isExterior;
             std::filesystem::path outputPath;
-            int framesWaited;
-            std::function<void()> completionCallback;
+            std::string id;
+            std::chrono::steady_clock::time_point deadline;
         };
 
         std::filesystem::path mWorldMapOutputDir;
@@ -82,8 +90,9 @@ namespace OMW
         std::unique_ptr<MWRender::GlobalMap> mGlobalMap;
         MWRender::LocalMap* mLocalMap;
         
-        std::vector<PendingExtraction> mPendingExtractions;
-        int mFramesToWait;
+        std::deque<PendingExtraction> mPendingExtractions;
+        LocalMapExtractionResult mExtractionResult;
+        std::set<std::string> mAmbiguousInteriorStems;
         int mLocalMapSize;
         bool mFitLocalMaps;
         bool mInteriorDisableWater;
@@ -95,13 +104,15 @@ namespace OMW
         
         void startExtraction(const std::vector<const MWWorld::CellStore*>& activeCells);
         void processNextCell();
+        void finishCurrentCell(bool success, const std::string& message);
+        void finishExtraction();
         bool savePendingExtraction(const PendingExtraction& extraction);
         
         bool extractExteriorCell(const MWWorld::CellStore* cellStore, bool forceOverwrite);
         bool extractInteriorCell(const MWWorld::CellStore* cellStore, bool forceOverwrite);
-        void saveExteriorCellHeights(const MWWorld::CellStore* cellStore);
-        void saveInteriorCellTextures(const ESM::RefId& cellId, const std::string& cellName);
-        void saveInteriorMapInfo(const ESM::RefId& cellId, const std::string& lowerCaseId, 
+        bool saveExteriorCellHeights(const MWWorld::CellStore* cellStore, const std::filesystem::path& outputPath);
+        bool saveInteriorCellTextures(const ESM::RefId& cellId, const std::string& cellName);
+        bool saveInteriorMapInfo(const ESM::RefId& cellId, const std::filesystem::path& yamlPath,
                                  int segmentsX, int segmentsY, bool useAlpha);
     };
 }

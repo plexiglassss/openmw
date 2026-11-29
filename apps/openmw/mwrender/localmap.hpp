@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <string>
 #include <vector>
 
 #include <MyGUI_Types.h>
@@ -74,7 +75,7 @@ namespace MWRender
          * we do not render the same map more than once. Note, this cleanup is difficult to implement in an
          * automated fashion, since we can't alter the scene graph structure from within an update callback.
          */
-        void cleanupCameras();
+        void cleanupCameras(bool force = false);
 
         /**
          * Set the position & direction of the player, and returns the position in map space through the reference
@@ -111,6 +112,12 @@ namespace MWRender
         osg::Group* getRoot();
 
         MyGUI::IntRect getInteriorGrid() const;
+
+        bool isInteriorMapFor(const MWWorld::CellStore* cell) const
+        {
+            return mInterior && mInteriorMapValid && mInteriorMapCell == cell;
+        }
+        const std::string& getInteriorMapError() const { return mInteriorMapError; }
         
         /**
          * Enable/disable extraction mode. When enabled, cameras won't be automatically cleaned up
@@ -210,6 +217,8 @@ namespace MWRender
 
         void requestExteriorMap(const MWWorld::CellStore* cell, MapSegment& segment);
         void requestInteriorMap(const MWWorld::CellStore* cell);
+        void beginInteriorMap(const MWWorld::CellStore* cell);
+        void rejectInteriorMap(const std::string& reason);
 
         void setupRenderToTexture(
             int segmentX, int segmentY, float left, float top, const osg::Vec3d& upVector, float zmin, float zmax);
@@ -222,6 +231,10 @@ namespace MWRender
         osg::BoundingBox mBounds;
         osg::Vec2f mCenter;
         bool mInterior;
+        const MWWorld::CellStore* mInteriorMapCell = nullptr;
+        bool mInteriorMapValid = false;
+        std::string mInteriorMapError;
+        std::pair<int, int> mInteriorMapGrid{ 0, 0 };
         bool mExtractionMode = false;
         bool mWaterCulling = false;
 

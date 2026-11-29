@@ -3,9 +3,13 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <fstream>
 #include <iomanip>
 #include <map>
+#include <limits>
+#include <set>
+#include <stdexcept>
 #include <thread>
 
 #include <osg/ComputeBoundsVisitor>
@@ -376,298 +380,227 @@ namespace OMW
         Log(Debug::Info) << "Saved world map info: " << infoPath;
     }
 
-    void MapExtractor::extractLocalMaps(const std::vector<const MWWorld::CellStore*>& activeCells)
+    namespace
     {
-        Log(Debug::Info) << "Extracting active local maps...";
-
-        if (mLocalMapOutputDir.empty())
+        std::string extractionCellId(const MWWorld::CellStore* cellStore)
         {
-            Log(Debug::Warning) << "Local map output directory is not set, skipping local map extraction";
-            return;
+            if (!cellStore->isExterior())
+                return cellStore->getCell()->getId().serializeText();
+            return "(" + std::to_string(cellStore->getCell()->getGridX()) + ","
+                + std::to_string(cellStore->getCell()->getGridY()) + ")";
         }
 
-        // Create output directory if it doesn't exist
-        std::filesystem::create_directories(mLocalMapOutputDir);
-
-        const auto& launchParams = MWBase::Environment::get().getLaunchParameters();
-        auto dw = launchParams.find("interior-disable-water");
-        if (dw != launchParams.end() && !dw->second.empty())
+        bool readyImage(const osg::ref_ptr<osg::Image>& image)
         {
-            try
-            {
-                mInteriorDisableWater = dw->second == "true";
-            }
-            catch (const std::exception&)
-            {
-                mInteriorDisableWater = false;
-            }
+            return image && image->s() > 0 && image->t() > 0 && image->data() != nullptr;
         }
 
-        auto ao = launchParams.find("interior-alpha-option");
-        if (ao != launchParams.end() && !ao->second.empty())
+        struct StagedMapFiles
         {
-            try
+            std::filesystem::path image;
+            std::filesystem::path metadata;
+            ~StagedMapFiles()
             {
-                mInteriorAplhaOption = std::stoi(ao->second);
+                std::error_code ignored;
+                std::filesystem::remove(image, ignored);
+                std::filesystem::remove(metadata, ignored);
             }
-            catch (const std::exception&)
-            {
-                mInteriorAplhaOption = 2;
-            }
-            mInteriorAplhaOption = std::clamp(mInteriorAplhaOption, 0, 2);
-        }
-
-        // Configure water culling on the LocalMap for interior maps.
-        if (mLocalMap && mInteriorDisableWater)
-            mLocalMap->setInteriorWaterCulling(mInteriorDisableWater);
-
-        if (!mLocalMap)
-        {
-            Log(Debug::Error) << "Local map not initialized - cannot extract local maps";
-            return;
-        }
-
-        Log(Debug::Info) << "LocalMap instance is available, starting extraction";
-        
-        mFramesToWait = 5;
-        
-        startExtraction(activeCells);
+        };
     }
-    
+
+    void MapExtractor::extractLocalMaps(
+        const std::vector<const MWWorld::CellStore*>& activeCells, std::uint64_t generation)
+    {
+        mExtractionResult = { generation, false, {} };
+        mPendingExtractions.clear();
+        Log(Debug::Info) << "Extracting active local maps (generation " << generation << ")...";
+        try
+        {
+            if (mLocalMapOutputDir.empty())
+                throw std::runtime_error("Local map output directory is not set");
+            if (!mLocalMap)
+                throw std::runtime_error("Local map renderer is not initialized");
+            if (!LocalMapOutput::validDimensions(mLocalMapSize, mLocalMapSize))
+                throw std::runtime_error("Local map image size exceeds the safe image limit");
+            std::filesystem::create_directories(mLocalMapOutputDir);
+            const auto& params = MWBase::Environment::get().getLaunchParameters();
+            const auto water = params.find("interior-disable-water");
+            mInteriorDisableWater = water != params.end() && water->second == "true";
+            const auto alpha = params.find("interior-alpha-option");
+            if (alpha != params.end() && !alpha->second.empty())
+                mInteriorAplhaOption = std::clamp(std::stoi(alpha->second), 0, 2);
+            mLocalMap->setInteriorWaterCulling(mInteriorDisableWater);
+            startExtraction(activeCells);
+        }
+        catch (const std::exception& error)
+        {
+            Log(Debug::Error) << "Cannot start local map extraction: " << error.what();
+            mPendingExtractions.clear();
+            mExtractionResult.mCells.clear();
+            for (const auto* cell : activeCells)
+                mExtractionResult.mCells.push_back({ extractionCellId(cell), false, error.what() });
+            finishExtraction();
+        }
+    }
+
     void MapExtractor::startExtraction(const std::vector<const MWWorld::CellStore*>& activeCells)
     {
-        // Enable extraction mode to prevent automatic camera cleanup
+        mLocalMap->setExtractionMode(true);
+        const bool overwrite = MWBase::Environment::get().getWorld()->getOverwriteMaps();
+        for (const MWWorld::CellStore* cell : activeCells)
+        {
+            const std::string id = extractionCellId(cell);
+            const bool exterior = cell->isExterior();
+            const std::string stem = exterior ? id : LocalMapOutput::fileStem(id);
+            try
+            {
+                if (!exterior)
+                {
+                    const auto metadata = LocalMapOutput::interiorMetadata(mLocalMapOutputDir / (stem + ".yaml"));
+                    if ((metadata && !metadata->mId.empty() && metadata->mId != id)
+                        || (mAmbiguousInteriorStems.count(stem) && (!metadata || metadata->mId.empty())))
+                        throw std::runtime_error("Interior map filename is shared by multiple cell IDs; refusing ambiguous output");
+                }
+                const bool existing = exterior
+                    ? LocalMapOutput::pngDimensions(mLocalMapOutputDir / (stem + ".png")).has_value()
+                    : LocalMapOutput::completeInterior(mLocalMapOutputDir, stem, id);
+                if (!overwrite && existing)
+                {
+                    mExtractionResult.mCells.push_back({ id, true, "Existing complete map output" });
+                    continue;
+                }
+                mPendingExtractions.push_back(
+                    { cell, exterior, mLocalMapOutputDir / (stem + ".png"), id, {} });
+            }
+            catch (const std::exception& error)
+            {
+                mExtractionResult.mCells.push_back({ id, false, error.what() });
+                Log(Debug::Warning) << "Skipping local map " << id << ": " << error.what();
+            }
+        }
+        Log(Debug::Info) << "Queued " << mPendingExtractions.size() << " cells for extraction";
+        processNextCell();
+    }
+
+    void MapExtractor::finishCurrentCell(bool success, const std::string& message)
+    {
+        if (mPendingExtractions.empty())
+            return;
+        const std::string id = mPendingExtractions.front().id;
+        mPendingExtractions.pop_front();
+        mExtractionResult.mCells.push_back({ id, success, message });
+        Log(success ? Debug::Info : Debug::Warning) << "Local map " << id << ": " << message;
+        if (mLocalMap)
+            mLocalMap->cleanupCameras(true);
+    }
+
+    void MapExtractor::finishExtraction()
+    {
         if (mLocalMap)
         {
-            mLocalMap->setExtractionMode(true);
+            mLocalMap->cleanupCameras(true);
+            mLocalMap->setExtractionMode(false);
         }
-        
-        Log(Debug::Info) << "Processing " << activeCells.size() << " currently active cells...";
-
-        mPendingExtractions.clear();
-        
-        for (const MWWorld::CellStore* cellStore : activeCells)
-        {
-            if (cellStore->getCell()->isExterior())
-            {
-                int x = cellStore->getCell()->getGridX();
-                int y = cellStore->getCell()->getGridY();
-                
-                std::ostringstream filename;
-                filename << "(" << x << "," << y << ").png";
-                std::filesystem::path outputPath = mLocalMapOutputDir / filename.str();
-
-                // Check current overwrite flag from World (which checks LaunchParameters)
-                bool shouldOverwrite = MWBase::Environment::get().getWorld()->getOverwriteMaps();
-                if (!shouldOverwrite && std::filesystem::exists(outputPath))
-                {
-                    Log(Debug::Info) << "Skipping cell (" << x << "," << y << ") - file already exists";
-                    continue;
-                }
-                
-                PendingExtraction extraction;
-                extraction.cellStore = cellStore;
-                extraction.isExterior = true;
-                extraction.outputPath = outputPath;
-                extraction.framesWaited = 0;
-                mPendingExtractions.push_back(extraction);
-            }
-            else
-            {
-                ESM::RefId cellId = cellStore->getCell()->getId();
-                std::string cellName(cellStore->getCell()->getNameId());
-
-                std::string lowerCaseId = cellId.toDebugString();
-                std::transform(lowerCaseId.begin(), lowerCaseId.end(), lowerCaseId.begin(), ::tolower);
-
-                const std::string invalidChars = "/\\:*?\"<>|";
-                lowerCaseId.erase(std::remove_if(lowerCaseId.begin(), lowerCaseId.end(),
-                    [&invalidChars](char c) { return invalidChars.find(c) != std::string::npos; }),
-                    lowerCaseId.end()
-                );
-
-                if (lowerCaseId.empty())
-                {
-                    lowerCaseId = "_unnamed_cell_";
-                }
-
-                std::filesystem::path texturePath = mLocalMapOutputDir / (lowerCaseId + ".png");
-                std::filesystem::path yamlPath = mLocalMapOutputDir / (lowerCaseId + ".yaml");
-
-                // Check current overwrite flag from World (which checks LaunchParameters)
-                bool shouldOverwrite = MWBase::Environment::get().getWorld()->getOverwriteMaps();
-                if (!shouldOverwrite && std::filesystem::exists(yamlPath))
-                {
-                    Log(Debug::Info) << "Skipping interior cell: " << cellName << " - files already exist";
-                    continue;
-                }
-                
-                PendingExtraction extraction;
-                extraction.cellStore = cellStore;
-                extraction.isExterior = false;
-                extraction.outputPath = texturePath;
-                extraction.framesWaited = 0;
-                mPendingExtractions.push_back(extraction);
-            }
-        }
-        
-        if (!mPendingExtractions.empty())
-        {
-            Log(Debug::Info) << "Queued " << mPendingExtractions.size() << " cells for extraction";
-            processNextCell();
-        }
-        else
-        {
-            Log(Debug::Info) << "No cells to extract";
-            // Clean up any cameras that may have been created
-            if (mLocalMap)
-            {
-                mLocalMap->cleanupCameras();
-                mLocalMap->setExtractionMode(false);
-            }
-        }
+        mExtractionResult.mComplete = true;
+        Log(Debug::Info) << "Extraction of active local maps complete";
     }
-    
+
     void MapExtractor::update()
     {
         if (mPendingExtractions.empty())
             return;
-            
-        PendingExtraction& current = mPendingExtractions.front();
-        current.framesWaited++;
-        
-        // Wait for the required number of frames before checking
-        if (current.framesWaited >= mFramesToWait)
+        try
         {
-            // Check if the texture is ready before trying to save
-            bool textureReady = false;
-            
+            const PendingExtraction& current = mPendingExtractions.front();
+            bool ready = true;
             if (current.isExterior)
-            {
-                int x = current.cellStore->getCell()->getGridX();
-                int y = current.cellStore->getCell()->getGridY();
-                
-                // Check if the rendered image is ready
-                osg::ref_ptr<osg::Image> image = mLocalMap->getMapImage(x, y);
-                
-                if (image && image->s() > 0 && image->t() > 0 && image->data() != nullptr)
-                {
-                    textureReady = true;
-                }
-                else if (current.framesWaited <= 30)
-                {
-                    return;
-                }
-            }
+                ready = readyImage(mLocalMap->getMapImage(
+                    current.cellStore->getCell()->getGridX(), current.cellStore->getCell()->getGridY()));
             else
             {
-                // For interior cells, check if at least one segment has a valid rendered image
-                MyGUI::IntRect grid = mLocalMap->getInteriorGrid();
-                for (int x = grid.left; x < grid.right && !textureReady; ++x)
+                if (!mLocalMap->isInteriorMapFor(current.cellStore))
                 {
-                    for (int y = grid.top; y < grid.bottom && !textureReady; ++y)
-                    {
-                        osg::ref_ptr<osg::Image> image = mLocalMap->getMapImage(x, y);
-                        if (image && image->s() > 0 && image->t() > 0 && image->data() != nullptr)
-                        {
-                            textureReady = true;
-                        }
-                    }
+                    const std::string& error = mLocalMap->getInteriorMapError();
+                    throw std::runtime_error(error.empty() ? "Interior render no longer belongs to the requested cell" : error);
                 }
-                
-                
-                if (!textureReady && current.framesWaited <= 30)
-                {
-                    return;
-                }
+                const MyGUI::IntRect grid = mLocalMap->getInteriorGrid();
+                if (grid.right <= grid.left || grid.bottom <= grid.top)
+                    throw std::runtime_error("Interior renderer returned an empty map grid");
+                // Every tile must finish rendering; one ready tile is not a complete map.
+                for (int x = grid.left; x < grid.right && ready; ++x)
+                    for (int y = grid.top; y < grid.bottom && ready; ++y)
+                        ready = readyImage(mLocalMap->getMapImage(x, y));
             }
-            
-            if (textureReady)
+            if (ready)
             {
-                savePendingExtraction(current);
-                
-                mPendingExtractions.erase(mPendingExtractions.begin());
-                
-                // Clean up the camera for the current cell immediately after saving
-                // This prevents memory buildup when processing many cells
-                if (mLocalMap)
-                    mLocalMap->cleanupCameras();
-                
-                if (!mPendingExtractions.empty())
-                {
-                    processNextCell();
-                }
-                else
-                {
-                    // Disable extraction mode
-                    mLocalMap->setExtractionMode(false);
-                    Log(Debug::Info) << "Extraction of active local maps complete";
-                }
+                const bool saved = savePendingExtraction(current);
+                finishCurrentCell(saved, saved ? "Map output saved" : "Failed to save complete map output");
+                processNextCell();
             }
-            else if (current.framesWaited > 30)
+            else if (std::chrono::steady_clock::now() >= current.deadline)
             {
-                // If we've waited too long (30 frames = ~0.5 seconds at 60 fps), skip this cell
-                if (current.isExterior)
-                {
-                    int x = current.cellStore->getCell()->getGridX();
-                    int y = current.cellStore->getCell()->getGridY();
-                    Log(Debug::Warning) << "Timeout waiting for texture for cell (" << x << "," << y << "), skipping";
-                }
-                else
-                {
-                    std::string cellName(current.cellStore->getCell()->getNameId());
-                    Log(Debug::Warning) << "Timeout waiting for texture for interior cell: " << cellName << ", skipping";
-                }
-                
-                mPendingExtractions.erase(mPendingExtractions.begin());
-                
-                // Clean up cameras even after timeout
-                if (mLocalMap)
-                    mLocalMap->cleanupCameras();
-                
-                if (!mPendingExtractions.empty())
-                {
-                    processNextCell();
-                }
-                else
-                {
-                    // Disable extraction mode
-                    mLocalMap->setExtractionMode(false);
-                    Log(Debug::Info) << "Extraction of active local maps complete";
-                }
+                finishCurrentCell(false, "Timed out after 30 seconds waiting for all rendered map tiles");
+                processNextCell();
             }
-            // Otherwise keep waiting for the texture to be ready
+        }
+        catch (const std::exception& error)
+        {
+            finishCurrentCell(false, error.what());
+            processNextCell();
         }
     }
-    
+
     bool MapExtractor::isExtractionComplete() const
     {
-        return mPendingExtractions.empty();
+        return mExtractionResult.mComplete;
     }
-    
+
+    void MapExtractor::cancelLocalMaps()
+    {
+        while (!mPendingExtractions.empty())
+            finishCurrentCell(false, "Extraction cancelled because the world was cleared");
+        finishExtraction();
+    }
+
     void MapExtractor::processNextCell()
     {
-        if (mPendingExtractions.empty())
-            return;
-            
-        const PendingExtraction& extraction = mPendingExtractions.front();
-        
-        if (extraction.isExterior)
+        // Iterative failure handling keeps arbitrarily long bad-cell queues from
+        // consuming the call stack. Each cell records exactly one terminal result.
+        while (!mPendingExtractions.empty())
         {
-            int x = extraction.cellStore->getCell()->getGridX();
-            int y = extraction.cellStore->getCell()->getGridY();
-            mLocalMap->clearCellCache(x, y);
-            mLocalMap->requestMap(const_cast<MWWorld::CellStore*>(extraction.cellStore));
+            PendingExtraction& current = mPendingExtractions.front();
+            try
+            {
+                mLocalMap->cleanupCameras(true);
+                if (current.isExterior)
+                {
+                    mLocalMap->clearCellCache(
+                        current.cellStore->getCell()->getGridX(), current.cellStore->getCell()->getGridY());
+                    mLocalMap->requestMap(current.cellStore);
+                }
+                else
+                {
+                    if (mFitLocalMaps)
+                        mLocalMap->requestInteriorMapFitted(current.cellStore);
+                    else
+                        mLocalMap->requestMap(current.cellStore);
+                    if (!mLocalMap->isInteriorMapFor(current.cellStore))
+                    {
+                        const std::string& error = mLocalMap->getInteriorMapError();
+                        throw std::runtime_error(error.empty() ? "Interior bounds were rejected by the renderer" : error);
+                    }
+                }
+                current.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+                return;
+            }
+            catch (const std::exception& error)
+            {
+                finishCurrentCell(false, error.what());
+            }
         }
-        else
-        {
-            if (mFitLocalMaps)
-                mLocalMap->requestInteriorMapFitted(const_cast<MWWorld::CellStore*>(extraction.cellStore));
-            else
-                mLocalMap->requestMap(const_cast<MWWorld::CellStore*>(extraction.cellStore));
-        }
+        finishExtraction();
     }
-    
+
     bool MapExtractor::savePendingExtraction(const PendingExtraction& extraction)
     {
         // Get current overwrite flag from World (which checks LaunchParameters)
@@ -683,63 +616,55 @@ namespace OMW
         }
     }
 
-    bool MapExtractor::extractExteriorCell(const MWWorld::CellStore* cellStore, bool forceOverwrite)
+    bool MapExtractor::extractExteriorCell(const MWWorld::CellStore* cellStore, bool /*forceOverwrite*/)
     {
-        int x = cellStore->getCell()->getGridX();
-        int y = cellStore->getCell()->getGridY();
-
-        std::ostringstream filename;
-        filename << "(" << x << "," << y << ").png";
-        std::filesystem::path outputPath = mLocalMapOutputDir / filename.str();
-
+        const int x = cellStore->getCell()->getGridX();
+        const int y = cellStore->getCell()->getGridY();
+        const std::string stem = extractionCellId(cellStore);
         osg::ref_ptr<osg::Image> image = mLocalMap->getMapImage(x, y);
-        
-        if (!image)
-        {
-            Log(Debug::Warning) << "Texture for cell (" << x << "," << y << ") has no image data attached";
-            return false;
-        }
-
-        if (image->s() == 0 || image->t() == 0)
-        {
-            Log(Debug::Warning) << "Empty image for cell (" << x << "," << y << ") - size: " 
-                               << image->s() << "x" << image->t();
-            return false;
-        }
-
+        if (!readyImage(image))
+            throw std::runtime_error("Exterior render image is missing or empty");
+        if (!LocalMapOutput::validDimensions(image->s(), image->t())
+            || !LocalMapOutput::validDimensions(mLocalMapSize, mLocalMapSize))
+            throw std::runtime_error("Exterior map exceeds the safe image allocation limit");
         osg::ref_ptr<osg::Image> outputImage = new osg::Image(*image, osg::CopyOp::DEEP_COPY_ALL);
-        
         if (outputImage->s() != mLocalMapSize || outputImage->t() != mLocalMapSize)
-        {
             outputImage->scaleImage(mLocalMapSize, mLocalMapSize, 1);
-        }
-        if (osgDB::writeImageFile(*outputImage, outputPath.string()))
-        {
-            Log(Debug::Info) << "Successfully saved local map for cell (" << x << "," << y << ") to " << outputPath;
-            saveExteriorCellHeights(cellStore);
-            return true;
-        }
-        else
-        {
-            Log(Debug::Warning) << "Failed to write texture for cell (" << x << "," << y << ") to " << outputPath;
-            return false;
-        }
+        const std::filesystem::path staging = mLocalMapOutputDir / ".awm-staging";
+        std::filesystem::create_directories(staging);
+        StagedMapFiles staged{ staging / (stem + ".png"), staging / (stem + ".heights") };
+        std::filesystem::remove(staged.image);
+        std::filesystem::remove(staged.metadata);
+        if (!osgDB::writeImageFile(*outputImage, staged.image.string()))
+            throw std::runtime_error("Image writer failed for exterior map " + stem);
+        if (!LocalMapOutput::pngDimensions(staged.image))
+            throw std::runtime_error("Exterior image writer produced incomplete PNG output");
+        if (!saveExteriorCellHeights(cellStore, staged.metadata))
+            throw std::runtime_error("Failed to save exterior height data for " + stem);
+        // Publish the PNG last, after any requested auxiliary output. A failed
+        // overwrite must not leave an old PNG acting as a completion marker.
+        std::filesystem::remove(mLocalMapOutputDir / (stem + ".png"));
+        if (std::filesystem::exists(staged.metadata))
+            LocalMapOutput::replaceFile(staged.metadata, mLocalMapOutputDir / (stem + ".heights"));
+        LocalMapOutput::replaceFile(staged.image, mLocalMapOutputDir / (stem + ".png"));
+        return true;
     }
 
-    void MapExtractor::saveExteriorCellHeights(const MWWorld::CellStore* cellStore)
+    bool MapExtractor::saveExteriorCellHeights(
+        const MWWorld::CellStore* cellStore, const std::filesystem::path& outputPath)
     {
         // Only save heights if water alpha mode is enabled, since heights are only relevant for tilemap water transparency
         const auto& launchParams = MWBase::Environment::get().getLaunchParameters();
         auto it = launchParams.find("tilemap-downscale-factor");
         if (it != launchParams.end() && it->second == "-1")
-            return;
+            return true;
         it = launchParams.find("world-map-disable-water-alpha");
         if (it != launchParams.end() && it->second == "true")
-            return;
+            return true;
 
         const MWPhysics::RayCastingInterface* rayCasting = MWBase::Environment::get().getWorld()->getRayCasting();
         if (!rayCasting)
-            return;
+            return false;
 
         const int x = cellStore->getCell()->getGridX();
         const int y = cellStore->getCell()->getGridY();
@@ -767,15 +692,11 @@ namespace OMW
             }
         }
 
-        std::ostringstream filename;
-        filename << "(" << x << "," << y << ").heights";
-        std::filesystem::path outputPath = mLocalMapOutputDir / filename.str();
-
         std::ofstream file(outputPath, std::ios::binary | std::ios::trunc);
         if (!file)
         {
             Log(Debug::Warning) << "Failed to create heights file: " << outputPath;
-            return;
+            return false;
         }
 
         file.write(reinterpret_cast<const char*>(heights.data()),
@@ -784,38 +705,34 @@ namespace OMW
 
         if (!file)
             Log(Debug::Warning) << "Failed to write heights file: " << outputPath;
+        return static_cast<bool>(file);
     }
 
-    bool MapExtractor::extractInteriorCell(const MWWorld::CellStore* cellStore, bool forceOverwrite)
+    bool MapExtractor::extractInteriorCell(const MWWorld::CellStore* cellStore, bool /*forceOverwrite*/)
     {
         ESM::RefId cellId = cellStore->getCell()->getId();
         std::string cellName(cellStore->getCell()->getNameId());
 
         Log(Debug::Info) << "Saving interior cell: " << cellName;
 
-        saveInteriorCellTextures(cellId, cellName);
-        return true;
+        if (!mLocalMap->isInteriorMapFor(cellStore))
+            throw std::runtime_error("Interior map belongs to a different cell");
+        return saveInteriorCellTextures(cellId, cellName);
     }
 
-    void MapExtractor::saveInteriorCellTextures(const ESM::RefId& cellId, const std::string& cellName)
+    bool MapExtractor::saveInteriorCellTextures(const ESM::RefId& cellId, const std::string& cellName)
     {
         bool useAlpha = mInteriorAplhaOption != 0;
         int pixelSize = useAlpha ? 4 : 3;
         MyGUI::IntRect grid = mLocalMap->getInteriorGrid();
         
-        std::string lowerCaseId = cellId.toDebugString();
-        std::transform(lowerCaseId.begin(), lowerCaseId.end(), lowerCaseId.begin(), ::tolower);
-
-        const std::string invalidChars = "/\\:*?\"<>|";
-        lowerCaseId.erase(std::remove_if(lowerCaseId.begin(), lowerCaseId.end(),
-            [&invalidChars](char c) { return invalidChars.find(c) != std::string::npos; }),
-            lowerCaseId.end()
-        );
-
-        if (lowerCaseId.empty())
-        {
-            lowerCaseId = "_unnamed_cell_";
-        }
+        const std::string lowerCaseId = LocalMapOutput::fileStem(cellId.serializeText());
+        const std::int64_t gridWidth = static_cast<std::int64_t>(grid.right) - grid.left;
+        const std::int64_t gridHeight = static_cast<std::int64_t>(grid.bottom) - grid.top;
+        if (gridWidth <= 0 || gridHeight <= 0 || gridWidth > 256 || gridHeight > 256
+            || gridWidth * gridHeight > 1024
+            || !LocalMapOutput::validDimensions(gridWidth * mLocalMapSize, gridHeight * mLocalMapSize))
+            throw std::runtime_error("Interior map exceeds safe dimensions (16384 per axis / 64M pixels)");
 
         int minX = grid.right;
         int maxX = grid.left;
@@ -831,10 +748,16 @@ namespace OMW
             {
                 // Get the rendered image directly from camera attachment
                 osg::ref_ptr<osg::Image> image = mLocalMap->getMapImage(x, y);
-                if (image && image->s() > 0 && image->t() > 0 && image->data() != nullptr)
+                if (!readyImage(image))
+                    throw std::runtime_error("An interior map tile was lost before saving");
+                if (!LocalMapOutput::validDimensions(image->s(), image->t())
+                    || image->getDataType() != GL_UNSIGNED_BYTE
+                    || (image->getPixelFormat() != GL_RGB && image->getPixelFormat() != GL_RGBA))
+                    throw std::runtime_error("Interior map tile has invalid dimensions or unsupported pixel data");
                 {
                     if (image->s() != mLocalMapSize || image->t() != mLocalMapSize)
                     {
+                        image = new osg::Image(*image, osg::CopyOp::DEEP_COPY_ALL);
                         image->scaleImage(mLocalMapSize, mLocalMapSize, 1);
                     }
 
@@ -850,7 +773,7 @@ namespace OMW
         if (minX > maxX || minY > maxY)
         {
             Log(Debug::Warning) << "No valid image segments found for interior cell: " << cellName;
-            return;
+            return false;
         }
         
         int segmentsX = maxX - minX + 1;
@@ -859,7 +782,7 @@ namespace OMW
         if (segmentsX <= 0 || segmentsY <= 0)
         {
             Log(Debug::Warning) << "Invalid segment dimensions for interior cell: " << cellName;
-            return;
+            return false;
         }
 
         int totalWidth = segmentsX * mLocalMapSize;
@@ -869,7 +792,9 @@ namespace OMW
         combinedImage->allocateImage(totalWidth, totalHeight, 1, useAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_BYTE);
         
         unsigned char* data = combinedImage->data();
-        memset(data, 0, totalWidth * totalHeight * pixelSize);
+        if (!data)
+            throw std::runtime_error("Failed to allocate combined interior map image");
+        memset(data, 0, static_cast<std::size_t>(totalWidth) * totalHeight * pixelSize);
 
         for (int x = minX; x <= maxX; ++x)
         {
@@ -1002,8 +927,14 @@ namespace OMW
                     const float widthUnits = bounds.xMax() - bounds.xMin();
                     const float heightUnits = bounds.yMax() - bounds.yMin();
 
-                    const int gridW = std::max(1, static_cast<int>(std::ceil(widthUnits / rayStep)));
-                    const int gridH = std::max(1, static_cast<int>(std::ceil(heightUnits / rayStep)));
+                    const double samplesX = std::ceil(static_cast<double>(widthUnits) / rayStep);
+                    const double samplesY = std::ceil(static_cast<double>(heightUnits) / rayStep);
+                    if (!std::isfinite(samplesX) || !std::isfinite(samplesY)
+                        || samplesX < 1 || samplesY < 1 || samplesX > 16384 || samplesY > 16384
+                        || samplesX * samplesY > 1024 * 1024)
+                        throw std::runtime_error("Interior geometry mask exceeds one million ray samples; use border alpha mode");
+                    const int gridW = static_cast<int>(samplesX);
+                    const int gridH = static_cast<int>(samplesY);
 
                     // Size in pixels covered by a single ray sample.
                     const float blockPx = rayStep * pixelsPerUnit;
@@ -1137,22 +1068,23 @@ namespace OMW
             }
         }
 
-        std::filesystem::path texturePath = mLocalMapOutputDir / (lowerCaseId + ".png");
-        
-        if (osgDB::writeImageFile(*combinedImage, texturePath.string()))
-        {
-            Log(Debug::Info) << "Successfully saved interior map to " << texturePath;
-        }
-        else
-        {
-            Log(Debug::Error) << "Failed to write interior map to " << texturePath;
-            return;
-        }
-
-        saveInteriorMapInfo(cellId, lowerCaseId, segmentsX, segmentsY, useAlpha);
+        const std::filesystem::path staging = mLocalMapOutputDir / ".awm-staging";
+        std::filesystem::create_directories(staging);
+        StagedMapFiles staged{ staging / (lowerCaseId + ".png"), staging / (lowerCaseId + ".yaml") };
+        std::filesystem::remove(staged.image);
+        std::filesystem::remove(staged.metadata);
+        if (!osgDB::writeImageFile(*combinedImage, staged.image.string()))
+            throw std::runtime_error("Image writer failed for interior map " + cellName);
+        if (!saveInteriorMapInfo(cellId, staged.metadata, segmentsX, segmentsY, useAlpha))
+            throw std::runtime_error("Metadata writer failed for interior map " + cellName);
+        if (!LocalMapOutput::completeInterior(staging, lowerCaseId, cellId.serializeText()))
+            throw std::runtime_error("Interior image and metadata did not form a complete matching output pair");
+        LocalMapOutput::publishInterior(staged.image, staged.metadata,
+            mLocalMapOutputDir / (lowerCaseId + ".png"), mLocalMapOutputDir / (lowerCaseId + ".yaml"));
+        return true;
     }
 
-    void MapExtractor::saveInteriorMapInfo(const ESM::RefId& cellId, const std::string& lowerCaseId,
+    bool MapExtractor::saveInteriorMapInfo(const ESM::RefId& cellId, const std::filesystem::path& yamlPath,
                                            int segmentsX, int segmentsY, bool hasAlpha)
     {
         // Get the bounds, center and angle that LocalMap actually used for rendering
@@ -1174,15 +1106,15 @@ namespace OMW
         float oX = (rotatedX - min.x()) / mapWorldSize * static_cast<float>(mLocalMapSize);
         float oY = (rotatedY - min.y()) / mapWorldSize * static_cast<float>(mLocalMapSize);
         
-        float totalHeight = segmentsY * static_cast<float>(mLocalMapSize);
-
-        std::filesystem::path yamlPath = mLocalMapOutputDir / (lowerCaseId + ".yaml");
-        std::ofstream file(yamlPath);
+        if (!std::isfinite(mapWorldSize) || mapWorldSize <= 0 || !std::isfinite(nA)
+            || !std::isfinite(oX) || !std::isfinite(oY))
+            throw std::runtime_error("Interior metadata has invalid bounds or origin");
+        std::ofstream file(yamlPath, std::ios::trunc);
 
         if (!file)
         {
             Log(Debug::Error) << "Failed to create interior map info file: " << yamlPath;
-            return;
+            return false;
         }
 
         // TODO: Replace hardcoded padding with a constant from LocalMap
@@ -1194,7 +1126,11 @@ namespace OMW
         const float defaultMapWorldSize = static_cast<float>(mLocalMap->getMapWorldSize());
         const float tSc = defaultMapWorldSize / mapWorldSize;
 
+        const std::string rawId = cellId.serializeText();
+        if (std::any_of(rawId.begin(), rawId.end(), [](unsigned char value) { return value < 32; }))
+            throw std::runtime_error("Cell ID contains a control character that cannot be written to map metadata");
         file << "v: 2\n";
+        file << "id: " << std::quoted(rawId) << "\n";
         file << "nA: " << nA << "\n";
         file << "oX: " << oX << "\n";
         file << "oY: " << oY << "\n";
@@ -1209,5 +1145,6 @@ namespace OMW
         file << "  max: [" << bounds.xMax() - padding << ", " << bounds.yMax() - padding << ", " << bounds.zMax() << "]\n";
 
         file.close();
+        return static_cast<bool>(file);
     }
 }

@@ -1,6 +1,8 @@
 #include "localmap.hpp"
 
 #include <cstdint>
+#include <atomic>
+#include <memory>
 
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Fog>
@@ -16,6 +18,7 @@
 #include <components/esm3/loadcell.hpp>
 #include <components/files/memorystream.hpp>
 #include <components/misc/constants.hpp>
+#include <components/misc/localmapbounds.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -40,14 +43,14 @@ namespace
         return val * val;
     }
 
+    std::array<double, 6> mapBounds(const osg::BoundingBox& bounds)
+    {
+        return { bounds.xMin(), bounds.yMin(), bounds.zMin(), bounds.xMax(), bounds.yMax(), bounds.zMax() };
+    }
+
     std::pair<int, int> divideIntoSegments(const osg::BoundingBox& bounds, float mapSize)
     {
-        osg::Vec2f min(bounds.xMin(), bounds.yMin());
-        osg::Vec2f max(bounds.xMax(), bounds.yMax());
-        osg::Vec2f length = max - min;
-        const int segsX = static_cast<int>(std::ceil(length.x() / mapSize));
-        const int segsY = static_cast<int>(std::ceil(length.y() / mapSize));
-        return { segsX, segsY };
+        return Misc::localMapGrid(mapBounds(bounds), mapSize).value_or(std::pair{ 0, 0 });
     }
 }
 
@@ -66,6 +69,19 @@ namespace MWRender
         osg::Matrix mViewMatrix;
         bool mActive;
         bool mCullWater = false;
+        std::shared_ptr<std::atomic_bool> mRendered = std::make_shared<std::atomic_bool>(false);
+    };
+
+    class MapRenderCompleted final : public osg::Camera::DrawCallback
+    {
+        std::shared_ptr<std::atomic_bool> mRendered;
+    public:
+        explicit MapRenderCompleted(std::shared_ptr<std::atomic_bool> rendered)
+            : mRendered(std::move(rendered)) {}
+        void operator()(osg::RenderInfo&) const override
+        {
+            mRendered->store(true, std::memory_order_release);
+        }
     };
 
     class CameraLocalUpdateCallback
@@ -107,8 +123,13 @@ namespace MWRender
 
     void LocalMap::clear()
     {
+        cleanupCameras(true);
         mExteriorSegments.clear();
         mInteriorSegments.clear();
+        mBounds.init();
+        mInteriorMapCell = nullptr;
+        mInteriorMapValid = false;
+        mInteriorMapError.clear();
     }
 
     void LocalMap::saveFogOfWar(MWWorld::CellStore* cell) const
@@ -133,7 +154,8 @@ namespace MWRender
         }
         else
         {
-            auto segments = divideIntoSegments(mBounds, mEffectiveMapWorldSize);
+            if (!isInteriorMapFor(cell) || !Misc::validLocalMapBounds(mapBounds(mBounds)))
+                return;
 
             auto fog = std::make_unique<ESM::FogState>();
 
@@ -145,23 +167,17 @@ namespace MWRender
             fog->mCenterX = mCenter.x();
             fog->mCenterY = mCenter.y();
 
-            fog->mFogTextures.reserve(segments.first * segments.second);
-
-            for (int x = 0; x < segments.first; ++x)
+            // Save only existing segments. Deriving an allocation from corrupt
+            // geometry here used to throw while unloading the outgoing cell.
+            fog->mFogTextures.reserve(mInteriorSegments.size());
+            for (const auto& [coords, segment] : mInteriorSegments)
             {
-                for (int y = 0; y < segments.second; ++y)
-                {
-                    const auto it = mInteriorSegments.find(std::make_pair(x, y));
-                    if (it == mInteriorSegments.end())
-                        continue;
-                    const MapSegment& segment = it->second;
-                    if (!segment.mHasFogState)
-                        continue;
-                    ESM::FogTexture& texture = fog->mFogTextures.emplace_back();
-                    segment.saveFogOfWar(texture);
-                    texture.mX = x;
-                    texture.mY = y;
-                }
+                if (!segment.mHasFogState)
+                    continue;
+                ESM::FogTexture& texture = fog->mFogTextures.emplace_back();
+                segment.saveFogOfWar(texture);
+                texture.mX = coords.first;
+                texture.mY = coords.second;
             }
 
             cell->setFog(std::move(fog));
@@ -227,7 +243,13 @@ namespace MWRender
         saveFogOfWar(cell);
 
         if (!cell->isExterior())
+        {
+            cleanupCameras(true);
             mInteriorSegments.clear();
+            mBounds.init();
+            mInteriorMapValid = false;
+            mInteriorMapCell = nullptr;
+        }
     }
 
     osg::ref_ptr<osg::Texture2D> LocalMap::getMapTexture(int x, int y)
@@ -259,7 +281,7 @@ namespace MWRender
         
         MapSegment& segment = found->second;
         
-        if (!segment.mRTT)
+        if (!segment.mRTT || !segment.mRTT->mRendered->load(std::memory_order_acquire))
             return osg::ref_ptr<osg::Image>();
         
         osg::Camera* camera = segment.mRTT->getCamera(nullptr);
@@ -280,12 +302,12 @@ namespace MWRender
         return osg::ref_ptr<osg::Image>();
     }
 
-    void LocalMap::cleanupCameras()
+    void LocalMap::cleanupCameras(bool force)
     {
         auto it = mLocalMapRTTs.begin();
         while (it != mLocalMapRTTs.end())
         {
-            if (!(*it)->mActive)
+            if (force || !(*it)->mActive)
             {
                 mRoot->removeChild(*it);
                 it = mLocalMapRTTs.erase(it);
@@ -298,15 +320,28 @@ namespace MWRender
     void LocalMap::requestExteriorMap(const MWWorld::CellStore* cell, MapSegment& segment)
     {
         mInterior = false;
+        mInteriorMapCell = nullptr;
+        mInteriorMapValid = false;
 
         const int x = cell->getCell()->getGridX();
         const int y = cell->getCell()->getGridY();
+        const double centerX = static_cast<double>(x) * mMapWorldSize + mMapWorldSize / 2.0;
+        const double centerY = static_cast<double>(y) * mMapWorldSize + mMapWorldSize / 2.0;
 
         osg::BoundingSphere bound = mSceneRoot->getBound();
         float zmin = bound.center().z() - bound.radius();
         float zmax = bound.center().z() + bound.radius();
 
-        setupRenderToTexture(x, y, x * mMapWorldSize + mMapWorldSize / 2.f, y * mMapWorldSize + mMapWorldSize / 2.f,
+        if (!Misc::validLocalMapRenderGrid({ 1, 1 }, mMapResolution)
+            || !Misc::validLocalMapCoordinate(centerX) || !Misc::validLocalMapCoordinate(centerY)
+            || !Misc::validLocalMapCoordinate(zmin) || !Misc::validLocalMapCoordinate(zmax) || zmax < zmin)
+        {
+            Log(Debug::Warning) << "Rejected exterior local map with invalid scene bounds: "
+                                << cell->getCell()->getId().toDebugString();
+            return;
+        }
+
+        setupRenderToTexture(x, y, static_cast<float>(centerX), static_cast<float>(centerY),
             osg::Vec3d(0, 1, 0), zmin, zmax);
 
         if (segment.mFogOfWarImage != nullptr)
@@ -331,8 +366,37 @@ namespace MWRender
         return d;
     }
 
+    void LocalMap::beginInteriorMap(const MWWorld::CellStore* cell)
+    {
+        cleanupCameras(true);
+        mInteriorSegments.clear();
+        mExteriorSegments.clear();
+        mInterior = true;
+        mInteriorMapCell = cell;
+        mInteriorMapValid = false;
+        mInteriorMapGrid = { 0, 0 };
+        mInteriorMapError = "Interior map request did not finish";
+        mBounds.init();
+        mCenter.set(0.f, 0.f);
+        mAngle = 0.f;
+        mEffectiveMapWorldSize = static_cast<float>(mMapWorldSize);
+    }
+
+    void LocalMap::rejectInteriorMap(const std::string& reason)
+    {
+        cleanupCameras(true);
+        mInteriorSegments.clear();
+        mBounds.init();
+        mInteriorMapGrid = { 0, 0 };
+        mInteriorMapValid = false;
+        mInteriorMapError = reason;
+        Log(Debug::Warning) << "Rejected interior local map for "
+                            << mInteriorMapCell->getCell()->getId().toDebugString() << ": " << reason;
+    }
+
     void LocalMap::requestInteriorMap(const MWWorld::CellStore* cell)
     {
+        beginInteriorMap(cell);
         osg::ComputeBoundsVisitor computeBoundsVisitor;
         computeBoundsVisitor.setTraversalMask(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static);
         mSceneRoot->accept(computeBoundsVisitor);
@@ -341,17 +405,22 @@ namespace MWRender
 
         // If we're in an empty cell, bail out
         // The operations in this function are only valid for finite bounds
-        if (!bounds.valid() || bounds.radius2() == 0.0)
+        if (!Misc::validLocalMapBounds(mapBounds(bounds)))
+        {
+            rejectInteriorMap("Empty, non-finite, or out-of-range scene bounds");
             return;
-
-        mInterior = true;
-        mExteriorSegments.clear();
-        mEffectiveMapWorldSize = static_cast<float>(mMapWorldSize);
+        }
 
         mBounds = bounds;
 
         // Get the cell's NorthMarker rotation. This is used to rotate the entire map.
         osg::Vec2f north = getNorthVector(cell);
+
+        if (!std::isfinite(north.x()) || !std::isfinite(north.y()))
+        {
+            rejectInteriorMap("Invalid north-marker rotation");
+            return;
+        }
 
         mAngle = std::atan2(north.x(), north.y());
 
@@ -388,42 +457,49 @@ namespace MWRender
         // The following code detects this, and discards the CellStore's fog state if it needs to.
         int xOffset = 0;
         int yOffset = 0;
-        if (const ESM::FogState* fog = cell->getFog())
+        const ESM::FogState* reusableFog = cell->getFog();
+        if (const ESM::FogState* fog = reusableFog)
         {
-            if (std::abs(mAngle - fog->mNorthMarkerAngle) < osg::DegreesToRadians(5.f))
+            osg::BoundingBox expanded = mBounds;
+            const std::array<double, 6> savedBounds{ fog->mBounds.mMinX, fog->mBounds.mMinY, mBounds.zMin(),
+                fog->mBounds.mMaxX, fog->mBounds.mMaxY, mBounds.zMax() };
+            if (Misc::localMapGrid(savedBounds, mMapWorldSize)
+                && std::isfinite(fog->mNorthMarkerAngle)
+                && Misc::validLocalMapCoordinate(fog->mCenterX)
+                && Misc::validLocalMapCoordinate(fog->mCenterY)
+                && std::abs(mAngle - fog->mNorthMarkerAngle) < osg::DegreesToRadians(5.f))
             {
-                // Expand mBounds so the saved textures fit the same grid
-                if (fog->mBounds.mMinX < mBounds.xMin())
+                // Bounds were checked before converting their offset to an int.
+                if (fog->mBounds.mMinX > expanded.xMin())
                 {
-                    mBounds.xMin() = fog->mBounds.mMinX;
-                }
-                else if (fog->mBounds.mMinX > mBounds.xMin())
-                {
-                    float diff = fog->mBounds.mMinX - mBounds.xMin();
+                    const double diff = double(fog->mBounds.mMinX) - expanded.xMin();
                     xOffset = static_cast<int>(std::ceil(diff / mMapWorldSize));
-                    mBounds.xMin() = fog->mBounds.mMinX - xOffset * mMapWorldSize;
                 }
-                if (fog->mBounds.mMinY < mBounds.yMin())
+                if (fog->mBounds.mMinY > expanded.yMin())
                 {
-                    mBounds.yMin() = fog->mBounds.mMinY;
-                }
-                else if (fog->mBounds.mMinY > mBounds.yMin())
-                {
-                    float diff = fog->mBounds.mMinY - mBounds.yMin();
+                    const double diff = double(fog->mBounds.mMinY) - expanded.yMin();
                     yOffset = static_cast<int>(std::ceil(diff / mMapWorldSize));
-                    mBounds.yMin() = fog->mBounds.mMinY - yOffset * mMapWorldSize;
                 }
-                if (fog->mBounds.mMaxX > mBounds.xMax())
-                    mBounds.xMax() = fog->mBounds.mMaxX;
-                if (fog->mBounds.mMaxY > mBounds.yMax())
-                    mBounds.yMax() = fog->mBounds.mMaxY;
-
-                if (xOffset != 0 || yOffset != 0)
-                    Log(Debug::Warning) << "Warning: expanding fog by " << xOffset << ", " << yOffset;
-
-                mAngle = fog->mNorthMarkerAngle;
-                mCenter.x() = fog->mCenterX;
-                mCenter.y() = fog->mCenterY;
+                expanded.xMin() = fog->mBounds.mMinX - xOffset * mMapWorldSize;
+                expanded.yMin() = fog->mBounds.mMinY - yOffset * mMapWorldSize;
+                expanded.xMax() = std::max(expanded.xMax(), fog->mBounds.mMaxX);
+                expanded.yMax() = std::max(expanded.yMax(), fog->mBounds.mMaxY);
+                if (Misc::localMapGrid(mapBounds(expanded), mMapWorldSize))
+                {
+                    mBounds = expanded;
+                    mAngle = fog->mNorthMarkerAngle;
+                    mCenter.set(fog->mCenterX, fog->mCenterY);
+                }
+                else
+                    reusableFog = nullptr;
+            }
+            else
+                reusableFog = nullptr;
+            if (!reusableFog)
+            {
+                xOffset = yOffset = 0;
+                Log(Debug::Warning) << "Ignoring incompatible or invalid saved local-map bounds for "
+                                    << cell->getCell()->getId().toDebugString();
             }
         }
 
@@ -432,6 +508,12 @@ namespace MWRender
         osg::Quat cameraOrient(mAngle, osg::Vec3d(0, 0, -1));
 
         auto segments = divideIntoSegments(mBounds, mMapWorldSize);
+        if (segments.first == 0 || segments.second == 0
+            || !Misc::validLocalMapRenderGrid(segments, mMapResolution))
+        {
+            rejectInteriorMap("Invalid map dimensions or tile/image allocation safety limit exceeded");
+            return;
+        }
         for (int x = 0; x < segments.first; ++x)
         {
             for (int y = 0; y < segments.second; ++y)
@@ -452,7 +534,7 @@ namespace MWRender
                 if (!segment.mFogOfWarImage)
                 {
                     bool loaded = false;
-                    if (const ESM::FogState* fog = cell->getFog())
+                    if (const ESM::FogState* fog = reusableFog)
                     {
                         auto match = std::find_if(
                             fog->mFogTextures.begin(), fog->mFogTextures.end(), [&](const ESM::FogTexture& texture) {
@@ -469,25 +551,34 @@ namespace MWRender
                 }
             }
         }
+        mInteriorMapGrid = segments;
+        mInteriorMapValid = true;
+        mInteriorMapError.clear();
     }
 
     void LocalMap::requestInteriorMapFitted(const MWWorld::CellStore* cell)
     {
+        beginInteriorMap(cell);
         osg::ComputeBoundsVisitor computeBoundsVisitor;
         computeBoundsVisitor.setTraversalMask(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static);
         mSceneRoot->accept(computeBoundsVisitor);
 
         osg::BoundingBox bounds = computeBoundsVisitor.getBoundingBox();
 
-        if (!bounds.valid() || bounds.radius2() == 0.0)
+        if (!Misc::validLocalMapBounds(mapBounds(bounds)))
+        {
+            rejectInteriorMap("Empty, non-finite, or out-of-range scene bounds");
             return;
-
-        mInterior = true;
-        mExteriorSegments.clear();
+        }
 
         mBounds = bounds;
 
         osg::Vec2f north = getNorthVector(cell);
+        if (!std::isfinite(north.x()) || !std::isfinite(north.y()))
+        {
+            rejectInteriorMap("Invalid north-marker rotation");
+            return;
+        }
         mAngle = std::atan2(north.x(), north.y());
 
         osg::Vec2f origCenter(bounds.center().x(), bounds.center().y());
@@ -515,8 +606,11 @@ namespace MWRender
         int segsX = defaultSegments.first;
         int segsY = defaultSegments.second;
 
-        if (segsX <= 0 || segsY <= 0)
+        if (segsX <= 0 || segsY <= 0 || !Misc::validLocalMapRenderGrid(defaultSegments, mMapResolution))
+        {
+            rejectInteriorMap("Invalid map dimensions or tile/image allocation safety limit exceeded");
             return;
+        }
 
         // Calculate the fitted map world size so the content fills all segments
         float boundsWidth = mBounds.xMax() - mBounds.xMin();
@@ -536,6 +630,12 @@ namespace MWRender
         mCenter = osg::Vec2f(mBounds.center().x(), mBounds.center().y());
 
         mEffectiveMapWorldSize = fittedMapWorldSize;
+        if (!Misc::validLocalMapBounds(mapBounds(mBounds)) || !std::isfinite(fittedMapWorldSize)
+            || fittedMapWorldSize <= 0.f)
+        {
+            rejectInteriorMap("Invalid fitted map bounds");
+            return;
+        }
 
         Log(Debug::Info) << "Fitted interior map: " << segsX << "x" << segsY << " segments, "
                          << "mapWorldSize: " << mMapWorldSize << " -> " << fittedMapWorldSize
@@ -565,10 +665,22 @@ namespace MWRender
                     segment.initFogOfWar();
             }
         }
+        // Keep the exact grid that was rendered. Re-dividing fitted float bounds
+        // can round up by one and make the extractor wait for a nonexistent tile.
+        mInteriorMapGrid = { segsX, segsY };
+        mInteriorMapValid = true;
+        mInteriorMapError.clear();
     }
 
     void LocalMap::worldToInteriorMapPosition(osg::Vec2f pos, float& nX, float& nY, int& x, int& y) const
     {
+        if (!mInteriorMapValid || !Misc::validLocalMapCoordinate(pos.x())
+            || !Misc::validLocalMapCoordinate(pos.y()))
+        {
+            nX = nY = 0.f;
+            x = y = 0;
+            return;
+        }
         pos = rotatePoint(pos, mCenter, mAngle);
 
         osg::Vec2f min(mBounds.xMin(), mBounds.yMin());
@@ -591,8 +703,13 @@ namespace MWRender
 
     bool LocalMap::isPositionExplored(float nX, float nY, int x, int y)
     {
+        if ((mInterior && !mInteriorMapValid) || !std::isfinite(nX) || !std::isfinite(nY))
+            return false;
         auto& segments(mInterior ? mInteriorSegments : mExteriorSegments);
-        const MapSegment& segment = segments[std::make_pair(x, y)];
+        const auto found = segments.find({ x, y });
+        if (found == segments.end())
+            return false;
+        const MapSegment& segment = found->second;
         if (!segment.mFogOfWarImage)
             return false;
 
@@ -631,6 +748,14 @@ namespace MWRender
     void LocalMap::updatePlayer(const osg::Vec3f& position, const osg::Quat& orientation, float& u, float& v, int& x,
         int& y, osg::Vec3f& direction)
     {
+        if ((mInterior && !mInteriorMapValid) || !Misc::validLocalMapCoordinate(position.x())
+            || !Misc::validLocalMapCoordinate(position.y()))
+        {
+            u = v = 0.f;
+            x = y = 0;
+            direction.set(0.f, 1.f, 0.f);
+            return;
+        }
         // retrieve the x,y grid coordinates the player is in
         osg::Vec2f pos(position.x(), position.y());
 
@@ -741,8 +866,9 @@ namespace MWRender
 
     MyGUI::IntRect LocalMap::getInteriorGrid() const
     {
-        auto segments = divideIntoSegments(mBounds, mEffectiveMapWorldSize);
-        return { -1, -1, segments.first, segments.second };
+        if (!mInteriorMapValid)
+            return { 0, 0, 0, 0 };
+        return { 0, 0, mInteriorMapGrid.first, mInteriorMapGrid.second };
     }
 
     void LocalMap::MapSegment::createFogOfWarTexture()
@@ -859,6 +985,7 @@ namespace MWRender
 
     void LocalMapRenderToTexture::setDefaults(osg::Camera* camera)
     {
+        camera->setFinalDrawCallback(new MapRenderCompleted(mRendered));
         // Disable small feature culling, it's not going to be reliable for this camera
         osg::Camera::CullingMode cullingMode
             = (osg::Camera::DEFAULT_CULLING | osg::Camera::FAR_PLANE_CULLING) & ~(osg::Camera::SMALL_FEATURE_CULLING);

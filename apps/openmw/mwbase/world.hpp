@@ -17,6 +17,7 @@
 #include "../mwworld/globalvariablename.hpp"
 #include "../mwworld/ptr.hpp"
 #include "../mwworld/spellcaststate.hpp"
+#include "../localmapextraction.hpp"
 
 #include "../mwrender/rendermode.hpp"
 
@@ -623,6 +624,9 @@ namespace MWBase
 
         virtual void extractLocalMaps(bool playerCellOnly = false) = 0;
         ///< Extract local maps using path from options or default
+
+        virtual const OMW::LocalMapExtractionResult& getLocalMapExtractionResult() const = 0;
+        ///< Persistent result of the latest native local-map extraction generation.
 
         virtual bool isMapExtractionActive() const = 0;
         ///< Check if map extraction is currently in progress

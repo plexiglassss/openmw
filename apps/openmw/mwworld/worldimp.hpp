@@ -3,6 +3,7 @@
 
 #include <osg/Timer>
 #include <osg/ref_ptr>
+#include <optional>
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/readerscache.hpp>
@@ -109,6 +110,8 @@ namespace MWWorld
     std::unique_ptr<MWWorld::DateTimeManager> mTimeManager;
     std::unique_ptr<ProjectileManager> mProjectileManager;
     std::unique_ptr<OMW::MapExtractor> mMapExtractor;
+        OMW::LocalMapExtractionResult mLastLocalMapExtraction;
+        std::optional<std::set<std::string>> mAmbiguousLocalMapStems;
 
         bool mSky;
         bool mGodMode;
@@ -692,6 +695,7 @@ namespace MWWorld
 
         void extractWorldMap(int cellSize = 32, int borderWidth = 0, bool waterAlphaMode = true) override;
         void extractLocalMaps(bool playerCellOnly = false) override;
+        const OMW::LocalMapExtractionResult& getLocalMapExtractionResult() const override;
         bool isMapExtractionActive() const override;
 
         void saveToLocalMapDir(std::string_view filename, std::string_view stringData) override;

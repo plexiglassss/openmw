@@ -1,0 +1,141 @@
+name: AWM Map Extractor repair
+
+on:
+  push:
+    branches: [fix/awm-map-extractor-20261129]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: awm-extractor-repair-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  regression:
+    name: Extraction regression checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Lua test runtime
+        run: sudo apt-get update && sudo apt-get install -y liblua5.4-0 zlib1g-dev
+      - name: Check bounds and file publication with sanitizers
+        shell: bash
+        run: |
+          mkdir -p test-results
+          g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all -I. tests/map_extractor/native_bounds_test.cpp -o test-results/native_bounds_test
+          test-results/native_bounds_test | tee test-results/native-bounds.txt
+          g++ -std=c++20 -Wall -Wextra -Werror -fsanitize=undefined,float-cast-overflow -fno-sanitize-recover=all -I. tests/map_extractor/test_native_output.cpp -lz -o test-results/native_output_test
+          test-results/native_output_test | tee test-results/native-output.txt
+      - name: Exercise the production Lua controller
+        run: python3 tests/map_extractor/run_lua_checks.py --output test-results/lua-results.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: awm-extractor-regression-${{ github.sha }}
+          path: test-results/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows standalone extractor
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v6
+      - name: Read dependency version
+        shell: bash
+        run: sed '/^\s*#/d; /^\s*$/d' CI/deps_versions.msvc.sh >> "$GITHUB_ENV"
+      - name: Cache verified dependencies
+        id: deps
+        uses: actions/cache@v5
+        with:
+          path: deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}
+          key: awm-vcpkg-windows-2022-${{ env.VCPKG_TAG }}-v1
+      - name: Download and verify OpenMW dependencies
+        if: steps.deps.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force deps | Out-Null
+          Set-Location deps
+          $manifest = "vcpkg-x64-windows-2022-$env:VCPKG_TAG-manifest.txt"
+          curl.exe --fail --retry 3 -L -o $manifest "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$manifest"
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency manifest download failed' }
+          $lines = Get-Content $manifest
+          $url = $lines[0]
+          $parts = $lines[1] -split '\s+'
+          $expected = $parts[0]
+          $archive = $parts[1]
+          curl.exe --fail --retry 3 -L -o $archive $url
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency archive download failed' }
+          if ((Get-FileHash $archive -Algorithm SHA512).Hash -ne $expected) { throw 'Dependency checksum mismatch' }
+          7z x -y "-ovcpkg-x64-windows-2022-$env:VCPKG_TAG" $archive
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency extraction failed' }
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: seanmiddleditch/gha-setup-ninja@master
+      - name: Check portable native helpers on Windows
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force test-results | Out-Null
+          cl /nologo /std:c++20 /EHsc /I. tests/map_extractor/native_bounds_test.cpp /Fe:test-results/native_bounds_test.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Bounds test compilation failed' }
+          & .\test-results\native_bounds_test.exe | Tee-Object test-results/native-bounds-windows.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Bounds regression failed' }
+          $nativeDeps = "$env:GITHUB_WORKSPACE/deps/vcpkg-x64-windows-2022-$env:VCPKG_TAG/installed/x64-windows"
+          $env:PATH = "$nativeDeps/bin;$env:PATH"
+          cl /nologo /std:c++20 /EHsc /I. "/I$nativeDeps/include" tests/map_extractor/test_native_output.cpp /Fe:test-results/native_output_test.exe /link "/LIBPATH:$nativeDeps/lib" zlib.lib
+          if ($LASTEXITCODE -ne 0) { throw 'Output test compilation failed' }
+          & .\test-results\native_output_test.exe | Tee-Object test-results/native-output-windows.txt
+          if ($LASTEXITCODE -ne 0) { throw 'Output regression failed' }
+      - name: Configure the extractor only
+        shell: pwsh
+        run: |
+          $deps = "$env:GITHUB_WORKSPACE/deps/vcpkg-x64-windows-2022-$env:VCPKG_TAG"
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            "-DCMAKE_TOOLCHAIN_FILE=$deps/scripts/buildsystems/vcpkg.cmake" `
+            "-DLuaJit_INCLUDE_DIR=$deps/installed/x64-windows/include/luajit" `
+            "-DLuaJit_LIBRARY=$deps/installed/x64-windows/lib/lua51.lib" `
+            -DBUILD_OPENMW=ON -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_OPENCS=OFF `
+            -DBUILD_MWINIIMPORTER=OFF -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF `
+            -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF `
+            -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF -DBUILD_BENCHMARKS=OFF `
+            -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF `
+            -DOPENMW_LTO_BUILD=OFF -DPRECOMPILE_HEADERS_WITH_MSVC=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          if ($LASTEXITCODE -ne 0) { throw 'CMake configure failed' }
+      - name: Build Windows extractor
+        run: cmake --build build --target openmw --parallel 4
+      - name: Install matching executable, resources and DLLs
+        shell: pwsh
+        run: |
+          $bin = "$env:GITHUB_WORKSPACE/deps/vcpkg-x64-windows-2022-$env:VCPKG_TAG/installed/x64-windows/bin"
+          Copy-Item "$bin/Release/MyGUIEngine.dll" build
+          Copy-Item "$bin/osgPlugins-3.6.5/*.dll" build
+          Copy-Item "$bin/*.dll" build
+          cmake --install build --prefix install
+          if ($LASTEXITCODE -ne 0) { throw 'CMake install failed' }
+      - name: Check the installed Windows executable starts
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'install/openmw.exe'
+          $process = Start-Process -FilePath $exe -ArgumentList '--version' -WorkingDirectory install -Wait -PassThru -NoNewWindow -RedirectStandardOutput test-results/version.txt -RedirectStandardError test-results/version-errors.txt
+          if ($process.ExitCode -ne 0) { throw "Executable failed to start: $($process.ExitCode)" }
+          Get-Content test-results/version.txt
+          if (-not (Select-String -Path test-results/version.txt -Pattern 'OpenMW')) { throw 'Version output missing' }
+      - name: Package an overlay without user configuration
+        run: python CI/package-map-extractor.py --install install --output release
+      - uses: actions/upload-artifact@v6
+        with:
+          name: AWM-Map-Extractor-0.51.0.11-Windows-x64-${{ github.sha }}
+          path: release/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: awm-extractor-windows-evidence-${{ github.sha }}
+          path: |
+            test-results/*.txt
+            build/CMakeCache.txt
+            build/CMakeFiles/CMakeConfigureLog.yaml
+            build/compile_commands.json

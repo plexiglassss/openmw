@@ -1,6 +1,7 @@
 #include "worldbindings.hpp"
 
 #include <set>
+#include <sstream>
 
 #include <components/esm3/loadacti.hpp>
 #include <components/esm3/loadalch.hpp>
@@ -348,41 +349,70 @@ namespace MWLua
             return MWBase::Environment::get().getWorld()->getOverwriteMaps();
         };
 
+        api["getLocalMapExtractionResult"] = [lua = context.mLua](sol::this_state luaState) -> sol::table {
+            checkGameInitialized(lua);
+            sol::state_view state(luaState);
+            const auto& extraction = MWBase::Environment::get().getWorld()->getLocalMapExtractionResult();
+            sol::table result = state.create_table();
+            result["generation"] = extraction.mGeneration;
+            result["complete"] = extraction.mComplete;
+            sol::table cells = state.create_table();
+            int index = 1;
+            for (const auto& item : extraction.mCells)
+            {
+                sol::table cell = state.create_table();
+                cell["id"] = item.mId;
+                cell["success"] = item.mSuccess;
+                cell["message"] = item.mMessage;
+                cells[index++] = cell;
+            }
+            result["cells"] = cells;
+            return result;
+        };
+
         api["getExistingLocalMapIds"] = [lua = context.mLua](sol::this_state luaState) -> sol::table {
             checkGameInitialized(lua);
             sol::state_view state(luaState);
             sol::table result = state.create_table();
-            
-            std::string localMapPath = MWBase::Environment::get().getWorld()->getLocalMapOutputPath();
-            std::filesystem::path dir(localMapPath);
-            
-            if (!std::filesystem::exists(dir) || !std::filesystem::is_directory(dir))
+            const std::filesystem::path directory
+                = MWBase::Environment::get().getWorld()->getLocalMapOutputPath();
+            std::error_code error;
+            if (!std::filesystem::is_directory(directory, error))
                 return result;
-            
-            // Use set to store unique filenames (without extension)
-            std::set<std::string> uniqueNames;
-            
-            for (const auto& entry : std::filesystem::directory_iterator(dir))
+            std::set<std::string> names;
+            std::map<std::string, std::string> owners;
+            std::set<std::string> ambiguous;
+            const auto& interiors = MWBase::Environment::get().getESMStore()->get<ESM::Cell>();
+            for (auto it = interiors.intBegin(); it != interiors.intEnd(); ++it)
             {
-                if (entry.is_regular_file())
-                {
-                    std::string ext = entry.path().extension().string();
-                    // Check for .yaml, .png, or .tga extensions
-                    if (ext == ".yaml" || ext == ".png" || ext == ".tga")
-                    {
-                        std::string filename = entry.path().stem().string();
-                        uniqueNames.insert(filename);
-                    }
-                }
+                const std::string id = it->mId.serializeText();
+                const std::string stem = OMW::LocalMapOutput::fileStem(id);
+                const auto [owner, inserted] = owners.emplace(stem, id);
+                if (!inserted && owner->second != id)
+                    ambiguous.insert(stem);
             }
-            
-            // Convert set to lua table
+            for (std::filesystem::directory_iterator it(directory, error), end; !error && it != end; it.increment(error))
+            {
+                if (!it->is_regular_file(error) || it->path().extension() != ".png")
+                    continue;
+                const std::string stem = it->path().stem().string();
+                // Exterior filenames encode their grid coordinates. Everything
+                // else requires a structurally complete PNG and matching YAML.
+                int x = 0, y = 0;
+                char open = 0, comma = 0, close = 0;
+                std::istringstream coordinates(stem);
+                coordinates >> open >> x >> comma >> y >> close;
+                const bool exterior = coordinates && open == '(' && comma == ',' && close == ')'
+                    && coordinates.peek() == std::char_traits<char>::eof();
+                const auto owner = owners.find(stem);
+                if ((exterior && owner == owners.end() && OMW::LocalMapOutput::pngDimensions(it->path()))
+                    || (!exterior && owner != owners.end() && !ambiguous.count(stem)
+                        && OMW::LocalMapOutput::completeInterior(directory, stem, owner->second)))
+                    names.insert(stem);
+            }
             int index = 1;
-            for (const auto& name : uniqueNames)
-            {
+            for (const auto& name : names)
                 result[index++] = name;
-            }
-            
             return result;
         };
 

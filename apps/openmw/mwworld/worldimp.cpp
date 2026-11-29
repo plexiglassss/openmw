@@ -366,6 +366,12 @@ namespace MWWorld
 
     void World::clear()
     {
+        if (mMapExtractor)
+            mMapExtractor->cancelLocalMaps();
+        mMapExtractor.reset();
+        mAmbiguousLocalMapStems.reset();
+        mLastLocalMapExtraction.mComplete = true;
+        mLastLocalMapExtraction.mCells.clear();
         mWeatherManager->clear();
         mRendering->clear();
         mProjectileManager->clear();
@@ -1574,6 +1580,9 @@ namespace MWWorld
             mMapExtractor->update();
             if (mMapExtractor->isExtractionComplete())
             {
+                const auto& result = mMapExtractor->getLocalMapExtractionResult();
+                if (result.mGeneration != 0)
+                    mLastLocalMapExtraction = result;
                 mMapExtractor.reset();
             }
         }
@@ -3832,57 +3841,69 @@ namespace MWWorld
 
     void World::extractLocalMaps(bool playerCellOnly)
     {
-        if (!mMapExtractor)
+        if (mMapExtractor && !mMapExtractor->isExtractionComplete())
+            throw std::runtime_error("A local map extraction is already in progress");
+        ++mLastLocalMapExtraction.mGeneration;
+        mLastLocalMapExtraction.mComplete = false;
+        mLastLocalMapExtraction.mCells.clear();
+        const auto& activeCells = mWorldScene->getActiveCells();
+        std::vector<const MWWorld::CellStore*> cells;
+        if (playerCellOnly)
+        {
+            const MWWorld::Ptr player = getPlayerPtr();
+            if (!player.isEmpty() && player.isInCell())
+                cells.push_back(player.getCell());
+        }
+        else
+            cells.assign(activeCells.begin(), activeCells.end());
+        try
         {
             mMapExtractor = std::make_unique<OMW::MapExtractor>(
                 mWorldMapOutputPath, mLocalMapOutputPath, mRendering.get(), &mStore, mLocalMapSize);
-        }
-        // Set LocalMap from WindowManager
-        if (auto* localMap = MWBase::Environment::get().getWindowManager()->getLocalMapRender())
-        {
-            mMapExtractor->setLocalMap(localMap);
-        }
-
-        // Check launch parameters use-constant-scale flag
-        {
+            mMapExtractor->setLocalMap(MWBase::Environment::get().getWindowManager()->getLocalMapRender());
             const auto& params = MWBase::Environment::get().getLaunchParameters();
-            auto it = params.find("use-constant-scale");
-            bool fitLocalMaps = (it != params.end() && it->second == "false");
-            mMapExtractor->setFitLocalMaps(fitLocalMaps);
-        }
-        
-        const auto& activeCells = mWorldScene->getActiveCells();
-        std::vector<const MWWorld::CellStore*> cells;
-        
-        if (playerCellOnly)
-        {
-            MWWorld::Ptr player = getPlayerPtr();
-            if (!player.isEmpty() && player.isInCell())
+            const auto fit = params.find("use-constant-scale");
+            mMapExtractor->setFitLocalMaps(fit != params.end() && fit->second == "false");
+            // This inventory is stable for the loaded content. Cache it in World,
+            // rather than rescanning all interiors for every single-cell request.
+            if (!mAmbiguousLocalMapStems)
             {
-                MWWorld::CellStore* playerCell = player.getCell();
-                
-                // Only extract for exterior cells
-                // Interior cells are always single, so no filtering needed
-                if (playerCell && playerCell->isExterior())
+                mAmbiguousLocalMapStems.emplace();
+                std::map<std::string, std::string> owners;
+                const auto& interiors = mStore.get<ESM::Cell>();
+                for (auto it = interiors.intBegin(); it != interiors.intEnd(); ++it)
                 {
-                    cells.push_back(playerCell);
-                }
-                else
-                {
-                    cells.assign(activeCells.begin(), activeCells.end());
+                    const std::string id = it->mId.serializeText();
+                    const std::string stem = OMW::LocalMapOutput::fileStem(id);
+                    const auto [owner, inserted] = owners.emplace(stem, id);
+                    if (!inserted && owner->second != id)
+                        mAmbiguousLocalMapStems->insert(stem);
                 }
             }
+            mMapExtractor->setAmbiguousInteriorStems(*mAmbiguousLocalMapStems);
+            mMapExtractor->extractLocalMaps(cells, mLastLocalMapExtraction.mGeneration);
         }
-        else
+        catch (const std::exception& error)
         {
-            // Extract all active cells
-            cells.assign(activeCells.begin(), activeCells.end());
+            mMapExtractor.reset();
+            for (const auto* cell : cells)
+            {
+                const std::string id = cell->isExterior()
+                    ? "(" + std::to_string(cell->getCell()->getGridX()) + ","
+                        + std::to_string(cell->getCell()->getGridY()) + ")"
+                    : cell->getCell()->getId().serializeText();
+                mLastLocalMapExtraction.mCells.push_back({ id, false, error.what() });
+            }
+            mLastLocalMapExtraction.mComplete = true;
+            Log(Debug::Error) << "Local map extraction failed to start: " << error.what();
         }
-        
-        if (!cells.empty())
-        {
-            mMapExtractor->extractLocalMaps(cells);
-        }
+    }
+
+    const OMW::LocalMapExtractionResult& World::getLocalMapExtractionResult() const
+    {
+        if (mMapExtractor && mMapExtractor->getLocalMapExtractionResult().mGeneration != 0)
+            return mMapExtractor->getLocalMapExtractionResult();
+        return mLastLocalMapExtraction;
     }
 
     bool World::isMapExtractionActive() const
