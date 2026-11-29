@@ -3,6 +3,7 @@ include_directories(SYSTEM ${GMOCK_INCLUDE_DIRS})
 
 file(GLOB UNITTEST_SRC_FILES
     main.cpp
+    loadinglistener/asynclistener.cpp
     sceneutil/testworkqueue.cpp
     sceneutil/teststreamingbatch.cpp
     sceneutil/testselectionrevision.cpp

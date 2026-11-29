@@ -23,9 +23,9 @@ namespace ESM
     {
         struct RecordData
         {
-            NAME name;
-            std::streampos position;
-            uint32_t size;
+            NAME mName;
+            std::size_t mSizeOffset;
+            std::size_t mDataOffset;
         };
 
     public:
@@ -201,11 +201,12 @@ namespace ESM
 
     private:
         std::vector<RecordData> mRecords;
+        // Bytes of the outermost open record; endRecord fills in sizes here and writes the record out when it ends.
+        std::vector<char> mBuffer;
         std::ostream* mStream;
         std::streampos mHeaderPos;
         ToUTF8::Utf8Encoder* mEncoder;
         int mRecordCount;
-        bool mCounting;
 
         Header mHeader;
 

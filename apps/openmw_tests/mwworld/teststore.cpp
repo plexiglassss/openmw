@@ -950,7 +950,16 @@ namespace
             esmStore.load(*reader, &dummyListener, dialogue);
         }
         esmStore.setUp();
-        esmStore.validateRecords(readers);
+        struct Progress : Loading::Listener
+        {
+            std::size_t mRange = 0;
+            std::vector<std::size_t> mCompleted;
+            void setProgressRange(std::size_t range) override { mRange = range; }
+            void setProgress(std::size_t value) override { mCompleted.push_back(value); }
+        } progress;
+        esmStore.validateRecords(readers, &progress);
+        EXPECT_EQ(progress.mRange, 2u);
+        EXPECT_THAT(progress.mCompleted, ElementsAre(1u, 2u));
 
         const ESM::RefId chair = ESM::RefId::stringRefId("chair");
         EXPECT_EQ(esmStore.getRefCount(chair), 3);

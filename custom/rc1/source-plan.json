@@ -88,7 +88,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "430456f93b8b6d53255ad3a26e9a11ea9dc083b6"
+        "blob": "c5fc229e6a809bbd7c279b64f0f009b2eba56ef3"
       },
       "status": "adapted_for_rc1"
     },
@@ -99,7 +99,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "29db2c658b2b422813ea659751d563dc87522408"
+        "blob": "317499dd6994f46656fab3d05467477d36f053fa"
       },
       "status": "adapted_for_rc1"
     },
@@ -539,7 +539,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f1351a5937651bf3188f8f145a81afc190c08843"
+        "blob": "237f4256077d997b882ba4894fc4e035ca0d8733"
       },
       "status": "adapted_for_rc1"
     },
@@ -594,7 +594,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "64ab1834160a65a5fe5e7f95af41dd86836c9f3e"
+        "blob": "2afa1aa87f9c4e657d6f2395d30c76d2cb783ab3"
       },
       "status": "adapted_for_rc1"
     },
@@ -748,7 +748,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4bfb8a1fbdcd94a2b66bdb408c13efc3105bd240"
+        "blob": "ba893b9cd0093084186694185c2e91bfaac6754f"
       },
       "status": "adapted_for_rc1"
     },
@@ -759,9 +759,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "bb5884ba617b541a814243fe141bd04361e93118"
+        "blob": "6e12601decd9bbe784155af90d91d4745469e685"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwgui/mapiconcontrols.cpp": {
       "cumulative": {
@@ -1001,7 +1001,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5ba6589995dddd07d02e16b08c1606c7f1ffa21d"
+        "blob": "9890111b29b2ef5258c57cacade3555bf8fa176c"
       },
       "status": "adapted_for_rc1"
     },
@@ -1012,7 +1012,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "3d44704bed52cd03b69c3f4df9d774b1040e33ca"
+        "blob": "7e9de15fa8f90713435a34838b2293c47da0a12a"
       },
       "status": "adapted_for_rc1"
     },
@@ -1760,7 +1760,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "dae73a0b8f9dca9c1cde967f1583fc3f07463ac2"
+        "blob": "a3b68dbb725282630b4d49e72fa6dd16caed109c"
       },
       "status": "adapted_for_rc1"
     },
@@ -1804,9 +1804,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4c9e0c97ed0aa3b04fb8b737ea8f745d62a50998"
+        "blob": "4937732a06934f5b63ee16472efbda6b2363bf6f"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwworld/cellref.hpp": {
       "cumulative": {
@@ -1815,9 +1815,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5dbc0fcccf8a45f1425fe090635282972365fbcb"
+        "blob": "48d193f428ec76b3efa8385d990defed3122a6dc"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwworld/cellstore.cpp": {
       "cumulative": {
@@ -1848,9 +1848,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "ba2d99040674602eb315d67345fca074bd7fcafc"
+        "blob": "fa912d7c220f1f11b0f03728c2f5f111e37ad339"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwworld/esmstore.hpp": {
       "cumulative": {
@@ -1859,9 +1859,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f587406c97337afe504ec06422acba1667ad0614"
+        "blob": "5bb62d1c5678406161149d724f61997ffd55c734"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwworld/postponedphysics.hpp": {
       "cumulative": {
@@ -1958,7 +1958,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "c2575f8c0ecfc7cb51445b2456fba4dff2733fc7"
+        "blob": "c14b65b3722d19b98e67a392b240f5ed416aa7d3"
       },
       "status": "adapted_for_rc1"
     },
@@ -2002,7 +2002,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "e62c0c0f4306599434bbb1df987d9e17557bb1b7"
+        "blob": "a693885bdd6c90551ec42e26176c70bd49819d76"
       },
       "status": "adapted_for_rc1"
     },
@@ -5934,9 +5934,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "430456f93b8b6d53255ad3a26e9a11ea9dc083b6"
+        "blob": "c5fc229e6a809bbd7c279b64f0f009b2eba56ef3"
       },
-      "purpose": "Retain both cumulative spell/UI gates and the latest cell-streaming batch verification. Retained or adapted to the official RC1 source/API.; 2026-11-20: Run loading worker/progress regression and visual-source preservation checks on Windows; include their results in the cumulative package. Require executed Smart Map policy, native controls and settings tests; package guide and receipt with existing cumulative/performance tests retained. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Fix interior map icon exposure during dragging by retaining each cell door widget set, immediately restoring fog depth after new artwork, and executing production lifecycle plus real MyGUI draw-order regressions. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Require all eight standalone custom-category cases and the three actual dialogue-colour widget cases."
+      "purpose": "Retain both cumulative spell/UI gates and the latest cell-streaming batch verification. Retained or adapted to the official RC1 source/API.; 2026-11-20: Run loading worker/progress regression and visual-source preservation checks on Windows; include their results in the cumulative package. Require executed Smart Map policy, native controls and settings tests; package guide and receipt with existing cumulative/performance tests retained. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Fix interior map icon exposure during dragging by retaining each cell door widget set, immediately restoring fog depth after new artwork, and executing production lifecycle plus real MyGUI draw-order regressions. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Require all eight standalone custom-category cases and the three actual dialogue-colour widget cases. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     ".github/workflows/windows.yml": {
       "upstream": {
@@ -5978,9 +5978,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "29db2c658b2b422813ea659751d563dc87522408"
+        "blob": "317499dd6994f46656fab3d05467477d36f053fa"
       },
-      "purpose": "Combine the verified unified UI and navigation/graphics preparation build entries; retain both regression suites and all earlier compilation/package gates. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-25: register the native saved AI target remapping regression suite."
+      "purpose": "Combine the verified unified UI and navigation/graphics preparation build entries; retain both regression suites and all earlier compilation/package gates. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-25: register the native saved AI target remapping regression suite. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/components_tests/contentselector/testcontentmodel.cpp": {
       "upstream": null,
@@ -5989,6 +5989,17 @@
         "blob": "7bfb23c45247c71e22d04a1907473a8f145ba767"
       },
       "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts."
+    },
+    "apps/components_tests/detournavigator/navmeshdb.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "cd74983b0eaf2758afd48d063e36ca9849f84162"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "38014566e47f154ab18cc2c900cfed716d981e56"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/components_tests/detournavigator/tilecachedrecastmeshmanager.cpp": {
       "upstream": {
@@ -6012,6 +6023,14 @@
       },
       "purpose": "Bind same-executable parity, performance measurements, packaging and existing features. Retained or adapted to the official RC1 source/API."
     },
+    "apps/components_tests/esm3/testaitargetmapping.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "63261b025a17be0d78edbc6d871f79a7280653d9"
+      },
+      "purpose": "2026-11-25: 53 native regressions for all four target package types, load-order changes, legacy/dynamic/missing references, repeated save/load and mixed queues."
+    },
     "apps/components_tests/esm3/testdungeonstates.cpp": {
       "upstream": null,
       "ported": {
@@ -6027,9 +6046,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "86ed052ece31d25ba3278facbc34d0f20e1dbb7c"
+        "blob": "4371cacdcaf7797bdb54ab40edc917cedadc0172"
       },
-      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/components_tests/esm3/testlocationmarkers.cpp": {
       "upstream": null,
@@ -6038,6 +6057,14 @@
         "blob": "72c1e825ef956da03b4087e107fb6a973e5501c5"
       },
       "purpose": "Native world-map icon feature: apps/components_tests/esm3/testlocationmarkers.cpp; reviewed bounded rendering/discovery/settings/save integration, verification or assets; preserve earlier cumulative behavior. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/components_tests/loadinglistener/asynclistener.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "8f5d300207f1073a3794a6f98b3b3675c439a9f5"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/components_tests/lua/testarrivalconfiguration.cpp": {
       "upstream": null,
@@ -6409,9 +6436,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f1351a5937651bf3188f8f145a81afc190c08843"
+        "blob": "237f4256077d997b882ba4894fc4e035ca0d8733"
       },
-      "purpose": "Recover and verify the native engine worker, deterministic bulk queries and bounded resource preparation. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features."
+      "purpose": "Recover and verify the native engine worker, deterministic bulk queries and bounded resource preparation. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/engine.hpp": {
       "upstream": {
@@ -6475,9 +6502,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "64ab1834160a65a5fe5e7f95af41dd86836c9f3e"
+        "blob": "2afa1aa87f9c4e657d6f2395d30c76d2cb783ab3"
       },
-      "purpose": "Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features."
+      "purpose": "Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwbase/world.hpp": {
       "upstream": {
@@ -6746,9 +6773,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4bfb8a1fbdcd94a2b66bdb408c13efc3105bd240"
+        "blob": "ba893b9cd0093084186694185c2e91bfaac6754f"
       },
-      "purpose": "Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API.; 2026-11-20: Coalesce per-object progress widget writes at admitted loading frames; preserve draw admission, graphics service and forced refresh."
+      "purpose": "Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API.; 2026-11-20: Coalesce per-object progress widget writes at admitted loading frames; preserve draw admission, graphics service and forced refresh. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwgui/loadingscreen.hpp": {
       "upstream": {
@@ -6757,9 +6784,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "bb5884ba617b541a814243fe141bd04361e93118"
+        "blob": "6e12601decd9bbe784155af90d91d4745469e685"
       },
-      "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
+      "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwgui/luapaperdoll.cpp": {
       "upstream": null,
@@ -7133,9 +7160,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5ba6589995dddd07d02e16b08c1606c7f1ffa21d"
+        "blob": "9890111b29b2ef5258c57cacade3555bf8fa176c"
       },
-      "purpose": "Native world-map icon feature: apps/openmw/mwgui/windowmanagerimp.cpp; reviewed bounded rendering/discovery/settings/save integration, verification or assets; preserve earlier cumulative behavior. Native tooltip integration: apps/openmw/mwgui/windowmanagerimp.cpp; native configurable travel/key/cleared-cell behavior, integration tests, build wiring or user documentation; preserve cumulative baseline behavior. Apply the reviewed tooltip-root visibility policy independently of the existing HUD flag while retaining loading suppression. Apply full-image native world and local icons, including re-use, hover, zoom, live updates, and the minimap. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Use an explicit World pointer for the RC1 NotNullPtr conversion identified by the actual Windows compiler. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features."
+      "purpose": "Native world-map icon feature: apps/openmw/mwgui/windowmanagerimp.cpp; reviewed bounded rendering/discovery/settings/save integration, verification or assets; preserve earlier cumulative behavior. Native tooltip integration: apps/openmw/mwgui/windowmanagerimp.cpp; native configurable travel/key/cleared-cell behavior, integration tests, build wiring or user documentation; preserve cumulative baseline behavior. Apply the reviewed tooltip-root visibility policy independently of the existing HUD flag while retaining loading suppression. Apply full-image native world and local icons, including re-use, hover, zoom, live updates, and the minimap. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Use an explicit World pointer for the RC1 NotNullPtr conversion identified by the actual Windows compiler. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwgui/windowmanagerimp.hpp": {
       "upstream": {
@@ -7144,9 +7171,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "3d44704bed52cd03b69c3f4df9d774b1040e33ca"
+        "blob": "7e9de15fa8f90713435a34838b2293c47da0a12a"
       },
-      "purpose": "Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features."
+      "purpose": "Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwinput/bindingsmanager.cpp": {
       "upstream": {
@@ -7484,6 +7511,17 @@
         "blob": "456d6f7421103e208ff5e60e0bb79932bcae204c"
       },
       "purpose": "Connect generic Lua actor bindings to the optional frame capture. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/openmw/mwlua/types/lockable.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "2569f42ee4290f7813015dbdef83b41dee2729ac"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "a10d2978e753eec3dbadb1244bb1083a487e9126"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwlua/types/types.cpp": {
       "upstream": {
@@ -8002,9 +8040,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "dae73a0b8f9dca9c1cde967f1583fc3f07463ac2"
+        "blob": "a3b68dbb725282630b4d49e72fa6dd16caed109c"
       },
-      "purpose": "Native world-map icon feature: apps/openmw/mwstate/statemanagerimp.cpp; reviewed bounded rendering/discovery/settings/save integration, verification or assets; preserve earlier cumulative behavior. Native tooltip integration: apps/openmw/mwstate/statemanagerimp.cpp; native configurable travel/key/cleared-cell behavior, integration tests, build wiring or user documentation; preserve cumulative baseline behavior. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Native world-map icon feature: apps/openmw/mwstate/statemanagerimp.cpp; reviewed bounded rendering/discovery/settings/save integration, verification or assets; preserve earlier cumulative behavior. Native tooltip integration: apps/openmw/mwstate/statemanagerimp.cpp; native configurable travel/key/cleared-cell behavior, integration tests, build wiring or user documentation; preserve cumulative baseline behavior. Advance owner-only restoration during loading and finish before returning control or entering game-loaded Lua handlers. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/actiontalk.cpp": {
       "upstream": {
@@ -8057,9 +8095,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4c9e0c97ed0aa3b04fb8b737ea8f745d62a50998"
+        "blob": "4937732a06934f5b63ee16472efbda6b2363bf6f"
       },
-      "purpose": "Combined performance candidate: Share typed cell object-ID snapshots with structural/semantic invalidation and avoid only identical pointer registrations. Retained or adapted to the official RC1 source/API."
+      "purpose": "Combined performance candidate: Share typed cell object-ID snapshots with structural/semantic invalidation and avoid only identical pointer registrations. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/cellref.hpp": {
       "upstream": {
@@ -8068,9 +8106,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5dbc0fcccf8a45f1425fe090635282972365fbcb"
+        "blob": "48d193f428ec76b3efa8385d990defed3122a6dc"
       },
-      "purpose": "Combined performance candidate: Share typed cell object-ID snapshots with structural/semantic invalidation and avoid only identical pointer registrations. Retained or adapted to the official RC1 source/API."
+      "purpose": "Combined performance candidate: Share typed cell object-ID snapshots with structural/semantic invalidation and avoid only identical pointer registrations. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/cellreflist.hpp": {
       "upstream": {
@@ -8123,9 +8161,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "ba2d99040674602eb315d67345fca074bd7fcafc"
+        "blob": "fa912d7c220f1f11b0f03728c2f5f111e37ad339"
       },
-      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API."
+      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/esmstore.hpp": {
       "upstream": {
@@ -8134,9 +8172,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f587406c97337afe504ec06422acba1667ad0614"
+        "blob": "5bb62d1c5678406161149d724f61997ffd55c734"
       },
-      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API."
+      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/postponedphysics.hpp": {
       "upstream": null,
@@ -8153,6 +8191,17 @@
         "blob": "bf67e3925e68c2736c35cbdc1ca0ccf58d224603"
       },
       "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/openmw/mwworld/ptr.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "8b3f77e805b4d886ed65d5489a2c7afaedb77a82"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "c80a42de826d4f76fdb4749f4e359daa3a86eec3"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/ptrregistry.hpp": {
       "upstream": {
@@ -8224,9 +8273,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "c2575f8c0ecfc7cb51445b2456fba4dff2733fc7"
+        "blob": "c14b65b3722d19b98e67a392b240f5ed416aa7d3"
       },
-      "purpose": "Add data-driven location selection, settings and scene lifecycle integration on the accepted cumulative source. Preserve the scalar rendering result and owner-thread scene traversal while batching compatible visual queries. Expose the door record ID with the already-collected native marker without loading destination cells. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Retained or adapted to the official RC1 source/API. Expose existing measured actor velocity calculation with invalid-step guard; preserve normal spell target velocity calculation. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features."
+      "purpose": "Add data-driven location selection, settings and scene lifecycle integration on the accepted cumulative source. Preserve the scalar rendering result and owner-thread scene traversal while batching compatible visual queries. Expose the door record ID with the already-collected native marker without loading destination cells. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Retained or adapted to the official RC1 source/API. Expose existing measured actor velocity calculation with invalid-step guard; preserve normal spell target velocity calculation. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw/mwworld/worldimp.hpp": {
       "upstream": {
@@ -8284,9 +8333,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "e62c0c0f4306599434bbb1df987d9e17557bb1b7"
+        "blob": "a693885bdd6c90551ec42e26176c70bd49819d76"
       },
-      "purpose": "Preserve verified HBFS god-mode repair 809fc3b3 alongside transition readiness; retain both regression suites, and require the five magic-effect tests in cumulative Windows validation. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features."
+      "purpose": "Preserve verified HBFS god-mode repair 809fc3b3 alongside transition readiness; retain both regression suites, and require the five magic-effect tests in cumulative Windows validation. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "apps/openmw_tests/controls-test-main.cpp": {
       "upstream": null,
@@ -8531,6 +8580,14 @@
       },
       "purpose": "Recover and verify the native engine worker, deterministic bulk queries and bounded resource preparation. Regression coverage for lazy widget attachment, material decisions, ordered composite work or whole-world lookups. Retained or adapted to the official RC1 source/API. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
     },
+    "apps/openmw_tests/mwworld/testcellref.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "b0ffc13affc0a955f1ed189ba8bea40fc4655c65"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
     "apps/openmw_tests/mwworld/testpostponedphysics.cpp": {
       "upstream": null,
       "ported": {
@@ -8554,6 +8611,28 @@
         "blob": "4f5a100d35a56e265fa12fc8490e3cab1b8584d1"
       },
       "purpose": "Cell streaming batch: indexed renderer unloading, validated preload plan reuse, cost-sensitive retention and cooperative resource cleanup; native regressions and complete cumulative Windows verification. Register the door class in the fixture itself so filtered optimized/rollback runs do not depend on another test suite. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/openmw_tests/mwworld/testptr.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "9d1dd7aa60b6220a18a5103e7106f21e8572eaf4"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "33ebd20ce78957f729da9724897efaf0afd6bbce"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
+    "apps/openmw_tests/mwworld/teststore.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "b4b46c5dd5ae51c419109eea0849531dda4c64c0"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "218d80d990790f0d939911908ff167ad5ae7faab"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/CMakeLists.txt": {
       "upstream": {
@@ -8650,6 +8729,17 @@
         "blob": "e869870a43484749ef987ae70278ee4b4a26c001"
       },
       "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts."
+    },
+    "components/detournavigator/navmeshdb.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "bfc6dd5ecb514ea8ee71b621cbf01bb934e2487f"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "1e228bb818b63f6bea993292a7b002c8a582a184"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/detournavigator/stats.cpp": {
       "upstream": {
@@ -8773,6 +8863,28 @@
       },
       "purpose": "Format inventory and other form identifiers without allocating a maximum-length buffer. Retained or adapted to the official RC1 source/API."
     },
+    "components/esm3/aisequence.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "e448582bad4674740fc77023384373adf44fd47c"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "fbbb2eb309ad39b2c0bbef535d8e226306602ee2"
+      },
+      "purpose": "2026-11-25: remap modern cached AI actor references through the save content mapping; clear references whose content provider is absent; preserve legacy and dynamic reference semantics."
+    },
+    "components/esm3/cellref.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "927f5174956b1655de766d9cf2414439175ea642"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "9b7844e820c4901e7033c3d39a805dab7eb21928"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
     "components/esm3/dungeonstates.cpp": {
       "upstream": null,
       "ported": {
@@ -8796,9 +8908,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "b8a953f5366d44fd59b21fd8d72405d295a65dc7"
+        "blob": "949a5518df9c4034f499ae53a34b842cf84ededd"
       },
-      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/esm3/esmwriter.hpp": {
       "upstream": {
@@ -8807,9 +8919,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "1f1caf90a9db5bb365539e85adcc94d65722e94a"
+        "blob": "d566eed0196e1d4529a892a38067e72ea77a647b"
       },
-      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/esm3/globalmap.cpp": {
       "upstream": {
@@ -8840,6 +8952,17 @@
         "blob": "01bf3501315e53053662ac821450cafa558f48fb"
       },
       "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+    },
+    "components/loadinglistener/asynclistener.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "af121e3a2b862f7633a2df9a8d8aff0492ec4989"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "fa292720ab6ab088b9d93f16e7f1404d7e6bf926"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/loadinglistener/loadinglistener.hpp": {
       "upstream": {
@@ -9390,6 +9513,17 @@
         "blob": "b8783349b910fdd4b45f0743e3344cef902a8e00"
       },
       "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts."
+    },
+    "components/myguiplatform/myguirendermanager.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "df0bb7d8a0b2bfb4ab587e367d2f23058c2a10ed"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "3c50298cb179ff486a1e836cb268d3b8db93942e"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "components/resource/boundedcache.hpp": {
       "upstream": null,
@@ -10321,6 +10455,22 @@
       },
       "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts."
     },
+    "custom/053-backports/README.md": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "23e978e1b6d117567716c850056cad6821a3c7a3"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
+    "custom/053-backports/verify-tests.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "bc0639613846f4818c2ad85dd448d2db13334329"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
     "custom/advanced-world-map/Advanced World Map - Rebuild Fix/README.txt": {
       "upstream": null,
       "ported": {
@@ -10424,6 +10574,14 @@
         "blob": "89bca14328673bacb7dc73b41ff27f8fe07a978d"
       },
       "purpose": "Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline."
+    },
+    "custom/ai-target-remapping/README.md": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "3603c87267a285adcc6dfd4470fd8a5492b18bc2"
+      },
+      "purpose": "2026-11-25: document the generic saved AI target correction, invariants, native tests, and limits on already-resaved targets."
     },
     "custom/automatic-lighting/README.md": {
       "upstream": null,
@@ -11793,6 +11951,30 @@
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1."
     },
+    "custom/loading-frame-copy/README.md": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "6f8ad0129f65af9f40f55bb7728763652ba263c1"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
+    "custom/loading-frame-copy/test-frame-copy.cpp.in": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "dbb794823f0239a97cf79135acc6974f6c94da71"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
+    "custom/loading-frame-copy/test-frame-copy.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "ee2bac39e6418e7dab30a4ad8d1f154de9fe0b65"
+      },
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+    },
     "custom/loading-repair/README.md": {
       "upstream": null,
       "ported": {
@@ -12669,9 +12851,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "4c62038385e5828204c8874b8a42727bea75827d"
+        "blob": "57e75ab74e1c8f48434deef5ef5808e04feda00b"
       },
-      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work."
+      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "custom/performance-tests/test-postload-integration.py": {
       "upstream": null,
@@ -12717,9 +12899,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "e60097cd5d3a28d18ef0484f3d14c88e9fcf7605"
+        "blob": "3cc754434c733094f74e03d77b638d39a44d5353"
       },
-      "purpose": "Require exact retention of all other production/resources paths and original loading admission/graphics lifecycle. Bind accepted ffca70e5 loading optimization to its original baseline and preserve its three source files exactly in the combined build."
+      "purpose": "Require exact retention of all other production/resources paths and original loading admission/graphics lifecycle. Bind accepted ffca70e5 loading optimization to its original baseline and preserve its three source files exactly in the combined build. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
     },
     "custom/performance-tests/vfs.cpp": {
       "upstream": null,
@@ -14063,33 +14245,6 @@
         "blob": "40d428f159e2c717aaf6726c8e60e1f46ed246a4"
       },
       "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API."
-    },
-    "components/esm3/aisequence.cpp": {
-      "upstream": {
-        "mode": "100644",
-        "blob": "e448582bad4674740fc77023384373adf44fd47c"
-      },
-      "ported": {
-        "mode": "100644",
-        "blob": "fbbb2eb309ad39b2c0bbef535d8e226306602ee2"
-      },
-      "purpose": "2026-11-25: remap modern cached AI actor references through the save content mapping; clear references whose content provider is absent; preserve legacy and dynamic reference semantics."
-    },
-    "apps/components_tests/esm3/testaitargetmapping.cpp": {
-      "upstream": null,
-      "ported": {
-        "mode": "100644",
-        "blob": "63261b025a17be0d78edbc6d871f79a7280653d9"
-      },
-      "purpose": "2026-11-25: 53 native regressions for all four target package types, load-order changes, legacy/dynamic/missing references, repeated save/load and mixed queues."
-    },
-    "custom/ai-target-remapping/README.md": {
-      "upstream": null,
-      "ported": {
-        "mode": "100644",
-        "blob": "3603c87267a285adcc6dfd4470fd8a5492b18bc2"
-      },
-      "purpose": "2026-11-25: document the generic saved AI target correction, invariants, native tests, and limits on already-resaved targets."
     }
   },
   "intentional_retirements": {
@@ -14113,5 +14268,36 @@
     "scope": "actual scene emitters in interiors; no mod/cell names in runtime logic",
     "retired_profile": "files/data/shader_profiles/horror_mod.yaml",
     "source_identity_is_not_gameplay_evidence": true
+  },
+  "selected_053_backports": {
+    "reviewed_custom_baseline": "e0e11148592690f5381bd613e0d24328b3101502",
+    "upstream_snapshot": "d559b39faf7c357ffe2b7727794210899597d56c",
+    "sources": {
+      "5754": "086836dd7678d71eb8ac7160cebcdea8119a5810",
+      "5674": "06a88fe9926a7dcd6336054ecf199344e1f25d87",
+      "5782": "d9b61c60297ef2d5fea562a32bb8fab873d01d59",
+      "5780": "787892c6322c5a094c7780df66e760d9e7f5f786",
+      "5793": "2e8e9c220e59976e44cdb3b5a4b4be20895bb041",
+      "5788": "d559b39faf7c357ffe2b7727794210899597d56c"
+    },
+    "custom_adaptations": [
+      "Retain encoded-record reuse and worker-based durable atomic save publication.",
+      "Retain transient per-type reference indexes and saved-AI target remapping.",
+      "Persist zero-level lock state transitions even if the numeric level is unchanged.",
+      "Report existing startup work without an additional scan or waiting stage.",
+      "Retain forced progress and loading graphics service; narrowly adapt frame capture.",
+      "Retain every prior native testcase identity; strengthen cached/live record interleaving."
+    ],
+    "already_superseded": [
+      "5778",
+      "5809"
+    ],
+    "deferred": [
+      "5762"
+    ],
+    "save_format_changed": false,
+    "vulkan_in_normal_engine": false,
+    "native_test_contract": "custom/053-backports/verify-tests.py",
+    "meaning": "Reviewed source identity. Native execution, graphics behavior and gameplay evidence are separate."
   }
 }
