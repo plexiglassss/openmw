@@ -410,6 +410,8 @@ namespace MWGui
         void asyncPrepareSaveMap() override;
         void advanceSaveMapRestore(bool finish) override;
 
+        void copyNextFrameToLoadingScreen() override;
+
         WindowBase* getActiveControllerWindow() override;
         int getControllerMenuHeight() override;
         void cycleActiveControllerWindow(bool next) override;

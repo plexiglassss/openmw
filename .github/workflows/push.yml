@@ -252,6 +252,8 @@ jobs:
           if ($LASTEXITCODE) { throw 'Loading Reporter worker, notification or exception regression failed' }
           python custom/performance-tests/test-loading-progress.py --output loading-progress-windows.json
           if ($LASTEXITCODE) { throw 'Loading progress presentation or graphics-service regression failed' }
+          python custom/loading-frame-copy/test-frame-copy.py --output loading-frame-copy-tests.json
+          if ($LASTEXITCODE) { throw 'Frame-numbered loading/saving background regressions failed' }
           python custom/performance-tests/verify-loading-quality.py --output loading-quality-preservation.json
           if ($LASTEXITCODE) { throw 'Loading optimization changed scenery, visibility or readiness behavior' }
       - name: Verify stock menu layout preservation
@@ -667,6 +669,8 @@ jobs:
           Remove-Item Env:OPENMW_LUA_UI_LEGACY_LAYOUT,Env:OPENMW_LUA_UI_LEGACY_UPDATES,Env:OPENMW_COMBINED_PERFORMANCE,Env:OPENMW_LUA_CELL_QUERY_CACHE -ErrorAction SilentlyContinue
           ./build/openmw-tests.exe --gtest_output=xml:openmw-tests.xml
           if ($LASTEXITCODE) { throw 'Engine regressions failed' }
+          python custom/053-backports/verify-tests.py
+          if ($LASTEXITCODE) { throw 'Selected 0.53 backport native regressions did not execute successfully' }
           try {
             $env:OPENMW_LUA_UI_LEGACY_LAYOUT = '1'
             ./build/openmw-tests.exe --gtest_filter=LuaUiLayoutTest.*:LuaUiPropertyTest.*:ModControlsInteractionTest.* --gtest_output=xml:lua-ui-legacy-tests.xml
@@ -904,6 +908,10 @@ jobs:
           Copy-Item custom/save-load-performance/README.md install/SAVE-LOAD-PERFORMANCE.md
           Copy-Item atomic-save-windows.log,save-load-content-mapping.json install/
           Copy-Item custom/rc1/README.md install/RC1-PORT.md
+          Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
+          Copy-Item backport-native-verification.json install/
+          Copy-Item custom/loading-frame-copy/README.md install/LOADING-FRAME-COPY.md
+          Copy-Item loading-frame-copy-tests.json install/
           Copy-Item custom/town-performance/README.md install/TOWN-PERFORMANCE.md
           Copy-Item custom/cell-streaming/ACTIVATION-20261118.md install/CELL-ACTIVATION.md
           Copy-Item activation-tests.json install/
@@ -1031,6 +1039,8 @@ jobs:
         with:
           name: cumulative-native-evidence-${{ env.CUMULATIVE_COMMIT }}
           path: |
+            backport-native-verification.json
+            loading-frame-copy-tests.json
             install/verification/WINDOWS-DISTRIBUTION.json
             stock-menu-layout.json
             loading-reporter-windows.log
@@ -1162,6 +1172,8 @@ jobs:
           python3 custom/terrain-preparation/verify-tests.py --graphics scenery-native-gl-tests.xml --output terrain-gl-verification.json
       - name: Reproduce and verify loading progress and framebuffer retention
         run: python3 custom/frame-generation/tests/frame_contents_gl.py /usr/include
+      - name: Verify frame-numbered loading and save captures on actual OSG and Mesa
+        run: python3 custom/loading-frame-copy/test-frame-copy.py --graphics --output loading-frame-copy-gl.json
       - name: Exercise location rendering shaders on Mesa
         run: python3 scripts/test_location_rendering_shaders.py
       - name: Compare production GPU skinning shaders with CPU deformation
@@ -1177,6 +1189,7 @@ jobs:
         with:
           name: location-rendering-shaders-${{ env.CUMULATIVE_COMMIT }}
           path: |
+            loading-frame-copy-gl.json
             location-rendering-shader-tests.json
             gpu-skinning-gl-tests.json
             gpu-skinning-native-gl-tests.xml

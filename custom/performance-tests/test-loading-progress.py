@@ -115,7 +115,7 @@ struct LoadingScreen {
     int mNestedLoadingCount = 1, copies = 0, wallpapers = 0;
     double getTargetFrameRate() const { return 120; }
     void changeWallpaper() { ++wallpapers; }
-    void setupCopyFramebufferToTextureCallback() { ++copies; }
+    void showFrameCopy() { ++copies; }
     void setProgressRange(size_t range);
     void setProgress(size_t value);
     void increaseProgress(size_t increase = 1);

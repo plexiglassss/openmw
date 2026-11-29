@@ -2,9 +2,10 @@
 
 This source-preservation check is additional to native graphics/readiness tests;
 it does not establish visual parity or performance on the user's installed mods.
-The accepted optimization is checked against its original baseline, then its
-production Git blobs are byte-matched in the combined build. Other cumulative changes
-are checked separately by the RC1 source plan and their own regression tests.
+The accepted optimization is checked against its original baseline. The Reporter
+blobs remain exact; LoadingScreen accepts only the pinned upstream frame-copy
+repair while keeping progress, admission and graphics service unchanged. Other
+cumulative changes are checked by the RC1 source plan and feature regressions.
 """
 from pathlib import Path
 import argparse
@@ -15,6 +16,10 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[2]
 BASE = '8f466b0b6c736c12d7f5a76eebf6cf46434a0017'
 PERFORMANCE = 'ffca70e561427c3b54ec3e1972db3ce0fc20a0a3'
+FRAME_COPY_UPSTREAM = 'd559b39faf7c357ffe2b7727794210899597d56c'
+FRAME_COPY_PORT_BLOB = 'ba893b9cd0093084186694185c2e91bfaac6754f'
+FRAME_COPY_BASE = 'e0e11148592690f5381bd613e0d24328b3101502'
+LOADING_SCREEN = 'apps/openmw/mwgui/loadingscreen.cpp'
 
 
 def git(*args):
@@ -44,6 +49,12 @@ def main():
         raise RuntimeError(f'Unexpected accepted optimization changes: {sorted(changes ^ expected)}')
     for path in sorted(expected):
         accepted = git('show', PERFORMANCE + ':' + path)
+        if path == LOADING_SCREEN:
+            # This is the reviewed !5788 backport, not permission to change other
+            # loading behavior. The entire adapted source remains blob-bound.
+            if git('rev-parse', 'HEAD:' + path).decode().strip() != FRAME_COPY_PORT_BLOB:
+                raise RuntimeError('Reviewed frame-copy port changed: ' + path)
+            accepted = git('show', 'HEAD:' + path)
         if git('show', 'HEAD:' + path) != accepted:
             raise RuntimeError('Accepted loading optimization changed in committed build: ' + path)
         # Git's Windows checkout can use CRLF. Compare normalized text bytes so
@@ -52,15 +63,14 @@ def main():
         current = (ROOT / path).read_bytes().replace(b'\r\n', b'\n')
         if current != accepted.replace(b'\r\n', b'\n'):
             raise RuntimeError('Accepted loading optimization changed in combined build: ' + path)
-    path = 'apps/openmw/mwgui/loadingscreen.cpp'
+    path = LOADING_SCREEN
     before = git('show', BASE + ':' + path).decode()
+    optimized = git('show', PERFORMANCE + ':' + path).decode()
     after = (ROOT / path).read_text()
     unchanged = [
         'double LoadingScreen::getTargetFrameRate() const',
         'void LoadingScreen::loadingOn()', 'void LoadingScreen::loadingOff()',
         'bool LoadingScreen::needToDrawLoadingScreen()', 'void LoadingScreen::refresh(bool force)',
-        'void operator()(osg::RenderInfo& renderInfo) const override',
-        'void LoadingScreen::setupCopyFramebufferToTextureCallback()',
     ]
     for signature in unchanged:
         if body(before, signature) != body(after, signature):
@@ -68,8 +78,33 @@ def main():
     marker = '        if (mShowWallpaper && mTimer.time_m()'
     before_draw = body(before, 'void LoadingScreen::draw(bool force)')
     after_draw = body(after, 'void LoadingScreen::draw(bool force)')
+    if after_draw.count('showFrameCopy();') != 1:
+        raise RuntimeError('Expected exactly one reviewed frame-copy selection')
+    after_draw = after_draw.replace('showFrameCopy();', 'setupCopyFramebufferToTextureCallback();')
     if before_draw[before_draw.index(marker):] != after_draw[after_draw.index(marker):]:
         raise RuntimeError('Admitted graphics service or compilation budget changed')
+    if body(optimized, 'void LoadingScreen::draw(bool force)') != after_draw:
+        raise RuntimeError('Accepted progress presentation or draw admission changed')
+    preserved_progress = [
+        'void LoadingScreen::setProgressRange(size_t range)',
+        'void LoadingScreen::setProgress(size_t value)',
+        'void LoadingScreen::increaseProgress(size_t increase)',
+    ]
+    for signature in preserved_progress:
+        if body(optimized, signature) != body(after, signature):
+            raise RuntimeError('Accepted progress accounting changed: ' + signature)
+    state_path = 'apps/openmw/mwstate/statemanagerimp.cpp'
+    save_signature = 'void MWState::StateManager::saveGame(std::string_view description, const Slot* slot)'
+    prior_save = body(git('show', FRAME_COPY_BASE + ':' + state_path).decode(), save_signature)
+    current_save = body((ROOT / state_path).read_text(), save_signature)
+    screenshot_hook = (
+        '        // Older frames may still show the menu closed for saving, so the loading screen copies the screenshot frame\n'
+        '        MWBase::Environment::get().getWindowManager()->copyNextFrameToLoadingScreen();\n'
+    )
+    if current_save.count(screenshot_hook + '        writeScreenshot(profile.mScreenshot);') != 1:
+        raise RuntimeError('The reviewed frame-copy request must immediately precede the save screenshot')
+    if current_save.replace(screenshot_hook, '', 1) != prior_save:
+        raise RuntimeError('Save feedback, serialization or asynchronous atomic publication changed')
     result = {
         'result': 'PASS', 'baseline': BASE, 'accepted_performance_commit': PERFORMANCE,
         'commit': git('rev-parse', 'HEAD').decode().strip(),
@@ -77,7 +112,14 @@ def main():
         'admitted_graphics_service_unchanged': True,
         'accepted_optimization_all_other_production_files_unchanged': True,
         'loading_optimization_preserved_in_combined_build': True,
-        'source_comparison': 'exact Git blobs; working source bytes after CRLF normalization',
+        'source_comparison': 'exact Reporter Git blobs and pinned frame-copy port blob; '
+                             'all progress/admission/graphics service bodies preserved; '
+                             'working source bytes after CRLF normalization',
+        'frame_copy_upstream': FRAME_COPY_UPSTREAM,
+        'frame_copy_port_blob': FRAME_COPY_PORT_BLOB,
+        'save_body_preserved_from': FRAME_COPY_BASE,
+        'save_body_only_change': 'request the next loading background immediately before the existing screenshot',
+        'unchanged_progress_methods': preserved_progress,
         'candidate_sha256': {p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest() for p in sorted(changes)},
         'limitations': 'Loading optimization source preservation only. Other combined changes are verified separately '
                        'by the RC1 source plan and feature regressions; native graphics/readiness tests and user '

@@ -180,12 +180,17 @@ namespace MWWorld
 
     void CellRef::setCharge(int charge)
     {
-        std::visit(ESM::VisitOverload{
-                       [&](ESM4::Reference& /*ref*/) {},
-                       [&](ESM4::ActorCharacter&) {},
-                       [&](ESM::CellRef& ref) { ref.mChargeInt = charge; },
-                   },
-            mCellRef.mVariant);
+        if (charge != getCharge())
+        {
+            mChanged = true;
+
+            std::visit(ESM::VisitOverload{
+                           [&](ESM4::Reference& /*ref*/) {},
+                           [&](ESM4::ActorCharacter&) {},
+                           [&](ESM::CellRef& ref) { ref.mChargeInt = charge; },
+                       },
+                mCellRef.mVariant);
+        }
     }
 
     void CellRef::applyChargeRemainderToBeSubtracted(float chargeRemainder)
@@ -199,6 +204,7 @@ namespace MWWorld
                 cellRef3.mChargeIntRemainder = newChargeRemainder;
                 if (cellRef3.mChargeInt < 0)
                     cellRef3.mChargeInt = 0;
+                mChanged = true;
             }
         };
         std::visit(ESM::VisitOverload{
@@ -221,12 +227,17 @@ namespace MWWorld
 
     void CellRef::setChargeFloat(float charge)
     {
-        std::visit(ESM::VisitOverload{
-                       [&](ESM4::Reference& /*ref*/) {},
-                       [&](ESM4::ActorCharacter&) {},
-                       [&](ESM::CellRef& ref) { ref.mChargeFloat = charge; },
-                   },
-            mCellRef.mVariant);
+        if (charge != getChargeFloat())
+        {
+            mChanged = true;
+
+            std::visit(ESM::VisitOverload{
+                           [&](ESM4::Reference& /*ref*/) {},
+                           [&](ESM4::ActorCharacter&) {},
+                           [&](ESM::CellRef& ref) { ref.mChargeFloat = charge; },
+                       },
+                mCellRef.mVariant);
+        }
     }
 
     const std::string& CellRef::getGlobalVariable() const
@@ -268,6 +279,7 @@ namespace MWWorld
     {
         if (owner != getOwner())
         {
+            mChanged = true;
             std::visit(ESM::VisitOverload{
                            [&](ESM4::Reference& /*ref*/) {},
                            [&](ESM4::ActorCharacter&) {},
@@ -344,6 +356,10 @@ namespace MWWorld
 
     void CellRef::setLocked(bool locked)
     {
+        if (locked == isLocked())
+            return;
+        // A zero-level lock changes state without changing the numeric level.
+        mChanged = true;
         std::visit(ESM::VisitOverload{
                        [&](ESM4::Reference& ref) { ref.mIsLocked = locked; },
                        [&](ESM4::ActorCharacter&) {},
