@@ -13723,7 +13723,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "7f75ce70c5472a24f6fa484c006ac89bd284dc13"
+        "blob": "e17fdeb28149c0a2bd8a4f96622816e5f6a61850"
       },
       "purpose": "Isolated experimental static Vulkan asset preview using current NIF/VFS, pinned dependencies and actual Vulkan pixel validation; normal engine and save handling unchanged."
     },
@@ -14451,6 +14451,7 @@
     "normal_engine_changed": false,
     "save_access": false,
     "vsg_commit": "f0110c5fc83858d662101cdcb2018d38b43a1054",
-    "verification": "Separate actual Linux Vulkan pixel/window tests and packaged Windows CPU asset tests; no Windows GPU or gaming performance claim."
+    "verification": "Separate actual Linux Vulkan pixel/window tests and packaged Windows CPU asset tests; no Windows GPU or gaming performance claim.",
+    "bullet_precision": "Use the unchanged engine link probe against actual resolved headers/libraries; tested with real float and double variants."
   }
 }

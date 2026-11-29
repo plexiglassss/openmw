@@ -19,7 +19,6 @@ endif()
 find_package(OpenSceneGraph 3.6 REQUIRED COMPONENTS osg osgDB)
 find_package(Bullet CONFIGS BulletConfig-float64.cmake QUIET COMPONENTS BulletCollision LinearMath)
 if(BULLET_FOUND)
-    set(PREVIEW_BULLET_DOUBLE ON)
     if(NOT IS_ABSOLUTE "${BULLET_INCLUDE_DIRS}")
         set(BULLET_INCLUDE_DIRS "${BULLET_ROOT_DIR}/${BULLET_INCLUDE_DIRS}")
     endif()
@@ -29,6 +28,14 @@ endif()
 string(REGEX MATCHALL "((optimized|debug);)?[^;]*(BulletCollision|LinearMath)[^;]*" BULLET_LIBRARIES "${BULLET_LIBRARIES}")
 find_path(PREVIEW_BULLET_INCLUDE_DIR BulletCollision/CollisionShapes/btTriangleMesh.h
     HINTS ${BULLET_INCLUDE_DIRS} PATH_SUFFIXES bullet REQUIRED)
+
+# Package filenames do not reliably identify Bullet's ABI (the Windows vcpkg
+# package also uses doubles). Reuse the engine's link probe with the same
+# resolved headers and libraries that this target will actually consume.
+set(BULLET_INCLUDE_DIRS "${PREVIEW_BULLET_INCLUDE_DIR}")
+include("${OPENMW_SOURCE_ROOT}/cmake/CheckBulletPrecision.cmake")
+set(PREVIEW_BULLET_DOUBLE ${HAS_DOUBLE_PRECISION_BULLET})
+message(STATUS "Vulkan preview Bullet double precision: ${PREVIEW_BULLET_DOUBLE}")
 
 include(FetchContent)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build the experimental VSG dependency statically")
