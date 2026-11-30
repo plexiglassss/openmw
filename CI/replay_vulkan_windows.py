@@ -19,7 +19,7 @@ import zipfile
 REPO = 'plexiglassss/openmw'
 SDK_SHA = '81f474711e9042f4cd22b31b2f7a8870db2e428b21586fb43dd80150be97310d'
 WGL_SHA = '64e84cf13d67dd354640bf443ed0445e6a83afd06a5729f0750b3744d633b3f1'
-LVP_SHA = 'e47cfe0be35f0c40c3d488c0e965d10656154ed55cfdfe4f4d79d4395672dc02'
+LVP_SHA = WGL_SHA
 SDK_FILES = {
     'VkLayer_khronos_profiles.dll': '45a441cc988675a85136fdf7e959e95e9120369534add86e17f8a1f788b14e54',
     'VkLayer_khronos_profiles.json': '9b8320d1b29fe17c84053fc479f38b6b2a5455dfa63d5f1eba4bdf531bd32ab1',
@@ -28,8 +28,8 @@ SDK_FILES = {
     'vulkaninfoSDK.exe': 'a768cb815af3de5366721f4e014d41f5dcb1c8eaa0faeb04d28af1a630a1f04a',
 }
 LVP_FILES = {
-    'vulkan_lvp.dll': '9b38f338593a80aaa679f7b20ff74ca9c1b5257bdeea1853cb74e879fae1a76a',
-    'lvp_icd.x86_64.json': '46271424c1818a71c025214446642e9905a4847d15c8ad0f690e9b05918420cc',
+    'vulkan_lvp.dll': 'ed801c8c08f085ddc4b006fbd7f5e5470cfb9a371575b5595aa2d21941687b2f',
+    'lvp_icd.x86_64.json': '88e3d37e12ed0947950ee39416f3395bd17cd86d3e18f69d4f834bb0716b082b',
 }
 WGL_FILES = {
     'opengl32.dll': '2ae2472a335b400bbc0d16b99981feacb3a7653eb4add6f694ac0e6d6351bbb3',
@@ -39,6 +39,15 @@ TEST_EXES = ('components-tests.exe', 'openmw-tests.exe', 'openmw-cs-tests.exe')
 PROFILE_TESTS = {
     'VulkanLayers.a_profile_constrains_what_the_probe_reads',
     'VulkanLayers.the_floor_refuses_a_push_descriptor',
+}
+HEADLESS_PROBES = {
+    'MWRenderGpuSceneVk.queues_particle_readbacks',
+    'MWRenderGpuSceneVk.discards_terminal_particle_state',
+    'MWRenderGpuSceneVk.retains_failed_particle_detach',
+    'MWRenderGpuSceneVk.stops_after_particle_failure',
+    'MWRenderGpuSceneVk.hung_readback_loses_device',
+    'MWRenderGpuSceneVk.retries_weather_particle_handoff',
+    'MWRenderGpuSceneVk.drains_frames_before_stop',
 }
 
 
@@ -396,11 +405,10 @@ $rows = @($files | ForEach-Object {
     for name, digest in SDK_FILES.items():
         if sha(runtime / name) != digest:
             raise ValueError('SDK test runtime SHA256 mismatch: ' + name)
-    # Keep the already exercised WGL shader-test runtime. Vulkan uses the 25.2.8
-    # driver family that completed the earlier full hosted graphics suite;
-    # the later 26.3.1 Linux run stalled in a graphics case. This pin does not
-    # itself establish a Windows result: capability preflight and all tests run.
-    for version, archive_hash, files in [('26.3.1', WGL_SHA, WGL_FILES), ('25.2.8', LVP_SHA, LVP_FILES)]:
+    # Probe the newer pinned Windows ICD after the 25.2.8 replay reported an
+    # access violation in swapchain exhaustion and no headless surface support.
+    # This change alone establishes neither a driver diagnosis nor acceptance.
+    for version, archive_hash, files in [('26.3.1', WGL_SHA, {**WGL_FILES, **LVP_FILES})]:
         mesa = cache / ('mesa3d-' + version + '-release-msvc.7z')
         download('https://github.com/pal1000/mesa-dist-win/releases/download/' + version + '/' + mesa.name,
             mesa, archive_hash)
@@ -415,7 +423,7 @@ $rows = @($files | ForEach-Object {
         shutil.copy2(runtime / name, build / name)
     save(evidence / 'software-runtime.json', {'sdk_archive_sha256': SDK_SHA,
         'wgl_version': '26.3.1', 'wgl_archive_sha256': WGL_SHA, 'wgl_files': WGL_FILES,
-        'vulkan_version': '25.2.8', 'vulkan_archive_sha256': LVP_SHA, 'vulkan_files': LVP_FILES,
+        'vulkan_version': '26.3.1', 'vulkan_archive_sha256': LVP_SHA, 'vulkan_files': LVP_FILES,
         'sdk_files': SDK_FILES, 'scope': 'Test-only; original package ZIP is unchanged.'})
     receipt = evidence / 'registry.json'
     register_layers(root, runtime, receipt)
@@ -458,8 +466,16 @@ $rows = @($files | ForEach-Object {
         registrations[name] = registered_tests(listing.read_text(encoding='utf-8', errors='replace'))
         xml = evidence / (name + '.xml')
         log = evidence / (name + '.log')
-        row = command([build / exe, '--gtest_output=xml:' + str(xml), '--gtest_color=no'], log, build, env, 3600)
+        selected = sorted(HEADLESS_PROBES) if args.diagnostic and name == 'openmw' else registrations[name]
+        if not set(selected).issubset(registrations[name]):
+            raise ValueError('A diagnostic testcase is not registered')
+        test_command = [build / exe, '--gtest_output=xml:' + str(xml), '--gtest_color=no']
+        if args.diagnostic and name == 'openmw':
+            test_command.append('--gtest_filter=' + ':'.join(selected))
+        print('Starting ' + name + ': ' + str(len(selected)) + ' registered cases', flush=True)
+        row = command(test_command, log, build, env, 900 if args.diagnostic else 3600)
         row['name'] = name
+        row['selected_cases'] = selected
         runs.append(row)
         run_vulkan_tests.split_log(log.read_text(encoding='utf-8', errors='replace'), evidence / 'tests' / name)
         print(name + ' native suite returned ' + str(row['returncode']), flush=True)
@@ -467,6 +483,24 @@ $rows = @($files | ForEach-Object {
         'layer_path': str(runtime), 'runs': runs[:2]})
     save(evidence / 'all-runs.json', runs)
     save(evidence / 'registered-tests.json', registrations)
+    if args.diagnostic:
+        import xml.etree.ElementTree as ET
+        observed = []
+        for row in runs:
+            report = ET.parse(evidence / (row['name'] + '.xml')).getroot()
+            cases = list(report.iter('testcase'))
+            identities = [case.get('classname') + '.' + case.get('name') for case in cases]
+            if set(identities) != set(row['selected_cases']) or len(identities) != len(row['selected_cases']):
+                raise ValueError('Diagnostic XML differs from its explicitly selected cases')
+            observed.append({'name': row['name'], 'summary': report.attrib,
+                'skipped': [{'name': case.get('classname') + '.' + case.get('name'),
+                    'reason': case.find('skipped').get('message', '')} for case in cases if case.find('skipped') is not None]})
+        save(evidence / 'diagnostic.json', {'scope': 'Diagnostic only; not full native acceptance or a delivery package',
+            'has_headless_surface': 'VK_EXT_headless_surface' in capabilities, 'runs': observed})
+        if any(row['returncode'] for row in runs):
+            raise ValueError('A diagnostic native suite failed; retained XML and logs identify the result')
+        return {'result': 'DIAGNOSTIC_COMPLETE', 'source_run': args.source_run,
+            'source_commit': args.source_sha, 'scope': 'Selected diagnostic run only; delivery is prohibited.'}
     require_command([sys.executable, root / 'CI/check_vulkan_preservation.py', '--input', evidence],
         evidence / 'strict-preservation.log', root, env)
     import xml.etree.ElementTree as ET
@@ -512,6 +546,7 @@ def main():
     parser.add_argument('--source-sha')
     parser.add_argument('--root', required=True, type=Path)
     parser.add_argument('--cleanup', action='store_true')
+    parser.add_argument('--diagnostic', action='store_true', help='Collect bounded component and headless-capability diagnostics; never assert delivery acceptance')
     args = parser.parse_args()
     if sys.platform != 'win32':
         raise RuntimeError('This replay requires actual Windows')

@@ -9,6 +9,9 @@ permissions:
   contents: read
   actions: read
 
+env:
+  OPENMW_REPLAY_DIAGNOSTIC: '1'
+
 jobs:
   NativeReplay:
     runs-on: windows-2022
@@ -32,10 +35,12 @@ jobs:
           --source-run 46409046262
           --source-sha 65fad808787054e2ee8c495ced3a9172caff1fa1
           --root "${{ github.workspace }}"
+          --diagnostic
       - name: Restore private test registry entries
         if: always()
         run: python ci-replay/CI/replay_vulkan_windows.py --root "${{ github.workspace }}" --cleanup
       - uses: actions/upload-artifact@v6
+        if: success() && env.OPENMW_REPLAY_DIAGNOSTIC != '1'
         with:
           name: OpenMW-Vulkan-Windows-65fad808-verified
           if-no-files-found: error
