@@ -49,7 +49,7 @@ namespace MWRender::Clockwork
     namespace
     {
         constexpr std::uint32_t sMagic = 0x434d5743;
-        constexpr std::uint32_t sVersion = 3;
+        constexpr std::uint32_t sVersion = 4;
         constexpr std::uint32_t sIndexMagic = 0x494d5743;
         // Version discovery rules and encoded material state together.
         constexpr std::uint32_t sIndexVersion = 1;

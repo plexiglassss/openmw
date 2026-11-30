@@ -624,6 +624,79 @@ namespace
             EXPECT_GT(count, 0u);
     }
 
+    TEST(PipelineInfo, describes_optional_slot_output_without_allocating_a_surface)
+    {
+        const Shader::SpirvProgram program = makeProgram();
+        const osg::ref_ptr<osg::StateSet> state = new osg::StateSet;
+        const auto prepass = prepassKey(*state, program, VK_FORMAT_D32_SFLOAT);
+        ASSERT_TRUE(prepass.mSlotOutput);
+        auto ordinary = prepass;
+        ordinary.mSlotOutput = false;
+        EXPECT_FALSE(prepass == ordinary);
+        EXPECT_NE(PipelineKeyHash{}(prepass), PipelineKeyHash{}(ordinary));
+        for (unsigned int real = 0; real != 3; ++real)
+            for (const bool surface : { false, true })
+                for (const bool legacy : { false, true })
+                {
+                    auto key = prepass;
+                    key.mColourFormat = real > 0 ? VK_FORMAT_R8G8B8A8_UNORM : VK_FORMAT_UNDEFINED;
+                    key.mNormalsFormat = real > 1 ? VK_FORMAT_R16G16B16A16_SFLOAT : VK_FORMAT_UNDEFINED;
+                    key.mColourMask = VK_COLOR_COMPONENT_R_BIT;
+                    key.mNormalsWrite = false;
+                    key.mSlotSurface = surface;
+                    key.mSlotWrite = surface;
+                    for (const auto part : { LibraryPart::Vertex, LibraryPart::Fragment, LibraryPart::Output })
+                    {
+                        EXPECT_EQ(libraryKey(part, key, program, legacy).mSlotOutput, legacy);
+                    }
+                    for (const VkGraphicsPipelineLibraryFlagsEXT parts : { VkGraphicsPipelineLibraryFlagsEXT{ 0 },
+                             libraryParts(LibraryPart::Vertex), libraryParts(LibraryPart::Fragment),
+                             libraryParts(LibraryPart::Output) })
+                    {
+                        const PipelineInfo pipeline(key, program, fakeLayout(0x40), true, parts, legacy);
+                        const auto& info = pipeline.info();
+                        const auto* rendering = renderingInfo(info.pNext);
+                        ASSERT_NE(rendering, nullptr);
+                        const auto count = surface || legacy ? 3u : real;
+                        EXPECT_EQ(rendering->colorAttachmentCount, count);
+                        EXPECT_EQ(rendering->depthAttachmentFormat, VK_FORMAT_D32_SFLOAT);
+                        if (real > 0)
+                        {
+                            EXPECT_EQ(rendering->pColorAttachmentFormats[0], key.mColourFormat);
+                        }
+                        if (real > 1)
+                        {
+                            EXPECT_EQ(rendering->pColorAttachmentFormats[1], key.mNormalsFormat);
+                        }
+                        if (count == 3)
+                        {
+                            EXPECT_EQ(rendering->pColorAttachmentFormats[2],
+                                surface ? sSlotSurfaceFormat : VK_FORMAT_UNDEFINED);
+                        }
+                        if (const auto* blend = info.pColorBlendState)
+                        {
+                            EXPECT_EQ(blend->attachmentCount, count);
+                            if (real > 0)
+                            {
+                                EXPECT_EQ(blend->pAttachments[0].colorWriteMask, VK_COLOR_COMPONENT_R_BIT);
+                            }
+                            if (real > 1)
+                            {
+                                EXPECT_EQ(blend->pAttachments[1].colorWriteMask, 0u);
+                            }
+                            if (count == 3)
+                            {
+                                EXPECT_EQ(blend->pAttachments[2].colorWriteMask,
+                                    surface ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0u);
+                            }
+                        }
+                    }
+                }
+        // Unrelated legacy pipeline interfaces are not padded.
+        const PipelineInfo unmarked(ordinary, program, fakeLayout(0x40), true, 0, true);
+        EXPECT_EQ(renderingInfo(unmarked.info().pNext)->colorAttachmentCount, 0u);
+    }
+
     TEST(PipelineInfo, specializesVertexSkinning)
     {
         Shader::SpirvCompiler compiler;

@@ -288,6 +288,11 @@ namespace
             }
         };
         osg::ref_ptr<osg::Group> holder = new osg::Group;
+        // The chunk is born inside culling, but the empty holder must already
+        // have visible bounds for OSG versions that cull invalid bounds early.
+        ASSERT_TRUE(surface.mGeometry->getBound().valid());
+        holder->setInitialBound(surface.mGeometry->getBound());
+        ASSERT_EQ(holder->getNumChildren(), 0u);
         osg::ref_ptr<FirstCull> firstCull = new FirstCull;
         firstCull->mCreate = [&](osg::Group& group) {
             auto chunk = makeSurfaceChunk(*mScene, surface);

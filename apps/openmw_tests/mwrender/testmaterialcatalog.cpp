@@ -226,10 +226,13 @@ namespace
         EXPECT_FALSE(readMaterialCatalog(mPath, MaterialIdentity{ 2, 3 }));
 
         mCatalog.mPipelines[0].mKey.mSamples = VK_SAMPLE_COUNT_1_BIT;
+        mCatalog.mPipelines[0].mKey.mSlotOutput = true;
         ASSERT_TRUE(writeMaterialCatalog(mPath, mIdentity, mCatalog));
         const auto replaced = readMaterialCatalog(mPath, mIdentity);
         ASSERT_TRUE(replaced);
         EXPECT_EQ(replaced->mPipelines[0].mKey.mSamples, VK_SAMPLE_COUNT_1_BIT);
+        EXPECT_EQ(replaced->mPipelines[0].mKey, mCatalog.mPipelines[0].mKey);
+        EXPECT_TRUE(replaced->mPipelines[0].mKey.mSlotOutput);
     }
 
     TEST_F(MaterialCatalogTest, RejectsLiveLayouts)
@@ -973,7 +976,8 @@ namespace
     TEST_F(MaterialCatalogTest, KeepsCacheBytes)
     {
         ASSERT_TRUE(writeMaterialCatalog(mPath, mIdentity, mCatalog));
-        EXPECT_EQ(fingerprint(readBytes()), (Fingerprint{ 301, 0xf1a7f82f }));
+        // Catalog v4 adds one mSlotOutput byte to this fixture's sole pipeline key.
+        EXPECT_EQ(fingerprint(readBytes()), (Fingerprint{ 302, 0x6487a767 }));
         const MaterialIndex index = fullIndex();
         ASSERT_TRUE(writeMaterialIndex(mPath, mIdentity, index));
         const auto bytes = readBytes();
@@ -1009,10 +1013,15 @@ namespace
     TEST_F(MaterialCatalogTest, RejectsPriorVersion)
     {
         ASSERT_TRUE(writeMaterialCatalog(mPath, mIdentity, mCatalog));
-        auto bytes = readBytes();
-        storeNumber(bytes, 4, 2);
-        writeBytes(bytes);
-        EXPECT_FALSE(readMaterialCatalog(mPath, mIdentity));
+        const auto original = readBytes();
+        for (std::uint32_t version = 1; version < 4; ++version)
+        {
+            SCOPED_TRACE(version);
+            auto bytes = original;
+            storeNumber(bytes, 4, version);
+            writeBytes(bytes);
+            EXPECT_FALSE(readMaterialCatalog(mPath, mIdentity));
+        }
     }
 
     TEST_F(MaterialCatalogTest, ReportsCacheWriteFailureWithoutReplacingValidCache)

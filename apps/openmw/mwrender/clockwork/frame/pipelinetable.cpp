@@ -518,6 +518,7 @@ namespace MWRender::Clockwork
     PipelineKey prepassKey(const osg::StateSet& state, const Shader::SpirvProgram& program, VkFormat depth)
     {
         PipelineKey key = pipelineKey(state, program, VK_FORMAT_UNDEFINED, depth);
+        key.mSlotOutput = true;
         const auto defined = [&](const char* name) {
             const auto found = program.mDefines.find(name);
             return found != program.mDefines.end() && found->second == "1";
@@ -812,7 +813,8 @@ namespace MWRender::Clockwork
                 return VK_NULL_HANDLE;
         }
         const PipelineInfo output(
-            key, program, pipelineLayout(mLayouts, key), mDevice.caps().mDepthClamp, libraryParts(LibraryPart::Output));
+            key, program, pipelineLayout(mLayouts, key), mDevice.caps().mDepthClamp, libraryParts(LibraryPart::Output),
+            mDevice.caps().mEntry == Vulkan::Entry::Vulkan12);
         return linkLibraries(mDevice, mCache, output, parts);
     }
 
@@ -1431,10 +1433,14 @@ namespace MWRender::Clockwork
         mBlend.attachmentCount = (key.mColourFormat != VK_FORMAT_UNDEFINED ? 1 : 0) + (normals ? 1 : 0);
         mBlend.pAttachments = mAttachments.data();
         // Unused first attachments keep the surface at location two.
-        if (key.mSlotSurface)
+        // The 1.2 prepass declares location two even when its optional target is
+        // absent. An explicit unused reference documents the discarded output;
+        // trailing unused references remain compatible with the shorter pass.
+        if (key.mSlotSurface || (renderPasses && key.mSlotOutput))
         {
             mAttachments[2] = mAttachments[1];
-            mAttachments[2].colorWriteMask = key.mSlotWrite ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0;
+            mAttachments[2].colorWriteMask = key.mSlotSurface && key.mSlotWrite
+                ? VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT : 0;
             mBlend.attachmentCount = 3;
         }
 
@@ -1580,7 +1586,8 @@ namespace MWRender::Clockwork
     {
         const Diagnostics::InFlightCall call(Diagnostics::DriverCall::Pipeline, program.mTemplate, program.mVertexHash,
             key.mDepthOnly ? 0 : program.mFragmentHash);
-        const PipelineInfo info(key, program, pipelineLayout(layouts, key), device.caps().mDepthClamp);
+        const PipelineInfo info(key, program, pipelineLayout(layouts, key), device.caps().mDepthClamp, 0,
+            device.caps().mEntry == Vulkan::Entry::Vulkan12);
         return createPipeline(device, cache, info, "pipeline", "bucket pipeline");
     }
 
@@ -1671,6 +1678,7 @@ namespace MWRender::Clockwork
             state.mNormalsFormat = key.mNormalsFormat;
             state.mDepthFormat = key.mDepthFormat;
             state.mSamples = key.mSamples;
+            state.mSlotOutput = key.mSlotOutput;
             state.mSlotSurface = key.mSlotSurface;
         }
         return state;

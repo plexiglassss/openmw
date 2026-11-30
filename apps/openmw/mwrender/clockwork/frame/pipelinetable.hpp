@@ -113,6 +113,8 @@ namespace MWRender::Clockwork
         bool mLocalWorld = true;
         /// Those slots come from the slot pass's shares.
         bool mSlotRead = false;
+        /// The prepass shader declares the optional surface output at location two.
+        bool mSlotOutput = false;
         /// A third attachment holds the slot surface.
         bool mSlotSurface = false;
         /// The fragment shader writes that surface.
@@ -132,7 +134,7 @@ namespace MWRender::Clockwork
                 mDepthTest, mDepthWrite, mStencil, mOffset, mDepthClamp, mDepthOnly, mGuiVertex, mPolygonLine,
                 mDebugVertex, mDebugShape, mStatsQuad, mDynamicFrontFace, mDynamicTests, mClockwise, mPostPass,
                 mNormalsFormat, mNormalsWrite, mSamples, mAlphaToCoverage, mFadeFragment, mFadeHoles, mLocalSlots,
-                mLocalWorld, mSlotRead, mSlotSurface, mSlotWrite, mParticleCorners, mSkinning, mLayout);
+                mLocalWorld, mSlotRead, mSlotOutput, mSlotSurface, mSlotWrite, mParticleCorners, mSkinning, mLayout);
         }
 
         bool operator==(const PipelineKey& other) const { return fields() == other.fields(); }

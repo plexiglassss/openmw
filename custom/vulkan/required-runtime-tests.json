@@ -37,6 +37,8 @@
     "AttachmentShaderRegression.KeepsTheProgramAndInheritedMaterialAfterRealAttach",
     "MWRenderFrameDriver.discovers_materials_introduced_after_initial_loading",
     "MWRenderFrameDriver.renders_named_attached_skin_with_inherited_material",
-    "AttachmentShaderRegression.ExistingHeadOnlyNpcRefreshKeepsSkeletonAndNativeState"
+    "AttachmentShaderRegression.ExistingHeadOnlyNpcRefreshKeepsSkeletonAndNativeState",
+    "PipelineInfo.describes_optional_slot_output_without_allocating_a_surface",
+    "VulkanRenderPasses.draws_with_an_explicit_unused_trailing_output_in_a_shorter_pass"
   ]
 }

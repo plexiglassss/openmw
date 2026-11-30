@@ -459,6 +459,59 @@ void main()
         destroyTarget(device, third);
     }
 
+    TEST(VulkanRenderPasses, draws_with_an_explicit_unused_trailing_output_in_a_shorter_pass)
+    {
+        TestingVulkan::Shared& vulkan = TestingVulkan::shared(Entry::Vulkan12);
+        if (vulkan.mDevice == nullptr)
+            GTEST_SKIP() << vulkan.mError;
+        Device& device = *vulkan.mDevice;
+        FrameRing ring(device, ringOptions());
+        constexpr VkExtent2D size{ 8, 4 };
+        ImageHandle target = makeTarget(device, sColourFormat,
+            VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+            VK_IMAGE_ASPECT_COLOR_BIT, VK_SAMPLE_COUNT_1_BIT, size);
+        // The fragment shader declares locations zero and two. Only zero has
+        // storage; the pipeline explicitly discards the trailing output.
+        const std::array<VkFormat, 3> formats{ sColourFormat, VK_FORMAT_UNDEFINED, VK_FORMAT_UNDEFINED };
+        Graphics graphics(device);
+        makePipeline(graphics, size, VK_SAMPLE_COUNT_1_BIT, VK_FORMAT_UNDEFINED, false, formats, sGreenAndBlue);
+        ring.begin(0);
+        barrier(device, ring.commands(), target.mImage, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
+        VkRenderingAttachmentInfo colour{};
+        colour.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
+        colour.imageView = target.mView;
+        colour.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        colour.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
+        colour.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        colour.clearValue.color = { { 1, 0, 0, 1 } };
+        VkRenderingInfo rendering{};
+        rendering.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
+        rendering.renderArea.extent = size;
+        rendering.layerCount = 1;
+        // Missing trailing references in this shorter real pass are unused,
+        // and are compatible with the pipeline's explicit unused references.
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &colour;
+        device.commands().beginRendering(ring.commands(), &rendering);
+        vkCmdBindPipeline(ring.commands(), VK_PIPELINE_BIND_POINT_GRAPHICS, graphics.mPipeline);
+        vkCmdDraw(ring.commands(), 3, 1, 0, 0);
+        device.commands().endRendering(ring.commands());
+        ring.submit({}, {});
+        device.waitIdle();
+        const auto pixels = readImage(device, ring, 1, target, VK_IMAGE_ASPECT_COLOR_BIT,
+            VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, imageBytes(size, 4));
+        ASSERT_EQ(pixels.size(), imageBytes(size, 4));
+        for (std::size_t offset = 0; offset < pixels.size(); offset += 4)
+        {
+            EXPECT_EQ(pixels[offset], std::byte{ 0 });
+            EXPECT_EQ(pixels[offset + 1], std::byte{ 255 });
+            EXPECT_EQ(pixels[offset + 2], std::byte{ 0 });
+            EXPECT_EQ(pixels[offset + 3], std::byte{ 255 });
+        }
+        destroyTarget(device, target);
+    }
+
     TEST(VulkanRenderPasses, stores_depth_and_stencil)
     {
         TestingVulkan::Shared& vulkan = TestingVulkan::shared(Entry::Vulkan12);

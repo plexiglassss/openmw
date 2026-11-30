@@ -7252,7 +7252,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b75ac2365404d103816da54b13928463bae882aa"
+        "blob": "d3a6f456f489bb3d246239cc304e875104e684e5"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -9052,7 +9052,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "bb6ff9e5c7a948a956bbfdd5cb0bd1aed7213dd1"
+        "blob": "48b54302405d312050e5d23a10edae6baf6eb1c6"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9060,7 +9060,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f0e644eed66ed292b28e5d04438ebfcc00f2f78b"
+        "blob": "e364359cc0d02cf57dd536926d376a46901c3b90"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9204,7 +9204,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "66ff18b49319832e3b7be6964e7298f7e1f4575a"
+        "blob": "5b23c0e87193d285897108a9501e2690c8dacb15"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -10681,7 +10681,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "4c3e26b5a0b056e0a6d37856458a8db1b5da43e1"
+        "blob": "fe31266ef0a362607dd3138de51f36c93e06afd4"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -10817,7 +10817,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "c52fb505bcde2d35b3ea6b46a58fb64983b132e5"
+        "blob": "6d393d3f224eb3da2aca1273961e523a173cda3e"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -10833,7 +10833,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "d45b92e2d1c726aa7fc3e1568d35740072f4271d"
+        "blob": "c617bab7f13ecbcc4d975188a375eb587b56f17f"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -17805,7 +17805,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "889306db6a4218ce47b1bffe2ab0a4e2d0d3360e"
+        "blob": "45a55112eb1375426ab592be1a0caa4ac141424b"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
