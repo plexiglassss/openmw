@@ -259,9 +259,13 @@ def execute(args, evidence):
     # Keep every original file, adding only the existing helper's signed-runtime
     # payload. The final package stays separate from the native test directory.
     powershell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    ps_env = {key: value for key, value in os.environ.items() if key.upper() != 'PSMODULEPATH'}
+    # The workflow parent is PowerShell 7. Windows PowerShell 5.1 must load
+    # its own signed system modules, not inherit the parent's Core modules.
+    ps_env['PSModulePath'] = str(powershell.parent / 'Modules')
     require_command([powershell, '-NoProfile', '-NonInteractive', '-File',
         root / 'custom/combined-performance/stage-msvc-runtime.ps1', '-PackageRoot', install],
-        evidence / 'crt-stage.log', root)
+        evidence / 'crt-stage.log', root, ps_env)
     installed = {p.relative_to(install).as_posix(): sha(p) for p in install.rglob('*') if p.is_file()}
     if any(installed.get(name) != digest for name, digest in original.items()):
         raise ValueError('CRT staging changed an original package file')
@@ -287,7 +291,7 @@ $rows = @($files | ForEach-Object {
 @{ toolset = $env:VCToolsVersion; redist_directory = $env:VCToolsRedistDir; files = $rows } | ConvertTo-Json -Depth 5
 '''.replace('__REDIST__', str(install / 'redist/vc_redist.x64.exe').replace("'", "''"))
     require_command([powershell, '-NoProfile', '-NonInteractive', '-Command', provenance_script],
-        evidence / 'crt-provenance.json', root)
+        evidence / 'crt-provenance.json', root, ps_env)
     crt_provenance = json.loads((evidence / 'crt-provenance.json').read_text(encoding='utf-8-sig'))
     restaging = {'source_run': args.source_run, 'source_commit': args.source_sha,
         'source_tree': subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True).strip(),

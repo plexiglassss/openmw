@@ -47,8 +47,10 @@ $invoke.Invoke()
 $receipt | ConvertTo-Json -Compress
 '''.replace('__HWND__', str(int(hwnd))).replace('__PID__', str(int(pid))).replace('__OWNER__', str(int(owner)))
     powershell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    ps_env = {key: value for key, value in env.items() if key.upper() != 'PSMODULEPATH'}
+    ps_env['PSModulePath'] = str(powershell.parent / 'Modules')
     result = subprocess.run([str(powershell), '-NoProfile', '-NonInteractive', '-Command', script],
-        env=env, capture_output=True, text=True, errors='replace', timeout=20)
+        env=ps_env, capture_output=True, text=True, errors='replace', timeout=20)
     if result.returncode:
         raise ValueError('Owned wizard quit confirmation failed: ' + result.stdout + result.stderr)
     return json.loads(result.stdout)
