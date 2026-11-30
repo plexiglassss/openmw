@@ -2010,6 +2010,7 @@ namespace MWRender
         mWeatherLight = std::make_unique<Clockwork::WeatherLight>();
         mSurfaceWeather = std::make_unique<Clockwork::SurfaceWeather>();
         mResourceSystem->getSceneManager()->setMarkFoliage(true);
+        mResourceSystem->getSceneManager()->setRetainRigState(true);
         const Settings::ShadowsCategory& shadows = Settings::shadows();
         if (shadows.mEnableShadows && shadows.mDistantTerrainShadows && shadows.mMaximumShadowMapDistance > 0)
         {
@@ -2033,6 +2034,8 @@ namespace MWRender
         if (mGpuScene != nullptr)
         {
             mGpuScene->setEnabled(false, restore);
+            if (restore)
+                mResourceSystem->getSceneManager()->setRetainRigState(false);
             wireGpuScene(nullptr);
             mGpuScene->detachDevice(restore);
             updateRaycasts();
@@ -2073,6 +2076,7 @@ namespace MWRender
         mSceneRoot->configureBackend(vulkan, Settings::shaders().mClusteredLighting);
         mResourceSystem->getSceneManager()->setSupportsClusteredLighting(mSceneRoot->isClusteredSupported());
         mResourceSystem->getSceneManager()->setMarkFoliage(vulkan);
+        mResourceSystem->getSceneManager()->setRetainRigState(vulkan);
         mSceneRoot->setDistantLightsEnabled(vulkan);
         mResourceSystem->getSceneManager()->setConvertAlphaTestToAlphaToCoverage(shouldAddMSAAIntermediateTarget());
 

@@ -444,8 +444,12 @@ namespace Fx
             header += std::format("\nlayout(std140, set = 0, binding = {}) uniform _omw_uniforms\n{{\n{}}};\n",
                 VulkanBinding::sUniforms, block);
 
-        header += mPreamble;
-        return header.append(vertex ? mVertexSource : mFragmentSource);
+        // The engine supplies the descriptor-qualified sampler declarations.
+        // Legacy shaders may repeat those same loose declarations themselves.
+        // Keep their original OpenGL source and remove only matching repeats
+        // from the Vulkan body, leaving conflicts for the compiler to diagnose.
+        return header.append(withoutSamplerRedeclarations(
+            mPreamble + (vertex ? mVertexSource : mFragmentSource), passSamplers(technique, *this)));
     }
 
     void Pass::prepareStateSet(osg::StateSet* stateSet, const std::string& name) const

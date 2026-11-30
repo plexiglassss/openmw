@@ -5,10 +5,11 @@
 #include <osg/Group>
 #include <osg/MatrixTransform>
 #include <osg/NodeVisitor>
+#include <osg/StateSet>
 
 #include <components/misc/strings/algorithm.hpp>
 
-#include <set>
+#include <map>
 #include <string_view>
 #include <vector>
 
@@ -20,6 +21,8 @@ namespace SceneUtil
     {
         osg::ref_ptr<const osg::Node> mTemplate;
         std::vector<osg::ref_ptr<const osg::Node>> mNodes;
+        // State on ancestors discarded by named-subtree extraction, in root order.
+        std::vector<std::vector<osg::ref_ptr<const osg::StateSet>>> mAncestorStates;
     };
 
     template <class IsRig>
@@ -38,7 +41,7 @@ namespace SceneUtil
             }
 
         public:
-            std::set<osg::ref_ptr<const osg::Node>> mNodes;
+            std::map<osg::ref_ptr<const osg::Node>, std::vector<osg::ref_ptr<const osg::StateSet>>> mNodes;
             Visitor(std::string_view filter, IsRig predicate)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN), mFilter(filter), mIsRig(predicate)
             {
@@ -57,13 +60,28 @@ namespace SceneUtil
                         break;
                     node = *it;
                 }
-                mNodes.emplace(node);
+                std::vector<osg::ref_ptr<const osg::StateSet>> states;
+                for (const osg::Node* ancestor : getNodePath())
+                {
+                    if (ancestor == node)
+                        break;
+                    if (ancestor->getStateSet() != nullptr)
+                        states.emplace_back(ancestor->getStateSet());
+                }
+                mNodes.try_emplace(node, std::move(states));
             }
         };
 
         Visitor visitor(filter, isRig);
         const_cast<osg::Node&>(source).accept(visitor);
-        return { &source, { visitor.mNodes.begin(), visitor.mNodes.end() } };
+        RigAttachmentPlan result;
+        result.mTemplate = &source;
+        for (auto& [node, states] : visitor.mNodes)
+        {
+            result.mNodes.push_back(node);
+            result.mAncestorStates.push_back(std::move(states));
+        }
+        return result;
     }
 }
 #endif

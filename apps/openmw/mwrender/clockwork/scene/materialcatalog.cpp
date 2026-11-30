@@ -513,8 +513,15 @@ namespace MWRender::Clockwork
 
         template <class T>
         bool writeCache(const std::filesystem::path& path, std::uint32_t magic, std::uint32_t version,
-            const MaterialIdentity& identity, const T& value)
+            const MaterialIdentity& identity, const T& value, std::string* failure)
         {
+            if (failure != nullptr)
+                failure->clear();
+            const auto fail = [&](std::string reason) {
+                if (failure != nullptr)
+                    *failure = std::move(reason);
+                return false;
+            };
             try
             {
                 std::vector<std::byte> bytes
@@ -527,7 +534,7 @@ namespace MWRender::Clockwork
                 if (!path.parent_path().empty())
                     std::filesystem::create_directories(path.parent_path(), error);
                 if (error)
-                    return false;
+                    return fail("create cache directory: " + error.message());
                 std::random_device random;
                 std::filesystem::path temporary = path;
                 temporary += std::format(".{:08x}{:08x}.tmp", random(), random());
@@ -538,18 +545,19 @@ namespace MWRender::Clockwork
                     if (!stream)
                     {
                         std::filesystem::remove(temporary, error);
-                        return false;
+                        return fail("write cache file (" + std::to_string(bytes.size()) + " bytes)");
                     }
                 }
                 std::filesystem::rename(temporary, path, error);
                 if (!error)
                     return true;
+                const std::string reason = "publish cache file: " + error.message();
                 std::filesystem::remove(temporary, error);
-                return false;
+                return fail(reason);
             }
-            catch (const std::runtime_error&)
+            catch (const std::runtime_error& error)
             {
-                return false;
+                return fail(error.what());
             }
         }
 
@@ -608,9 +616,9 @@ namespace MWRender::Clockwork
     }
 
     bool writeMaterialCatalog(
-        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialCatalog& catalog)
+        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialCatalog& catalog, std::string* failure)
     {
-        return writeCache(path, sMagic, sVersion, identity, catalog);
+        return writeCache(path, sMagic, sVersion, identity, catalog, failure);
     }
 
     bool MaterialDescription::operator<(const MaterialDescription& other) const
@@ -672,9 +680,9 @@ namespace MWRender::Clockwork
     }
 
     bool writeMaterialIndex(
-        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialIndex& index)
+        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialIndex& index, std::string* failure)
     {
-        return writeCache(path, sIndexMagic, sIndexVersion, identity, index);
+        return writeCache(path, sIndexMagic, sIndexVersion, identity, index, failure);
     }
 
     Settings::CategorySettingValueMap materialSettings()

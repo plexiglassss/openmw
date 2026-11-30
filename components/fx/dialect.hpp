@@ -65,6 +65,13 @@ namespace Fx
     /// Technique samplers, then the pass's render targets.
     std::vector<PassSampler> passSamplers(Technique& technique, const Pass& pass);
 
+    /// Removes matching loose sampler declarations already supplied by the pass.
+    /// Comments, line numbers and conflicting declarations remain unchanged.
+    std::string withoutSamplerRedeclarations(std::string_view source, std::span<const PassSampler> samplers);
+
+    /// Makes legacy scalar control-flow conditions explicit without accepting vectors.
+    std::string withScalarConditions(std::string_view source);
+
     /// Adds mix(vecN, vecN, bool), which NVIDIA's OpenGL accepts.
     std::string withBoolMix(std::string_view source);
 }

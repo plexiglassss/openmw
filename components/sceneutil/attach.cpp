@@ -57,8 +57,23 @@ namespace SceneUtil
             osg::ref_ptr<osg::Group> handle = new osg::Group;
 
             const auto plan = sceneManager->getRigAttachmentPlan(*toAttach, filter);
-            for (const auto& node : plan->mNodes)
-                handle->addChild(sceneManager->getInstance(node));
+            for (std::size_t i = 0; i < plan->mNodes.size(); ++i)
+            {
+                osg::ref_ptr<osg::Node> attached = sceneManager->getInstance(plan->mNodes[i]);
+                if (sceneManager->retainRigState())
+                {
+                    // Keep inheritance boundaries: flattening these StateSets would
+                    // change OVERRIDE/PROTECTED and destination actor state.
+                    for (auto state = plan->mAncestorStates[i].rbegin(); state != plan->mAncestorStates[i].rend(); ++state)
+                    {
+                        osg::ref_ptr<osg::Group> owner = new osg::Group;
+                        owner->setStateSet(new osg::StateSet(**state, osg::CopyOp::SHALLOW_COPY));
+                        owner->addChild(attached);
+                        attached = owner;
+                    }
+                }
+                handle->addChild(attached);
+            }
             // add a ref to the original template to hint to the cache that it is still being used and should be kept in
             // cache.
             SceneUtil::addTemplateRef(*handle, toAttach.get());

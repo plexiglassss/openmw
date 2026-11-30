@@ -1853,6 +1853,9 @@ namespace MWRender
 
     void Animation::setGpuScene(GpuScene* scene, unsigned int root)
     {
+        // Detach capture while replacing parts; the new scene captures them below.
+        mCaptureScene = nullptr;
+        refreshAttachmentPolicy();
         mCaptureScene = scene;
         mCaptureRoot = root;
         refreshGpuInstances();

@@ -200,6 +200,8 @@ namespace MWRender::Clockwork
         Footprints mFootprints;
         std::vector<SurfaceCover> mSurfaceCovers;
         FrameKind mKind = FrameKind::Game;
+        // A first-use material is prepared before this exact frame is presented.
+        bool mPrepareMaterials = false;
         /// A probe queues its on-demand views' pipelines only.
         bool mProbe = false;
         std::vector<ViewDesc> mViews;
@@ -623,6 +625,7 @@ namespace MWRender::Clockwork
 
         /// The next game frame queues pipelines instead.
         void discoverNext() { mDiscoverNext = true; }
+
 
         /// The next game frame discovers and only queues views.
         void probeNext()
@@ -1089,6 +1092,8 @@ namespace MWRender::Clockwork
         std::atomic<bool> mWantBase{ false };
         /// @note The main thread owns this.
         bool mDiscoverNext = false;
+        const GpuScene* mMaterialScene = nullptr;
+        std::uint64_t mMaterialRevision = 0;
         /// @note The main thread owns this.
         bool mProbeNext = false;
         /// @note The main thread owns this.

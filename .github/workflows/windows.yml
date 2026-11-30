@@ -407,21 +407,52 @@ jobs:
       id: windows_gl
       run: ./CI/setup_windows_gl_tests.ps1 -BuildDirectory build -DepsDirectory deps
 
+    - name: Stage software Vulkan and validation layers after packaging
+      if: ${{ inputs.vulkan && ! inputs.package }}
+      id: windows_vk
+      run: python CI/setup_windows_vulkan_tests.py --build build
+
     - name: Run components tests
       if: ${{ ! inputs.package }}
-      run: build/components-tests.exe --gtest_output=xml:build/components-tests.xml
+      run: |
+        if ('${{ inputs.vulkan }}' -eq 'true') {
+          python CI/setup_windows_vulkan_tests.py --build build --run components-tests
+        } else {
+          build/components-tests.exe --gtest_output=xml:build/components-tests.xml
+        }
+        if ($LASTEXITCODE) { throw 'components-tests failed' }
 
     - name: Run OpenMW tests
       if: ${{ ! inputs.package }}
-      run: build/openmw-tests.exe --gtest_output=xml:build/openmw-tests.xml
+      run: |
+        if ('${{ inputs.vulkan }}' -eq 'true') {
+          python CI/setup_windows_vulkan_tests.py --build build --run openmw-tests
+        } else {
+          build/openmw-tests.exe --gtest_output=xml:build/openmw-tests.xml
+        }
+        if ($LASTEXITCODE) { throw 'openmw-tests failed' }
 
     - name: Run OpenMW-CS tests
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}
-      run: build/openmw-cs-tests.exe --gtest_output=xml:build/openmw-cs-tests.xml
+      run: |
+        if ('${{ inputs.vulkan }}' -eq 'true') {
+          python CI/setup_windows_vulkan_tests.py --build build --run openmw-cs-tests
+        } else {
+          build/openmw-cs-tests.exe --gtest_output=xml:build/openmw-cs-tests.xml
+        }
+        if ($LASTEXITCODE) { throw 'openmw-cs-tests failed' }
+
+    - name: Require all named Vulkan regressions to execute
+      if: ${{ always() && inputs.vulkan && ! inputs.package }}
+      run: python CI/setup_windows_vulkan_tests.py --build build --verify
 
     - name: Record native execution and GPU availability
       if: ${{ always() && ! inputs.package }}
       run: python CI/report_windows_native_tests.py --build build ${{ inputs.vulkan && '--vulkan' || '' }}
+
+    - name: Restore temporary Vulkan test registry entries
+      if: ${{ always() && inputs.vulkan && ! inputs.package }}
+      run: python CI/setup_windows_vulkan_tests.py --build build --cleanup
 
     - name: Remove the temporary native test OpenGL runtime
       if: ${{ always() && steps.windows_gl.outcome == 'success' }}
@@ -439,6 +470,7 @@ jobs:
           build/vulkan-dependencies.json
           build/vulkan-package-verification.json
           build/windows-gl-test-runtime.json
+          build/windows-vulkan-tests/
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}

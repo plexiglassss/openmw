@@ -4,6 +4,7 @@
 #include "../../../mwbase/statemanager.hpp"
 #include "../../../mwbase/world.hpp"
 #include "../../../mwworld/esmstore.hpp"
+#include "../../../mwworld/modelpaths.hpp"
 #include "../../../mwworld/weather.hpp"
 #include "../../gpuscene.hpp"
 #include "../../gpuscenekeys.hpp"
@@ -37,6 +38,7 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/stateupdater.hpp>
 #include <components/settings/settings.hpp>
+#include <components/settings/values.hpp>
 #include <components/settings/weather.hpp>
 #include <components/stereo/stereomanager.hpp>
 #include <components/terrain/world.hpp>
@@ -107,12 +109,13 @@ namespace MWRender
 
         std::string materialConfiguration(Shader::MaterialMode mode,
             const std::vector<Clockwork::PassProfile>& profiles, const std::map<std::string, bool>& readers,
-            const MWWorld::WeatherStore& weather, const std::vector<VFS::Path::Normalized>& grass, bool esm4)
+            const MWWorld::WeatherStore& weather, const std::vector<VFS::Path::Normalized>& grass, bool esm4,
+            const std::vector<VFS::Path::Normalized>& models)
         {
             std::ostringstream stream;
             stream.imbue(std::locale::classic());
             stream << std::setprecision(std::numeric_limits<double>::max_digits10);
-            identityField(stream, 4);
+            identityField(stream, 5);
             identityField(stream, static_cast<unsigned>(mode));
             identityField(stream, esm4);
             const auto settings = Clockwork::materialSettings();
@@ -149,6 +152,9 @@ namespace MWRender
                 identityField(stream, particle);
                 identityField(stream, rain);
             }
+            identityField(stream, models.size());
+            for (const auto& path : models)
+                identityField(stream, std::string(path.value()));
             identityField(stream, grass.size());
             for (const auto& path : grass)
                 identityField(stream, std::string(path.value()));
@@ -569,11 +575,29 @@ namespace MWRender
             const bool esm4 = worlds.begin() != worlds.end();
             const auto grass
                 = mGroundcover != nullptr ? mGroundcover->listModels() : std::vector<VFS::Path::Normalized>{};
+            std::vector<VFS::Path::Normalized> modelPaths;
+            if (esm4)
+            {
+                // ESM4 has model variants outside mModel; retain its existing discovery.
+                for (const auto& path : vfs.getRecursiveDirectoryIterator())
+                    modelPaths.emplace_back(path);
+            }
+            else
+            {
+                modelPaths = MWWorld::getRecordModelPaths(world.getStore());
+                const auto& models = Settings::models();
+                for (const auto* path : { &models.mXbaseanim, &models.mBaseanim, &models.mXbaseanim1st,
+                         &models.mBaseanimkna, &models.mBaseanimkna1st, &models.mXbaseanimfemale,
+                         &models.mBaseanimfemale, &models.mBaseanimfemale1st, &models.mWolfskin,
+                         &models.mWolfskin1st, &models.mXargonianswimkna })
+                    modelPaths.push_back(path->get());
+            }
+            modelPaths = Clockwork::materialModelPaths(vfs, std::move(modelPaths), readers);
             const Shader::MaterialMode mode = mGpuScene->getMaterialMode();
             const std::string recipeSettings
                 = recipeConfiguration(scenes, mode, mResourceSystem->getNifFileManager()->getEncoder());
             const std::string configuration
-                = materialConfiguration(mode, profiles, readers, world.getAllWeather(), grass, esm4) + recipeSettings;
+                = materialConfiguration(mode, profiles, readers, world.getAllWeather(), grass, esm4, modelPaths) + recipeSettings;
             const auto identity = [&](const std::optional<Clockwork::MaterialStamps>& stamps) {
                 return stamps ? Clockwork::materialIdentity(*stamps, shaderDirectory, shaders.getGlobalDefines(),
                            device.mTarget, device.mDevice->caps(), configuration)
@@ -847,14 +871,6 @@ namespace MWRender
                 terrain(*getWorldspaceChunkMgr(ESM::RefId::formIdRefId(worlds.begin()->mId)).mTerrain);
             flush();
             auto cachedIndex = indexRead.get();
-            const auto isModel = [&](VFS::Path::NormalizedView path) {
-                const auto reader = readers.find(std::string(Misc::getFileExtension(path.value())));
-                return reader != readers.end() && reader->second;
-            };
-            std::vector<VFS::Path::Normalized> modelPaths;
-            for (const auto& path : vfs.getRecursiveDirectoryIterator())
-                if (isModel(path))
-                    modelPaths.emplace_back(path);
             const std::size_t models = modelPaths.size() + grass.size();
             listener.setProgressRange(std::max<std::size_t>(models, 1));
             std::size_t count = 0;
@@ -1025,11 +1041,12 @@ namespace MWRender
             listener.increaseProgress(0);
             verifySources();
             listener.increaseProgress(0);
-            if (original && !Clockwork::writeMaterialIndex(indexPath, recipeIdentity, index))
-                Log(Debug::Warning) << "Could not save material index";
+            std::string cacheFailure;
+            if (original && !Clockwork::writeMaterialIndex(indexPath, recipeIdentity, index, &cacheFailure))
+                Log(Debug::Warning) << "Could not save material index: " << cacheFailure;
             listener.increaseProgress(0);
-            if (original && !Clockwork::writeMaterialCatalog(cachePath, *original, catalog))
-                Log(Debug::Warning) << "Could not save material catalog";
+            if (original && !Clockwork::writeMaterialCatalog(cachePath, *original, catalog, &cacheFailure))
+                Log(Debug::Warning) << "Could not save material catalog: " << cacheFailure;
             mClockwork->completeMaterials();
             mGpuScene->postTwins(false);
             mClockwork->savePipelineCache();

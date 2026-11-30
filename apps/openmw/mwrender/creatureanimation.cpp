@@ -5,6 +5,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/visitor.hpp>
@@ -41,6 +42,7 @@ namespace MWRender
         , mShowWeapons(false)
         , mShowCarriedLeft(false)
     {
+        mRetainedRigState = mResourceSystem->getSceneManager()->retainRigState();
         MWWorld::LiveCellRef<ESM::Creature>* ref = mPtr.get<ESM::Creature>();
 
         if (!model.empty())
@@ -77,6 +79,23 @@ namespace MWRender
             mShowCarriedLeft = show;
             updateParts();
         }
+    }
+
+    void CreatureWeaponAnimation::refreshAttachmentPolicy()
+    {
+        const bool retain = mResourceSystem->getSceneManager()->retainRigState();
+        if (mRetainedRigState == retain)
+            return;
+        mRetainedRigState = retain;
+        const bool arrow = isArrowAttached();
+        mScabbard.reset();
+        mHolsteredShield.reset();
+        updateParts();
+        if (arrow)
+            attachArrow();
+        else
+            mAmmunition.reset();
+        updateQuiver();
     }
 
     void CreatureWeaponAnimation::updateParts()

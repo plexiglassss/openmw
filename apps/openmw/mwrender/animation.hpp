@@ -144,6 +144,10 @@ namespace MWRender
             NodeMap;
 
     protected:
+        // Reattach render parts when a backend changes their inheritance policy.
+        // Keep the skeleton, animation time and bone-attached effects alive.
+        virtual void refreshAttachmentPolicy() {}
+
         class AnimationTime : public SceneUtil::ControllerSource
         {
         private:

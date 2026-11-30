@@ -81,6 +81,10 @@ namespace Resource
 
         Shader::ShaderManager& getShaderManager();
 
+        // Native rendering needs the shader and material of extracted rig parts.
+        void setRetainRigState(bool retain) { mRetainRigState = retain; }
+        bool retainRigState() const { return mRetainRigState; }
+
         /// Re-create shaders for this node, need to call this if alpha testing, texture stages or vertex color mode
         /// have changed.
         void recreateShaders(osg::ref_ptr<osg::Node> node, const std::string& shaderPrefix = "objects",
@@ -329,6 +333,7 @@ namespace Resource
         bool mAdjustCoverageForAlphaTest = false;
         bool mSupportsNormalsRT = false;
         bool mWeatherParticleOcclusion = false;
+        std::atomic_bool mRetainRigState{ false };
         bool mMarkFoliage = false;
         bool mUnRefImageDataAfterApply = false;
 

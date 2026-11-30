@@ -1,4 +1,7 @@
 #include "esmstore.hpp"
+#include "modelpaths.hpp"
+
+#include <components/misc/resourcehelpers.hpp>
 
 #include <algorithm>
 #include <fstream>
@@ -230,6 +233,30 @@ namespace
 
 namespace MWWorld
 {
+    namespace
+    {
+        template <class... T>
+        std::vector<VFS::Path::Normalized> recordModelPaths(const ESMStore& store, const std::tuple<Store<T>...>*)
+        {
+            std::vector<VFS::Path::Normalized> result;
+            const auto collect = [&]<class Record>(const Store<Record>& records) {
+                if constexpr (requires(const Record& record) { record.mModel.getNormalized(); })
+                    for (const Record& record : records)
+                        if (!record.mModel.empty())
+                            result.push_back(Misc::ResourceHelpers::correctMeshPath(record.mModel.getNormalized()));
+            };
+            (collect(store.get<T>()), ...);
+            std::sort(result.begin(), result.end());
+            result.erase(std::unique(result.begin(), result.end()), result.end());
+            return result;
+        }
+    }
+
+    std::vector<VFS::Path::Normalized> getRecordModelPaths(const ESMStore& store)
+    {
+        return recordModelPaths(store, static_cast<const ESMStore::StoreTuple*>(nullptr));
+    }
+
     using IDMap = std::unordered_map<ESM::RefId, int>;
 
     struct ESMStoreImp

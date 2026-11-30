@@ -279,6 +279,7 @@ namespace MWRender
         , mAccurateAiming(false)
         , mAimingFactor(0.f)
     {
+        mRetainedRigState = mResourceSystem->getSceneManager()->retainRigState();
         mNpc = mPtr.get<ESM::NPC>()->mBase;
 
         mHeadAnimationTime = std::make_shared<HeadAnimationTime>(mPtr);
@@ -445,6 +446,37 @@ namespace MWRender
         }
         else if (osg::StateSet* stateset = mObjectRoot->getStateSet())
             stateset->setRenderBinToInherit();
+    }
+
+    void NpcAnimation::refreshAttachmentPolicy()
+    {
+        const bool retain = mResourceSystem->getSceneManager()->retainRigState();
+        if (mRetainedRigState == retain)
+            return;
+        mRetainedRigState = retain;
+        const bool arrow = isArrowAttached();
+        // Reattaching a hidden weapon must not cancel a spell or unarmed attack.
+        // The normal equipment path still owns its usual gameplay side effects.
+        struct RestoreAction
+        {
+            MWMechanics::CreatureStats& mStats;
+            bool mAttacking;
+            ~RestoreAction() { mStats.setAttackingOrSpell(mAttacking); }
+        } restore{ mPtr.getClass().getCreatureStats(mPtr),
+            mPtr.getClass().getCreatureStats(mPtr).getAttackingOrSpell() };
+        mScabbard.reset();
+        mHolsteredShield.reset();
+        for (int i = 0; i < ESM::PRT_Count; ++i)
+            removeIndividualPart(static_cast<ESM::PartReferenceType>(i));
+        updateParts();
+        // updateParts may insert a crossbow bolt automatically. Preserve even
+        // the unloaded interval between firing and the next reload keyframe.
+        if (!arrow)
+            mAmmunition.reset();
+        else if (!isArrowAttached())
+            attachArrow();
+        if (mViewMode != VM_HeadOnly)
+            updateQuiver();
     }
 
     void NpcAnimation::rebuild()

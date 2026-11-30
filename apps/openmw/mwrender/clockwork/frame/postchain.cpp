@@ -66,8 +66,12 @@ namespace MWRender::Clockwork
                 auto compiled = build.mShaders->compileLinkedSpirv(build.mTarget, vertex, fragment, name);
                 if (!compiled.mError.empty())
                 {
-                    auto retry = build.mShaders->compileLinkedSpirv(
-                        build.mTarget, Fx::withBoolMix(vertex), Fx::withBoolMix(fragment), name);
+                    const auto mixedVertex = Fx::withBoolMix(vertex);
+                    const auto mixedFragment = Fx::withBoolMix(fragment);
+                    auto retry = build.mShaders->compileLinkedSpirv(build.mTarget, mixedVertex, mixedFragment, name);
+                    if (!retry.mError.empty())
+                        retry = build.mShaders->compileLinkedSpirv(build.mTarget,
+                            Fx::withScalarConditions(mixedVertex), Fx::withScalarConditions(mixedFragment), name);
                     if (retry.mError.empty())
                         compiled = std::move(retry);
                 }

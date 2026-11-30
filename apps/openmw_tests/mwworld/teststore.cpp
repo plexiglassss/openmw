@@ -27,6 +27,7 @@
 #include <components/testing/util.hpp>
 
 #include "apps/openmw/mwworld/esmstore.hpp"
+#include "apps/openmw/mwworld/modelpaths.hpp"
 
 static Loading::Listener dummyListener;
 
@@ -970,4 +971,31 @@ namespace
         EXPECT_EQ(esmStore.getRefCells(ESM::RefId::stringRefId("rock")).size(), 1u);
         EXPECT_TRUE(esmStore.getRefCells(ESM::RefId::stringRefId("missing")).empty());
     }
+}
+
+TEST(MWWorldStoreTest, collects_effective_record_models_and_dynamic_insertions)
+{
+    MWWorld::ESMStore store;
+    ESM::Static object;
+    object.blank();
+    object.mId = ESM::RefId::stringRefId("model-root");
+    object.mModel = "OLD.nif";
+    store.getWritable<ESM::Static>().insertStatic(object);
+    object.mModel = "Folder\\Effective.nif";
+    store.getWritable<ESM::Static>().insertStatic(object);
+    store.getWritable<ESM::Static>().setUp();
+    EXPECT_EQ(MWWorld::getRecordModelPaths(store),
+        (std::vector<VFS::Path::Normalized>{ VFS::Path::Normalized("meshes/folder/effective.nif") }));
+    ESM::Weapon weapon;
+    weapon.blank();
+    weapon.mModel = "Late.nif";
+    store.insert(weapon);
+    EXPECT_EQ(MWWorld::getRecordModelPaths(store), (std::vector<VFS::Path::Normalized>{
+        VFS::Path::Normalized("meshes/folder/effective.nif"), VFS::Path::Normalized("meshes/late.nif") }));
+    ESM::NPC player;
+    player.blank();
+    player.mId = ESM::RefId::stringRefId("player");
+    store.getWritable<ESM::NPC>().insertStatic(player);
+    store.clearDynamic();
+    EXPECT_EQ(MWWorld::getRecordModelPaths(store).size(), 1u);
 }

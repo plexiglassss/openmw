@@ -1973,7 +1973,10 @@ namespace MWRender
                 mBuckets.push_back(std::move(bucket));
             }
             if (mVk != nullptr)
+            {
                 mFreshBuckets.push_back(bucketId);
+                mMaterialRevision.fetch_add(1, std::memory_order_release);
+            }
 
             if (dispatcher == mDispatchers.end())
             {

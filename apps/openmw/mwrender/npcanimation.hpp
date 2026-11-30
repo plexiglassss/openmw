@@ -56,6 +56,7 @@ namespace MWRender
         ViewMode mViewMode;
         bool mShowWeapons;
         bool mShowCarriedLeft;
+        bool mRetainedRigState = false;
 
         enum NpcType
         {
@@ -105,6 +106,7 @@ namespace MWRender
         static NpcType getNpcType(const MWWorld::Ptr& ptr);
 
     protected:
+        void refreshAttachmentPolicy() override;
         void addControllers() override;
         bool isArrowAttached() const override;
         std::string getSheathedShieldMesh(const MWWorld::ConstPtr& shield) const override;

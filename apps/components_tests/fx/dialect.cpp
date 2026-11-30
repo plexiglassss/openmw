@@ -110,6 +110,30 @@ namespace
         }
     };
 
+    TEST(FxDialectCompatibility, removes_only_matching_sampler_declarations)
+    {
+        const std::vector<PassSampler> samplers{ { 9, "albedo", Types::Texture_2D, true, 0 } };
+        const std::string source = R"(// uniform sampler2D albedo;
+#define DECL uniform sampler2D albedo;
+uniform /* keep provenance */ highp sampler2D albedo;
+uniform sampler3D albedo;
+layout(binding = 0) uniform sampler2D albedo;
+uniform sampler2D albedo[2];
+uniform sampler2D albedo, other;
+void f() { /* uniform sampler2D albedo; */ }
+)";
+        const std::string converted = withoutSamplerRedeclarations(source, samplers);
+        EXPECT_NE(converted.find("/* keep provenance */"), std::string::npos);
+        EXPECT_EQ(converted.find("highp"), std::string::npos);
+        EXPECT_EQ(converted.size(), source.size());
+        EXPECT_EQ(std::count(converted.begin(), converted.end(), '\n'),
+            std::count(source.begin(), source.end(), '\n'));
+        for (const std::string_view kept : { "// uniform sampler2D albedo;", "#define DECL uniform sampler2D albedo;",
+                 "uniform sampler3D albedo;", "layout(binding = 0) uniform sampler2D albedo;",
+                 "uniform sampler2D albedo[2];", "uniform sampler2D albedo, other;" })
+            EXPECT_NE(converted.find(kept), std::string::npos) << kept;
+    }
+
     TEST_F(FxDialect, lays_out_loose_uniforms_as_std140)
     {
         const std::unique_ptr<Technique> technique = compile("mixed");
@@ -244,6 +268,62 @@ namespace
             withBoolMix(pass.getVulkanSource(*technique, osg::Shader::FRAGMENT)), technique->getName());
         EXPECT_EQ(linked.mError, "");
         EXPECT_FALSE(linked.mFragment.empty());
+    }
+
+    TEST(FxDialectCompatibility, compiles_duplicate_pass_sampler_and_keeps_gl_source)
+    {
+        TestingOpenMW::VFSTestFile file(R"(
+            render_target tex { width_ratio = 1.0; height_ratio = 1.0; }
+            fragment main(rt1=tex) {
+                omw_In vec2 omw_TexCoord;
+                uniform sampler2D tex;
+                void main() { omw_FragColor = omw_Texture2D(tex, omw_TexCoord); }
+            }
+            technique { passes = main; }
+        )");
+        auto vfs = TestingOpenMW::createTestVFS({ { VFS::Path::Normalized("shaders/duplicate.omwfx"), &file } });
+        Resource::ImageManager images(vfs.get(), 0);
+        Technique technique(*vfs, images, Technique::makeFileName("duplicate"), "duplicate", 64, 64, true, true);
+        ASSERT_TRUE(technique.compile());
+        const Pass& pass = *technique.getPasses().front();
+        const auto linked = compileVulkan(technique, pass);
+        EXPECT_EQ(linked.mError, "");
+        EXPECT_FALSE(linked.mFragment.empty());
+        // Existing OpenGL header/source behavior is covered by FxPassHeader's pinned hashes.
+    }
+
+    TEST(FxDialectCompatibility, compiles_scalar_conditions_without_accepting_vectors)
+    {
+        const Shader::SpirvCompiler compiler;
+        const std::string vertex = "#version 450\nvoid main() { gl_Position = vec4(0.0); }\n";
+        const std::string fragment = R"(#version 450
+#define MACRO_CONDITION 1
+// if (broken syntax) must stay opaque
+layout(location=0) out vec4 colour;
+void main() {
+    int i = 2;
+    float n = 1.0;
+    uint u = 0u;
+    if (n) { colour = vec4(1.0); }
+    if (i++, n) { colour += vec4(0.1); }
+    while (i) { --i; }
+    while (bool again = i++ < 1) { n += 1.0; }
+    for (i = 0; bool again = i < 1; ++i) { n += 1.0; }
+    do { u++; } while (0);
+    for (i = 2; i; --i) { n += 1.0; }
+    for (;;) { break; }
+    if (MACRO_CONDITION) { colour += vec4(n); }
+    if (u != 0u) { colour.a = 1.0; }
+}
+)";
+        EXPECT_NE(compiler.compileLinked(Shader::SpirvTarget::Vulkan14, vertex, fragment, "numeric").mError, "");
+        const auto converted = withScalarConditions(fragment);
+        EXPECT_NE(converted.find("// if (broken syntax) must stay opaque"), std::string::npos);
+        const auto compiled = compiler.compileLinked(Shader::SpirvTarget::Vulkan14, vertex, converted, "numeric");
+        EXPECT_EQ(compiled.mError, "");
+        EXPECT_FALSE(compiled.mFragment.empty());
+        const auto invalid = withScalarConditions("#version 450\nvoid main() { if (vec2(1.0)) {} }\n");
+        EXPECT_NE(compiler.compileLinked(Shader::SpirvTarget::Vulkan14, vertex, invalid, "vector").mError, "");
     }
 
     TEST_F(FxDialect, reflected_block_offsets_match_the_layout)

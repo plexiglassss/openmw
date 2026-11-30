@@ -57,6 +57,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testparallelqueries.cpp
     mwlua/testvfsiterators.cpp
 
+    mwrender/testattachmentpolicy.cpp
     mwrender/testcapture.cpp
     mwrender/testgpuscenekeys.cpp
     mwrender/testgpuresidency.cpp

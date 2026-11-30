@@ -31,6 +31,12 @@
     "MWRenderGpuSceneVk.stages_compressed_gui_pixels_exactly",
     "MWRenderGpuSceneVk.samples_every_gui_texture_format",
     "MWRenderGpuSceneVk.reattaches_particle_tail_once",
-    "MaterialModelReaderTest.DiscoveryDoesNotParseDummyResources"
+    "MaterialModelReaderTest.DiscoveryDoesNotParseDummyResources",
+    "MaterialModelReaderTest.SelectsOnlyExistingReferencedModelsAndAnimationVariants",
+    "MWWorldStoreTest.collects_effective_record_models_and_dynamic_insertions",
+    "AttachmentShaderRegression.KeepsTheProgramAndInheritedMaterialAfterRealAttach",
+    "MWRenderFrameDriver.discovers_materials_introduced_after_initial_loading",
+    "MWRenderFrameDriver.renders_named_attached_skin_with_inherited_material",
+    "AttachmentShaderRegression.ExistingHeadOnlyNpcRefreshKeepsSkeletonAndNativeState"
   ]
 }

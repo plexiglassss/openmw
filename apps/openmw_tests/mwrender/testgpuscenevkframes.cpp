@@ -7,6 +7,12 @@
 #include <apps/openmw/mwrender/clockwork/frame/preparation.hpp>
 
 #include <components/sceneutil/riggeometryosgaextension.hpp>
+#include <components/sceneutil/attach.hpp>
+#include <components/sceneutil/skeleton.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
+#include <components/vfs/manager.hpp>
+#include <osgUtil/UpdateVisitor>
 #include <components/shader/shadermanager.hpp>
 #include <components/settings/classic.hpp>
 #include <components/terrain/terraindrawable.hpp>
@@ -256,6 +262,155 @@ namespace
         SDL_Window* mWindow = nullptr;
         bool mVideo = false;
     };
+
+    TEST_F(MWRenderFrameDriver, discovers_materials_introduced_after_initial_loading)
+    {
+        const auto misses = Clockwork::CompileScope::misses();
+        auto program = makeColdProgram(*mScene);
+        auto surface = makeColdSurface(*program, -0.8f, 1.f);
+        const std::array points{ osg::Vec3(-0.8f, -0.8f, 0.f), osg::Vec3(0.8f, -0.8f, 0.f),
+            osg::Vec3(0.8f, 0.8f, 0.f), osg::Vec3(-0.8f, 0.8f, 0.f) };
+        surface.mGeometry->setVertexArray(new osg::Vec3Array(points.begin(), points.end()));
+        auto* material = dynamic_cast<SceneUtil::Material*>(
+            surface.mGeometry->getOrCreateStateSet()->getAttribute(osg::StateAttribute::MATERIAL));
+        ASSERT_NE(material, nullptr);
+        material->setEmission(osg::Vec4f(0.5f, 0.25f, 0.1f, 1.f));
+        material->setStateSet(surface.mGeometry->getOrCreateStateSet());
+        struct FirstCull final : osg::NodeCallback
+        {
+            std::function<void(osg::Group&)> mCreate;
+            bool mCreated = false;
+            void operator()(osg::Node* node, osg::NodeVisitor* visitor) override
+            {
+                if (!std::exchange(mCreated, true))
+                    mCreate(*node->asGroup());
+                traverse(node, visitor);
+            }
+        };
+        osg::ref_ptr<osg::Group> holder = new osg::Group;
+        osg::ref_ptr<FirstCull> firstCull = new FirstCull;
+        firstCull->mCreate = [&](osg::Group& group) {
+            auto chunk = makeSurfaceChunk(*mScene, surface);
+            ASSERT_NE(chunk.mNode, nullptr);
+            group.addChild(chunk.mNode);
+        };
+        holder->setCullCallback(firstCull);
+        mScene->mScene->getNode()->addChild(holder);
+        mViewer.getCamera()->setProjectionMatrixAsOrtho(-1., 1., -1., 1., -100., 100.);
+        mViewer.getCamera()->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 1.f));
+        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+        ASSERT_TRUE(driver().copyFrameToTexture(texture, mFrame + 1, true));
+        ASSERT_NO_THROW(frame(Clockwork::FrameKind::Game));
+        EXPECT_TRUE(firstCull->mCreated);
+        holder->setCullCallback(nullptr);
+        EXPECT_NO_THROW(driver().checkPreparation());
+        EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
+        const auto pixels = readCopy(texture);
+        ASSERT_EQ(pixels.size(), 64u * 64u * 4u);
+        const auto colour = centre(pixels);
+        EXPECT_GT(colour[0], 10);
+        EXPECT_GT(colour[0], colour[2]);
+        const auto builds = mScene->mScene->pipelines()->progress().mQueued;
+        bool checkedScope = false;
+        bool compilesAllowed = true;
+        mRenderer->ring().retire([&] {
+            checkedScope = true;
+            compilesAllowed = Clockwork::CompileScope::allowed();
+        }, mRenderer->ring().submitted());
+        ASSERT_NO_THROW(frame(Clockwork::FrameKind::Game));
+        EXPECT_TRUE(checkedScope);
+        EXPECT_FALSE(compilesAllowed);
+        EXPECT_EQ(mScene->mScene->pipelines()->progress().mQueued, builds);
+        EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
+    }
+
+    TEST_F(MWRenderFrameDriver, renders_named_attached_skin_with_inherited_material)
+    {
+        VFS::Manager vfs;
+        Resource::ResourceSystem resources(&vfs, 0, nullptr);
+        auto& scenes = *resources.getSceneManager();
+        scenes.setRetainRigState(true);
+        auto program = makeColdProgram(*mScene);
+        auto rig = makeRig(*program, false);
+        rig->setName("Tri Chest");
+        osg::ref_ptr<osg::Group> owner = new osg::Group;
+        owner->setName("Unmatched material owner");
+        owner->setStateSet(rig->getStateSet());
+        rig->setStateSet(nullptr);
+        osg::ref_ptr<SceneUtil::Material> material = new SceneUtil::Material;
+        material->setDiffuse(osg::Vec4f(0.f, 0.f, 0.f, 1.f));
+        material->setEmission(osg::Vec4f(0.6f, 0.15f, 0.05f, 1.f));
+        owner->getOrCreateStateSet()->setAttributeAndModes(material);
+        material->setStateSet(owner->getOrCreateStateSet());
+        owner->getOrCreateStateSet()->setMode(GL_CULL_FACE, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+        owner->addChild(rig);
+        osg::ref_ptr<SceneUtil::Skeleton> source = new SceneUtil::Skeleton;
+        source->addChild(owner);
+        osg::ref_ptr<SceneUtil::Skeleton> skeleton = new SceneUtil::Skeleton;
+        osg::ref_ptr<osg::MatrixTransform> bone = new osg::MatrixTransform;
+        bone->setName("bone");
+        skeleton->addChild(bone);
+        auto attached = SceneUtil::attach(osg::ref_ptr<const osg::Node>(source), skeleton,
+            "Chest", skeleton, &scenes, nullptr);
+        ASSERT_NE(attached, nullptr);
+        osg::ref_ptr<SceneUtil::PositionAttitudeTransform> actor = new SceneUtil::PositionAttitudeTransform;
+        actor->addChild(skeleton);
+        mScene->mScene->captureActor(*actor, *actor);
+        EXPECT_EQ(GpuSceneVkFixture::failedSurfaces(*mScene->mScene), 0u);
+        EXPECT_EQ(GpuSceneVkFixture::skinMeshes(*mScene->mScene), 1u);
+        mScene->mScene->getNode()->addChild(actor);
+        mViewer.getCamera()->setProjectionMatrixAsOrtho(-0.5, 1.5, -0.5, 1.5, -100., 100.);
+        mViewer.getCamera()->setClearColor(osg::Vec4f(0.f, 0.f, 0.f, 1.f));
+        const auto capture = [&] {
+            osgUtil::UpdateVisitor update;
+            osg::ref_ptr<osg::FrameStamp> stamp = new osg::FrameStamp;
+            stamp->setFrameNumber(mFrame + 1);
+            update.setFrameStamp(stamp);
+            update.setTraversalNumber(mFrame + 1);
+            actor->accept(update);
+            osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+            EXPECT_TRUE(driver().copyFrameToTexture(texture, mFrame + 1, true));
+            frame(Clockwork::FrameKind::Game);
+            driver().checkPreparation();
+            return readCopy(texture);
+        };
+        auto first = capture();
+        ASSERT_EQ(first.size(), 64u * 64u * 4u);
+        // Readback orientation differs between surface formats. Compare the
+        // rendered silhouette and its bone-driven displacement in image space.
+        const auto silhouette = [](const std::vector<std::byte>& pixels) {
+            std::array<double, 5> result{}; // count, x, y, red, blue
+            for (int y = 0; y < 64; ++y)
+                for (int x = 0; x < 64; ++x)
+                {
+                    const auto colour = pixel(pixels, x, y);
+                    if (colour[0] <= 10)
+                        continue;
+                    result[0] += 1;
+                    result[1] += x;
+                    result[2] += y;
+                    result[3] += colour[0];
+                    result[4] += colour[2];
+                }
+            if (result[0] > 0)
+                for (std::size_t i = 1; i < result.size(); ++i)
+                    result[i] /= result[0];
+            return result;
+        };
+        const auto originalShape = silhouette(first);
+        ASSERT_GT(originalShape[0], 100);
+        EXPECT_GT(originalShape[3], originalShape[4]);
+        bone->setMatrix(osg::Matrixf::translate(0.6f, 0.f, 0.f));
+        auto moved = capture();
+        ASSERT_EQ(moved.size(), first.size());
+        const auto movedShape = silhouette(moved);
+        ASSERT_GT(movedShape[0], 100);
+        EXPECT_GT(movedShape[3], movedShape[4]);
+        EXPECT_NEAR(movedShape[0], originalShape[0], 32.);
+        EXPECT_NEAR(movedShape[1] - originalShape[1], 0.6 * 32., 1.);
+        EXPECT_NEAR(movedShape[2], originalShape[2], 1.);
+        EXPECT_EQ(rig->getStateSet(), nullptr);
+    }
 
     TEST_F(MWRenderFrameDriver, loading_copy_waits_for_the_requested_frame)
     {

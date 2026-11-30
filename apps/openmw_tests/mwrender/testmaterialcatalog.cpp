@@ -86,6 +86,43 @@ namespace
         EXPECT_EQ(reader->mFeatureProbes, 0u);
     }
 
+    TEST(MaterialModelReaderTest, SelectsOnlyExistingReferencedModelsAndAnimationVariants)
+    {
+        struct Unread final : VFS::File
+        {
+            mutable unsigned mReads = 0;
+            Files::IStreamPtr open() override { ++mReads; throw std::runtime_error("unread broken mesh"); }
+            std::filesystem::file_time_type getLastModified() const override { return {}; }
+            std::string getStem() const override { return "unused"; }
+            const std::filesystem::path& getSourcePath() const override { static const std::filesystem::path p; return p; }
+        } broken;
+        TestingOpenMW::VFSTestFile model("model"), animation("keyframes");
+        auto vfs = TestingOpenMW::createTestVFS({
+            { VFS::Path::Normalized("meshes/used.nif"), &model },
+            { VFS::Path::Normalized("meshes/xused.nif"), &model },
+            { VFS::Path::Normalized("meshes/xused.kf"), &animation },
+            { VFS::Path::Normalized("meshes/used_sh.nif"), &model },
+            { VFS::Path::Normalized("meshes/used_dist_2.nif"), &model },
+            { VFS::Path::Normalized("meshes/used_lod.nif"), &model },
+            { VFS::Path::Normalized("animations/used/bones.nif"), &model },
+            { VFS::Path::Normalized("animations/xused/sub/bones.nif"), &model },
+            { VFS::Path::Normalized("meshes/unused.nif"), &broken },
+            { VFS::Path::Normalized("meshes/unused_sh.nif"), &broken },
+            { VFS::Path::Normalized("meshes/used_dist_bad.nif"), &broken },
+            { VFS::Path::Normalized("animations/unused/bones.nif"), &broken },
+        });
+        std::vector<VFS::Path::Normalized> roots{ VFS::Path::Normalized("meshes/used.nif"),
+            VFS::Path::Normalized("meshes/used.nif"), VFS::Path::Normalized("meshes/missing.nif") };
+        EXPECT_EQ(materialModelPaths(*vfs, roots, { { "nif", true } }),
+            (std::vector<VFS::Path::Normalized>{ VFS::Path::Normalized("animations/used/bones.nif"),
+                VFS::Path::Normalized("animations/xused/sub/bones.nif"),
+                VFS::Path::Normalized("meshes/used.nif"), VFS::Path::Normalized("meshes/used_dist_2.nif"),
+                VFS::Path::Normalized("meshes/used_lod.nif"), VFS::Path::Normalized("meshes/used_sh.nif"),
+                VFS::Path::Normalized("meshes/xused.nif") }));
+        EXPECT_EQ(broken.mReads, 0u);
+        EXPECT_TRUE(materialModelPaths(*vfs, roots, { { "nif", false } }).empty());
+    }
+
     MaterialStamps stampsOf(const VFS::Manager& vfs)
     {
         auto stamps = materialStamps(vfs);
@@ -978,6 +1015,22 @@ namespace
         EXPECT_FALSE(readMaterialCatalog(mPath, mIdentity));
     }
 
+    TEST_F(MaterialCatalogTest, ReportsCacheWriteFailureWithoutReplacingValidCache)
+    {
+        std::string reason = "stale";
+        ASSERT_TRUE(writeMaterialIndex(mPath, mIdentity, fullIndex(), &reason));
+        EXPECT_TRUE(reason.empty());
+        const auto original = readBytes();
+        auto invalid = fullIndex();
+        invalid.mMaterials[1].mRecipe.mState->setAttribute(
+            new osg::PolygonOffset(std::numeric_limits<float>::infinity(), 0));
+        EXPECT_FALSE(writeMaterialIndex(mPath, mIdentity, invalid, &reason));
+        EXPECT_FALSE(reason.empty());
+        EXPECT_EQ(readBytes(), original);
+        EXPECT_FALSE(writeMaterialIndex(mPath / "impossible.bin", mIdentity, fullIndex(), &reason));
+        EXPECT_NE(reason.find("create cache directory:"), std::string::npos);
+    }
+
     TEST_F(MaterialCatalogTest, RejectsNonFiniteNumbers)
     {
         ASSERT_TRUE(writeMaterialCatalog(mPath, mIdentity, mCatalog));
@@ -1155,3 +1208,178 @@ namespace
     }
 
 } // namespace
+
+#include <apps/openmw/mwrender/gpuscenekeys.hpp>
+#include <components/resource/resourcesystem.hpp>
+#include <components/resource/scenemanager.hpp>
+#include <components/sceneutil/attach.hpp>
+#include <components/sceneutil/material.hpp>
+#include <components/sceneutil/riggeometry.hpp>
+#include <components/sceneutil/skeleton.hpp>
+#include <components/sceneutil/texturetype.hpp>
+#include <components/testing/util.hpp>
+#include <components/vfs/manager.hpp>
+
+#include <osg/AlphaFunc>
+#include <osg/BlendFunc>
+#include <osg/Depth>
+#include <osg/Geometry>
+#include <osg/Group>
+#include <osg/Program>
+#include <osg/Texture2D>
+#include <gtest/gtest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <vector>
+
+namespace
+{
+    struct FindRig : osg::NodeVisitor
+    {
+        FindRig() : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN) { setNodeMaskOverride(~0u); }
+        void apply(osg::Drawable& drawable) override
+        {
+            if (auto* rig = dynamic_cast<SceneUtil::RigGeometry*>(&drawable))
+                mRig = rig;
+        }
+        SceneUtil::RigGeometry* mRig = nullptr;
+    };
+
+    osg::ref_ptr<osg::StateSet> effectiveState(osg::Node& drawable)
+    {
+        auto paths = drawable.getParentalNodePaths();
+        EXPECT_EQ(paths.size(), 1u);
+        if (paths.size() != 1)
+            return new osg::StateSet;
+        std::vector<const osg::StateSet*> states;
+        for (const osg::Node* node : paths.front())
+            if (node->getStateSet())
+                states.push_back(node->getStateSet());
+        // OSG's parental path ends at the queried node. Avoid duplicating it.
+        if ((paths.front().empty() || paths.front().back() != &drawable) && drawable.getStateSet())
+            states.push_back(drawable.getStateSet());
+        return MWRender::mergeSurfaceState(states);
+    }
+
+    TEST(AttachmentShaderRegression, KeepsTheProgramAndInheritedMaterialAfterRealAttach)
+    {
+        const auto directory = TestingOpenMW::currentTestDirPath();
+        std::filesystem::create_directories(directory / "compatibility");
+        for (const char* extension : { ".vert", ".frag" })
+            std::ofstream(directory / "compatibility" / (std::string("objects") + extension))
+                << "#version 120\n// diffuse @diffuseMap @diffuseMapUV\nvoid main() {}\n";
+
+        VFS::Manager vfs;
+        Resource::ResourceSystem resources(&vfs, 0, nullptr);
+        auto& scenes = *resources.getSceneManager();
+        scenes.setShaderPath(directory);
+        scenes.setRetainRigState(true);
+
+        osg::ref_ptr<SceneUtil::Skeleton> source = new SceneUtil::Skeleton;
+        source->setName("Original skeleton");
+        osg::ref_ptr<osg::Group> materialOwner = new osg::Group;
+        materialOwner->setName("Unmatched material owner");
+        source->addChild(materialOwner);
+
+        osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
+        const std::array points{ osg::Vec3f(-1, 0, 0), osg::Vec3f(1, 0, 0), osg::Vec3f(0, 0, 2) };
+        geometry->setVertexArray(new osg::Vec3Array(points.begin(), points.end()));
+        osg::ref_ptr<osg::Vec3Array> normals = new osg::Vec3Array;
+        normals->push_back(osg::Vec3f(0, -1, 0));
+        geometry->setNormalArray(normals, osg::Array::BIND_OVERALL);
+        const std::array uv{ osg::Vec2f(0, 0), osg::Vec2f(1, 0), osg::Vec2f(0.5f, 1) };
+        geometry->setTexCoordArray(0, new osg::Vec2Array(uv.begin(), uv.end()));
+        geometry->addPrimitiveSet(new osg::DrawArrays(GL_TRIANGLES, 0, 3));
+        osg::ref_ptr<SceneUtil::RigGeometry> original = new SceneUtil::RigGeometry;
+        original->setName("Tri Chest");
+        original->setSourceGeometry(geometry);
+        std::vector<SceneUtil::RigGeometry::BoneInfo> bones(1);
+        bones[0].mName = "Bip01";
+        bones[0].mInvBindMatrix.makeIdentity();
+        bones[0].mBoundSphere = osg::BoundingSpheref(osg::Vec3f(), 4.f);
+        original->setBoneInfo(std::move(bones));
+        original->setInfluences({ { { 0, 1.f } }, { { 0, 1.f } }, { { 0, 1.f } } });
+        materialOwner->addChild(original);
+        ASSERT_EQ(original->getStateSet(), nullptr);
+
+        osg::ref_ptr<osg::Texture2D> diffuse = new osg::Texture2D;
+        diffuse->setName("parent-diffuse");
+        osg::StateSet* ownerState = materialOwner->getOrCreateStateSet();
+        ownerState->setTextureAttributeAndModes(0, diffuse);
+        ownerState->setTextureAttribute(0, new SceneUtil::TextureType("diffuseMap"));
+        osg::ref_ptr<SceneUtil::Material> material = new SceneUtil::Material;
+        material->setDiffuse(osg::Vec4f(0.2f, 0.4f, 0.7f, 0.6f));
+        ownerState->setAttributeAndModes(material);
+        ownerState->setMode(GL_BLEND, osg::StateAttribute::ON);
+        ownerState->setAttributeAndModes(new osg::BlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA));
+        ownerState->setAttributeAndModes(new osg::AlphaFunc(osg::AlphaFunc::GREATER, 0.35f));
+        osg::ref_ptr<osg::Depth> depth = new osg::Depth;
+        depth->setWriteMask(false);
+        ownerState->setAttributeAndModes(depth);
+        ownerState->setRenderBinDetails(10, "DepthSortedBin");
+
+        // Uses the actual SceneManager-created ShaderVisitor.
+        scenes.recreateShaders(source);
+        auto before = effectiveState(*original);
+        ASSERT_NE(before->getAttribute(osg::StateAttribute::PROGRAM), nullptr);
+        ASSERT_EQ(before->getTextureAttribute(0, osg::StateAttribute::TEXTURE), diffuse);
+
+        osg::ref_ptr<SceneUtil::Skeleton> destination = new SceneUtil::Skeleton;
+        destination->setName("Destination skeleton");
+        osg::ref_ptr<const osg::Node> constSource = source.get();
+        // Exercises real named-subtree extraction, instance cloning and attachment.
+        auto attached = SceneUtil::attach(constSource, destination, "Chest", destination, &scenes, nullptr);
+        FindRig find;
+        attached->accept(find);
+        ASSERT_NE(find.mRig, nullptr);
+        ASSERT_NE(find.mRig, original.get());
+        auto after = effectiveState(*find.mRig);
+        EXPECT_NE(after->getAttribute(osg::StateAttribute::PROGRAM), nullptr);
+        EXPECT_EQ(after->getTextureAttribute(0, osg::StateAttribute::TEXTURE), diffuse);
+        const auto* afterMaterial = dynamic_cast<const SceneUtil::Material*>(
+            after->getAttribute(osg::StateAttribute::MATERIAL));
+        ASSERT_NE(afterMaterial, nullptr);
+        EXPECT_EQ(afterMaterial->getDiffuse(), material->getDiffuse());
+        const auto* diffuseUniform = after->getUniform("material.diffuse");
+        ASSERT_NE(diffuseUniform, nullptr);
+        osg::Vec4f diffuseValue;
+        ASSERT_TRUE(diffuseUniform->get(diffuseValue));
+        EXPECT_EQ(diffuseValue, material->getDiffuse());
+        EXPECT_EQ(after->getMode(GL_BLEND), before->getMode(GL_BLEND));
+        const auto* afterDepth = dynamic_cast<const osg::Depth*>(after->getAttribute(osg::StateAttribute::DEPTH));
+        ASSERT_NE(afterDepth, nullptr);
+        EXPECT_FALSE(afterDepth->getWriteMask());
+        EXPECT_EQ(after->getBinName(), before->getBinName());
+        EXPECT_EQ(after->getBinNumber(), before->getBinNumber());
+        const auto* alpha = after->getUniform("alphaRef");
+        ASSERT_NE(alpha, nullptr);
+        float reference = 0;
+        ASSERT_TRUE(alpha->get(reference));
+        EXPECT_FLOAT_EQ(reference, 0.35f);
+
+        const auto originalState = original->getStateSet();
+        osg::ref_ptr<SceneUtil::Skeleton> secondDestination = new SceneUtil::Skeleton;
+        secondDestination->getOrCreateStateSet()->setMode(GL_BLEND, osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+        auto second = SceneUtil::attach(constSource, secondDestination, "Chest", secondDestination, &scenes, nullptr);
+        FindRig secondFind;
+        second->accept(secondFind);
+        ASSERT_NE(secondFind.mRig, nullptr);
+        EXPECT_EQ(effectiveState(*secondFind.mRig)->getMode(GL_BLEND),
+            osg::StateAttribute::OFF | osg::StateAttribute::OVERRIDE);
+        second->getOrCreateStateSet()->setAttribute(new osg::Depth(osg::Depth::ALWAYS));
+        EXPECT_EQ(dynamic_cast<const osg::Depth*>(effectiveState(*find.mRig)->getAttribute(
+            osg::StateAttribute::DEPTH))->getFunction(), depth->getFunction());
+        EXPECT_EQ(original->getStateSet(), originalState);
+        EXPECT_EQ(effectiveState(*original)->getTextureAttribute(0, osg::StateAttribute::TEXTURE), diffuse);
+
+        // The OpenGL path retains its original attachment graph and state policy.
+        scenes.setRetainRigState(false);
+        osg::ref_ptr<SceneUtil::Skeleton> legacyDestination = new SceneUtil::Skeleton;
+        auto legacy = SceneUtil::attach(constSource, legacyDestination, "Chest", legacyDestination, &scenes, nullptr);
+        FindRig legacyFind;
+        legacy->accept(legacyFind);
+        ASSERT_NE(legacyFind.mRig, nullptr);
+        EXPECT_EQ(effectiveState(*legacyFind.mRig)->getAttribute(osg::StateAttribute::PROGRAM), nullptr);
+    }
+}

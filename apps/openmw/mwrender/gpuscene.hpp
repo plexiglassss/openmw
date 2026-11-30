@@ -427,6 +427,9 @@ namespace MWRender
             return owner == sInvalid || owner == dispatcher;
         }
         static Shader::MaterialMode getMaterialMode() { return sMaterialMode; }
+
+        // New pipeline state, including material changes first encountered during cull.
+        std::uint64_t materialRevision() const { return mMaterialRevision.load(std::memory_order_acquire); }
         /// Applies a texture budget setting in MiB.
         void setTextureBudget(int budget);
         /// Texture MiB from a device budget; shared memory is bounded.
@@ -2148,6 +2151,7 @@ namespace MWRender
         Shader::ShaderManager& mShaderManager;
         SceneUtil::LightManager* mLightManager = nullptr;
         osg::ref_ptr<const SceneUtil::Material> mDefaultMaterial;
+        std::atomic<std::uint64_t> mMaterialRevision{ 0 };
         std::atomic<bool> mSupported{ false };
         std::atomic<Id> mShadowDispatcher{ sInvalid };
         bool mDisconnected = false;

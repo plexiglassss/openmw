@@ -66,6 +66,7 @@ namespace MWRender
         void setPitchFactor(float factor) override { mPitchFactor = factor; }
 
     protected:
+        void refreshAttachmentPolicy() override;
         bool isArrowAttached() const override;
 
     private:
@@ -73,6 +74,7 @@ namespace MWRender
         PartHolderPtr mShield;
         bool mShowWeapons;
         bool mShowCarriedLeft;
+        bool mRetainedRigState = false;
 
         std::shared_ptr<WeaponAnimationTime> mWeaponAnimationTime;
     };

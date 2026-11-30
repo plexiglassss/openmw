@@ -75,7 +75,7 @@ namespace MWRender::Clockwork
         const std::filesystem::path& path, const MaterialIdentity& identity);
 
     bool writeMaterialCatalog(
-        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialCatalog& catalog);
+        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialCatalog& catalog, std::string* failure = nullptr);
 
     MaterialIdentity materialRecipeIdentity(
         std::string_view configuration, const std::vector<const osg::StateSet*>& inherited);
@@ -86,7 +86,7 @@ namespace MWRender::Clockwork
         const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialStamps& stamps);
 
     bool writeMaterialIndex(
-        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialIndex& index);
+        const std::filesystem::path& path, const MaterialIdentity& identity, const MaterialIndex& index, std::string* failure = nullptr);
 } // namespace MWRender::Clockwork
 
 #endif

@@ -2104,6 +2104,22 @@ namespace MWRender::Clockwork
             }
         }
         const osg::Timer_t cullEnd = osg::Timer::instance()->tick();
+        // Model scripts and update/cull callbacks may introduce material state
+        // after the world's ordinary preparation step. Prepare it synchronously
+        // in this exact frame, preserving presentation and capture requests.
+        bool prepareMaterials = false;
+        if (const GpuScene* scene = mScene.load(std::memory_order_relaxed))
+        {
+            const std::uint64_t revision = scene->materialRevision();
+            if (mMaterialScene != scene || mMaterialRevision != revision)
+            {
+                mMaterialScene = scene;
+                mMaterialRevision = revision;
+                prepareMaterials = kind == FrameKind::Game;
+            }
+        }
+        const CompileScope packetCompiles(
+            kind == FrameKind::Game && !prepareMaterials ? CompileScope::gameplay() : Compiles::Allowed);
         {
             CLOCKWORK_SCOPE("clockwork.packet");
             mDebugCollector.finish(packet.mDebug);
@@ -2122,9 +2138,10 @@ namespace MWRender::Clockwork
                 packet.mSurfaceCovers = *mSceneState.mWeather.mSurfaceCovers;
             packet.mScene.mWeather.mSurfaceCovers = nullptr;
             packet.mScene.mPipelines = kind == FrameKind::Discover ? PipelineMode::Defer
-                : kind == FrameKind::Game && !build                ? PipelineMode::Async
+                : kind == FrameKind::Game && !build && !prepareMaterials ? PipelineMode::Async
                                                                    : PipelineMode::Build;
             packet.mKind = kind;
+            packet.mPrepareMaterials = prepareMaterials;
             packet.mProbe = probe;
             packet.mFrame = frame;
             packet.mSimulationTime = viewer.getFrameStamp()->getSimulationTime();
@@ -2484,7 +2501,8 @@ namespace MWRender::Clockwork
 
     void FrameDriver::record(const FramePacket& packet)
     {
-        const CompileScope compiles(packet.mKind == FrameKind::Game ? CompileScope::gameplay() : Compiles::Allowed);
+        const CompileScope compiles(packet.mKind == FrameKind::Game && !packet.mPrepareMaterials
+                ? CompileScope::gameplay() : Compiles::Allowed);
         mFrameSubmitted = false;
         GpuScene* const particleScene
             = packet.mParticleScene != nullptr ? packet.mParticleScene : mScene.load(std::memory_order_relaxed);

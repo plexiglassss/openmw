@@ -1540,7 +1540,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a6657018c41cc4ecae20c4f206f25af66fc8ef21"
+        "blob": "7f9ac6c2a4d6d9f97e2acc64b253b72dd4f97171"
       },
       "status": "adapted_for_rc1"
     },
@@ -1639,7 +1639,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "8ca99c39f160f9b049ea94886d1448e9458b62f5"
+        "blob": "5cdd2fe0e58c786f7873375afc9d03dff5d61dd8"
       },
       "status": "adapted_for_rc1"
     },
@@ -1650,7 +1650,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "86411f0896b5005af30dcd848cfaadab73303201"
+        "blob": "7b6d2158b1b1ca33ae246375c6607308aea373b7"
       },
       "status": "adapted_for_rc1"
     },
@@ -1716,7 +1716,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "9ae6c28314baeb04d8002906b76708c75b270516"
+        "blob": "11e6884cd47201f28a8d7250dc31af564ff2b6e2"
       },
       "status": "adapted_for_rc1"
     },
@@ -1848,7 +1848,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "fa912d7c220f1f11b0f03728c2f5f111e37ad339"
+        "blob": "e9f738c7cf67682e5e4e1bd74a2aeb4d2346f957"
       },
       "status": "adapted_for_rc1"
     },
@@ -2002,7 +2002,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f0dfe39ff63997c00fae9b9de29be2fbdf888ed1"
+        "blob": "f2bc4ef33c2348f25cb9873f5347c6ecddfbf309"
       },
       "status": "adapted_for_rc1"
     },
@@ -3014,7 +3014,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5ade0f919a74d5688d8426cdc8751f78befd4fb4"
+        "blob": "95d6918d8b057ef010abb54b37e35845f7b0b52f"
       },
       "status": "adapted_for_rc1"
     },
@@ -5953,7 +5953,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f8e5ed67a3b49d767f3aa46e18bf2a9493be428d"
+        "blob": "517b73b80a5811f2708feac5d811d361ada01dd3"
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6171,6 +6171,14 @@
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
+    "CI/setup_windows_vulkan_tests.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "475adc951db61c887d49cf5a84fc6851f02b2393"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
     "CI/test_vulkan_checks.py": {
       "upstream": null,
       "ported": {
@@ -6194,7 +6202,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "19311639b8eb7e7104546b02fd0e97b4b4aff91c"
+        "blob": "5efd87db2401715335398b050678c8d793f373fb"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6468,7 +6476,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f584a722dd8b3f6558e03c49dc125e0e63e9c0d3"
+        "blob": "71660faf72612b1a57c4a182f4b0871ca88b46c5"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -8824,7 +8832,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a6657018c41cc4ecae20c4f206f25af66fc8ef21"
+        "blob": "7f9ac6c2a4d6d9f97e2acc64b253b72dd4f97171"
       },
       "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -8835,7 +8843,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "d0def8330d12bb1367592bdb21d016b100b1a399"
+        "blob": "886ba33b83fde59bdebf93272d5b9e40f3cb0dd0"
       },
       "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -8980,7 +8988,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "2f05e4b6a6dc73552c9938d25ba580e0b479a9f5"
+        "blob": "1d0b0d2e3848352d0e88947ab7767331982a7f5c"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -8988,7 +8996,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "2867c7f080cef9b1d2a241af7a3dbd2f5752aa33"
+        "blob": "bf2508bb7368d175b0fe9fe4ee41115147191aa3"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9060,7 +9068,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "5aa1ffb3bf259cd77dd680a2614850341c8c759d"
+        "blob": "607fe0a02ed459f118b44c0c2dd9aeef2ecf16db"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9196,7 +9204,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "7c803020cfc4a52a2b89c91b053c79be0cbb2971"
+        "blob": "66ff18b49319832e3b7be6964e7298f7e1f4575a"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9204,7 +9212,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "bf64c4f9eb23cbbe7616b44eecf8aca78aa45140"
+        "blob": "944971031d5ab2d492ae062fe40c516675ad8c4c"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9212,7 +9220,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b72e0f17ed05890d4a0400529a96bfc6cd5e1a51"
+        "blob": "7ca8d57fb6c61f29d3a9aedf09d77a6d7959edf9"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9220,7 +9228,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b9d4d4638439073e70326ae574baad5148655101"
+        "blob": "6920a403dffaf2f37b27af99bb2acbdf35ecb850"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9287,9 +9295,20 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f6204326b090ca729b50d02f4358248792125f53"
+        "blob": "a0b7a01d5759fd9701c81afde5888351562c3e6a"
       },
       "purpose": "Remove carried-light membership when creature equipment attachments are rebuilt. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
+    },
+    "apps/openmw/mwrender/creatureanimation.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "9ea4236329a2351e1e609ac2836852413959839b"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "5017f83bb449c70e8d804dbc5984194c6b028298"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
     "apps/openmw/mwrender/debugsink.hpp": {
       "upstream": null,
@@ -9347,7 +9366,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "d15f981bb70f1596c51c8a17fd3470e2169eea0e"
+        "blob": "3ec86b6589ab40b072c1d76c9074d2b92aaa6fb5"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9355,7 +9374,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "ff8c9d8b0d388fae47501e3061d67b5f5d3e3ff6"
+        "blob": "a4c1f8afbcddc7dfb4cc83642faa45a372bbada1"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9517,7 +9536,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "8ca99c39f160f9b049ea94886d1448e9458b62f5"
+        "blob": "5cdd2fe0e58c786f7873375afc9d03dff5d61dd8"
       },
       "purpose": "Refresh both carried slots once per inventory pose while preserving current equipment, ammunition and form. Retained or adapted to the official RC1 source/API. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -9528,9 +9547,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "86411f0896b5005af30dcd848cfaadab73303201"
+        "blob": "7b6d2158b1b1ca33ae246375c6607308aea373b7"
       },
-      "purpose": "Refresh both carried slots once per inventory pose while preserving current equipment, ammunition and form. Retained or adapted to the official RC1 source/API."
+      "purpose": "Refresh both carried slots once per inventory pose while preserving current equipment, ammunition and form. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
     "apps/openmw/mwrender/objectpaging.cpp": {
       "upstream": {
@@ -9638,7 +9657,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "9ae6c28314baeb04d8002906b76708c75b270516"
+        "blob": "11e6884cd47201f28a8d7250dc31af564ff2b6e2"
       },
       "purpose": "Add data-driven location selection, settings and scene lifecycle integration on the accepted cumulative source. Preserve the scalar rendering result and owner-thread scene traversal while batching compatible visual queries. Budget background graphics work, preserve visible work and resume composite terrain texture layers in order. Prepare bounded groups on native workers while assembling, attaching and reporting the same terrain nodes on the owner. Select and invalidate the actual destination terrain manager and bind prepared resources to their rendering configuration. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Continuous distant-object streaming: asynchronous camera misses, explicit graphics completion, immutable partial views, resource generations and regression coverage. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Retained or adapted to the official RC1 source/API. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -10031,9 +10050,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "fa912d7c220f1f11b0f03728c2f5f111e37ad339"
+        "blob": "e9f738c7cf67682e5e4e1bd74a2aeb4d2346f957"
       },
-      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Retain conservative content placement membership to avoid rereading unrelated unloaded cells during all-world record lookup. Retained or adapted to the official RC1 source/API. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
     "apps/openmw/mwworld/esmstore.hpp": {
       "upstream": {
@@ -10054,6 +10073,14 @@
       "ported": {
         "mode": "100644",
         "blob": "5a6755d196ae5d3428d137f8519b2a89dbfda8ae"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
+    },
+    "apps/openmw/mwworld/modelpaths.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "a8a1536c88ea781719c6be42c1e81dcbdb28a2dc"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -10296,7 +10323,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f0dfe39ff63997c00fae9b9de29be2fbdf888ed1"
+        "blob": "f2bc4ef33c2348f25cb9873f5347c6ecddfbf309"
       },
       "purpose": "Preserve verified HBFS god-mode repair 809fc3b3 alongside transition readiness; retain both regression suites, and require the five magic-effect tests in cumulative Windows validation. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-11-30 Vulkan migration: Add conditional Vulkan dependencies and source registration while retaining LuaJIT/sol and all cumulative native suites."
     },
@@ -10522,6 +10549,14 @@
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
+    "apps/openmw_tests/mwrender/testattachmentpolicy.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "ad5cc86c9cd7f97e7aa9630f24bd145ff450d408"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
+    },
     "apps/openmw_tests/mwrender/testblockrecord.cpp": {
       "upstream": null,
       "ported": {
@@ -10646,7 +10681,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "716861f9b861fff57c732c5566e2b641ad75b1d7"
+        "blob": "4c3e26b5a0b056e0a6d37856458a8db1b5da43e1"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -10782,7 +10817,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "6dff42d185a20bdb10edd4e29a4311ac3fc2b0b3"
+        "blob": "c52fb505bcde2d35b3ea6b46a58fb64983b132e5"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -10930,9 +10965,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "218d80d990790f0d939911908ff167ad5ae7faab"
+        "blob": "15d9e90d8f5edb7bff397803ca77e0a901ae63f4"
       },
-      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
     "apps/openmw_tests/mwworld/testweather.cpp": {
       "upstream": {
@@ -11578,7 +11613,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b840c93682d26b7d7aedfe72c77c77f86791d03f"
+        "blob": "b72396ec91f9d21643f71a960be3c65a7e5acbe2"
       },
       "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -11586,7 +11621,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f02cd127ff0a34867c735dc8ced881f54bf893d5"
+        "blob": "36a659f7ef5019532a2abfefd43564d505f72fa5"
       },
       "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -11597,7 +11632,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "29303276c85c70f8954d3d0759b32daa6403efc6"
+        "blob": "4ad6155ec5854bfbf013e31cd58308ed2e522bcf"
       },
       "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -12563,7 +12598,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5ade0f919a74d5688d8426cdc8751f78befd4fb4"
+        "blob": "95d6918d8b057ef010abb54b37e35845f7b0b52f"
       },
       "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -12620,9 +12655,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "ebe73fb6cc5fbbcf6e950d2073fe987e425335e2"
+        "blob": "7986d87fb69c7486b1c9271d07f6996a7a000f8a"
       },
-      "purpose": "Actor construction recipes, bounded recent-model retention, incremental nearby quests and regression evidence. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md."
+      "purpose": "Actor construction recipes, bounded recent-model retention, incremental nearby quests and regression evidence. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
     "components/sceneutil/cellobjectindex.hpp": {
       "upstream": null,
@@ -12986,9 +13021,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b1b44b1e900e278e7319f2c4597b5cd5b7aeb2b2"
+        "blob": "76f9b5dced07ab7c3dfecedd2a9efd2af2cf0e12"
       },
-      "purpose": "Actor construction recipes, bounded recent-model retention, incremental nearby quests and regression evidence. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md."
+      "purpose": "Actor construction recipes, bounded recent-model retention, incremental nearby quests and regression evidence. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
     "components/sceneutil/riggeometry.cpp": {
       "upstream": {
@@ -17770,7 +17805,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "468557cfd4fc58ee5c2cb7808dc4044972ab614e"
+        "blob": "889306db6a4218ce47b1bffe2ab0a4e2d0d3360e"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
