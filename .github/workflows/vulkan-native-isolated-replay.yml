@@ -1,0 +1,39 @@
+name: Complete unchanged Windows Vulkan tests on isolated runners
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/vulkan-log-native-replay-20261130]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  NativeReplay:
+    runs-on: windows-2022
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [other, '0', '1', '2', '3', '4', '5', '6', '7']
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: 00a0f4d24fb0639d0164fade12bf523d8beb72b1
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: ci-native
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Restore exact compiled tests and execute the complete assigned partition
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ci-native/CI/replay_vulkan_isolated.py --root "${{ github.workspace }}" --part "${{ matrix.part }}"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vulkan-native-isolated-${{ matrix.part }}-${{ github.sha }}
+          if-no-files-found: error
+          path: native-replay/
