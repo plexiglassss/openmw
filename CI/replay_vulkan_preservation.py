@@ -146,7 +146,8 @@ def execute(root, evidence):
     scripts.append({'step': 'Native profile mode from original package step', 'script_sha256': shared.sha(script),
         'execution': execution})
     resources = cache / 'resources'
-    shared.require_command([sys.executable, root / 'custom/combined-performance/tests/verify-rendering-profile.py', resources],
+    shared.require_command([sys.executable, Path(__file__).resolve().parents[1] / 'custom/combined-performance/tests/verify-rendering-profile.py',
+        resources, '--source-root', root, '--allow-crlf'],
         evidence / 'profile-resource-verification.log', root, env)
     for name in NEW_XML:
         if not (root / name).is_file():

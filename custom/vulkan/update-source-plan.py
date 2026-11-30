@@ -41,6 +41,8 @@ def purpose(path):
         return "Record exact reviewed source identities; keep the existing verifier and all historical baselines."
     if path == "custom/cell-streaming/verify-tests.py":
         return "Require all twelve canonical shader test identities and the seven reviewed renderer additions, retaining raw execution records, exact other suite counts and completed-case assertions."
+    if path == "custom/combined-performance/tests/verify-rendering-profile.py":
+        return "Keep byte-exact shader verification by default; allow explicitly requested CRLF/LF-only checkout equivalence with both raw hashes recorded, retaining all source, resource and native-case assertions."
     if path.startswith((".github/workflows/", "CI/", "custom/vulkan/")):
         return "Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     if path.startswith("custom/loading-frame-copy/"):

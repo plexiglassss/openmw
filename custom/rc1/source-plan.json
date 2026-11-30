@@ -4587,7 +4587,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "fd8fc18eca7701528e64c5234859f0cb97fbc4c1"
+        "blob": "5372f98bfcd4bac06488a3fff3812d0b9725f0cd"
       },
       "status": "adapted_for_rc1"
     },
@@ -6103,7 +6103,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "669c12a52ee32974fbff4ef613368da8e8435e2e"
+        "blob": "06e2a5c85264b59bb61bc68fca1938295960c283"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -15330,9 +15330,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "fd8fc18eca7701528e64c5234859f0cb97fbc4c1"
+        "blob": "5372f98bfcd4bac06488a3fff3812d0b9725f0cd"
       },
-      "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Retained or adapted to the official RC1 source/API. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features."
+      "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Retained or adapted to the official RC1 source/API. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. 2026-11-30 Vulkan migration: Keep byte-exact shader verification by default; allow explicitly requested CRLF/LF-only checkout equivalence with both raw hashes recorded, retaining all source, resource and native-case assertions."
     },
     "custom/combined-performance/tests/verify-sparse-hud.py": {
       "upstream": null,
@@ -17810,7 +17810,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "ab1464e09b953dfabd1b13aa1e1f387c956b49fe"
+        "blob": "93626e5233dc26935be22a2777f1406840518841"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
