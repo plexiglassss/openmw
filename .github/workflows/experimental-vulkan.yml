@@ -40,7 +40,7 @@ jobs:
       - name: Install native Vulkan and virtual display dependencies
         run: |
           sudo bash CI/install_debian_deps.sh gcc openmw-deps openmw-deps-dynamic openmw-deps-static openmw-vulkan
-          sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev
+          sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev python3-pil git-lfs
           sudo bash CI/install_vulkan_validation.sh
 
       - name: Configure the preserved host with native Vulkan
@@ -81,6 +81,24 @@ jobs:
         if: always()
         run: python3 CI/check_vulkan_preservation.py --input build-vulkan/vulkan-tests
 
+      - name: Fetch the pinned open example game
+        run: |
+          git init example-suite
+          git -C example-suite remote add origin https://gitlab.com/OpenMW/example-suite.git
+          git -C example-suite fetch --depth 1 origin a41b44d9403ff3f8a1505c1b4bc152c4dd623b64
+          GIT_LFS_SKIP_SMUDGE=1 git -C example-suite checkout --detach FETCH_HEAD
+          git -C example-suite lfs install --local
+          git -C example-suite lfs pull --include='game_template/**,the_hub/**' --exclude=''
+          test "$(git -C example-suite rev-parse HEAD)" = a41b44d9403ff3f8a1505c1b4bc152c4dd623b64
+
+      - name: Exercise the actual Vulkan game with movement and a save/load roundtrip
+        run: >
+          xvfb-run -a -s '-screen 0 1280x720x24'
+          python3 CI/run_vulkan_host_game.py
+          --openmw build-vulkan/openmw --resources build-vulkan/resources
+          --example-suite example-suite --output build-vulkan/vulkan-host-game
+          --icd "$OPENMW_TEST_ICD"
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -88,6 +106,7 @@ jobs:
           if-no-files-found: warn
           path: |
             build-vulkan/vulkan-tests/
+            build-vulkan/vulkan-host-game/
             build-vulkan/vulkan-environment.txt
             build-vulkan/CMakeCache.txt
             build-vulkan/compile_commands.json

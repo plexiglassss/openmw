@@ -36,14 +36,17 @@ code=r'''
 #include <iostream>
 #include <thread>
 using Terrain::ChunkKey;using Terrain::TemplateKey;using TerrainDrawable=osg::Geometry;
+''' + method('    const TerrainDrawable* findTerrainDrawable(') + r'''
 struct ChunkManager:Resource::NodeResourceManager<ChunkKey>{
  std::shared_mutex mBuildMutex;Misc::SingleFlight<ChunkKey,osg::ref_ptr<osg::Node>> mPending;
  std::atomic_uint calls{0};std::function<void()> during;Terrain::BufferCache mBufferCache;
+ const TerrainDrawable* lastTemplate=nullptr;
  struct Vertices{void clear(){}}mVertexCache;
  ChunkManager():Resource::NodeResourceManager<ChunkKey>(nullptr,5){}
  auto lookups()const{return mCache->getStats().mGet;}
- osg::ref_ptr<osg::Node> createChunk(float,const osg::Vec2f&,unsigned char,unsigned,bool,const TerrainDrawable*){
-  ++calls;if(during)during();return new TerrainDrawable;
+ osg::ref_ptr<osg::Node> createChunk(float,const osg::Vec2f&,unsigned char,unsigned,bool,const TerrainDrawable* source){
+  ++calls;if(during)during();lastTemplate=source;
+  osg::ref_ptr<osg::Group> group=new osg::Group;group->addChild(new TerrainDrawable);return group;
  }
  osg::ref_ptr<osg::Node> getChunk(float,const osg::Vec2f&,unsigned char,unsigned,bool,const osg::Vec3f&,bool,const std::atomic_bool* =nullptr);
  void clearCache()override;
@@ -53,6 +56,7 @@ int main(){
  ChunkManager manager;const osg::Vec2f center{.5f,.5f};
  const auto get=[&](float size,unsigned flags=0,bool compile=false){return manager.getChunk(size,center,0,flags,false,{},compile);};
  const auto first=get(1);assert(first==get(1));assert(first!=get(2));assert(first!=get(1,1));assert(manager.calls==3);
+ assert(manager.lastTemplate==first->asGroup()->getChild(0));
  manager.clearCache();assert(first!=get(1));assert(manager.calls==4);
  manager.clearCache();manager.during=[] {throw std::runtime_error("injected construction failure");};
  try{get(1);assert(false);}catch(const std::runtime_error&){}

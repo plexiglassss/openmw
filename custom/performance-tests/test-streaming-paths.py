@@ -44,7 +44,9 @@ struct Vec2f {float a=0,b=0;float x()const{return a;}float y()const{return b;}
  bool operator<(const Vec2f& r)const{return std::tie(a,b)<std::tie(r.a,r.b);} };
 struct Vec3f {float a=0,b=0,c=0;Vec3f()=default;Vec3f(float x,float y,float z):a(x),b(y),c(z){} };
 struct Referenced {};
-struct Node:Referenced {std::vector<Node*> children;void addChild(ref_ptr<Node> n){children.push_back(n.get());}};
+struct Node:Referenced {virtual ~Node()=default;std::vector<Node*> children;
+ void addChild(ref_ptr<Node> n){children.push_back(n.get());}
+ unsigned getNumChildren()const{return children.size();}Node* getChild(unsigned i){return children.at(i);}};
 struct State {unsigned id=0;unsigned getContextID()const{return id;}};
 struct GraphicsContext {State state;State* getState(){return &state;}};
 }
@@ -68,11 +70,12 @@ struct CompileReadinessCache {
 template<class Key,class Value>struct AsyncPreparation {
  struct Prepared {Value mValue{};std::shared_ptr<std::atomic_bool> mCompletion{};std::function<void()> mCancel{};std::size_t mEstimatedBytes=0;};
  struct Result {bool mReady=false,mFailed=false;Value mValue;};
- Result next;int calls=0,clears=0,polls=0,cancels=0;bool present=false;
+ Result next;int calls=0,clears=0,polls=0,cancels=0;bool present=false,execute=false;Prepared prepared;
  std::size_t cpuLimit,unresolvedLimit;
  explicit AsyncPreparation(std::shared_ptr<WorkQueue>,std::size_t cpu=2,std::size_t=64,std::size_t=0,double=0.25,double=1.0,std::size_t unresolved=0)
    :cpuLimit(cpu),unresolvedLimit(unresolved?unresolved:cpu){}
- template<class Factory>Result request(const Key&,double,Factory){++calls;present=true;return next;}
+ template<class Factory>Result request(const Key&,double,Factory factory){++calls;present=true;
+  if(execute){const std::atomic_bool abort{false};prepared=factory(abort);return {true,false,prepared.mValue};}return next;}
  Result poll(const Key&,double){++polls;return next;}
  bool cancel(const Key&){++cancels;return std::exchange(present,false);}
  std::size_t size()const{return present?1:0;}
@@ -80,13 +83,16 @@ template<class Key,class Value>struct AsyncPreparation {
  template<class F>void cancelIf(F){}
 };
 struct Readiness {int mSet=0;std::shared_ptr<std::atomic_bool> mReady;std::size_t mEstimatedBytes=0;};
-Readiness prepareCompileReadiness(osg::ref_ptr<osg::Node>,osgUtil::IncrementalCompileOperation::ContextSet){return {};}
+int glPreparations=0;
+Readiness prepareCompileReadiness(osg::ref_ptr<osg::Node>,osgUtil::IncrementalCompileOperation::ContextSet){++glPreparations;return {};}
+struct SceneFootprint {std::size_t measure(const osg::Node&){return 128;}};
 }
 namespace Debug {enum {Warning,Info};}
 struct Log {explicit Log(int){}template<class T>Log& operator<<(const T&){return *this;}};
 namespace Diagnostics {struct Scope {Scope(const char*,const char*,const char*){}};
 namespace Loading {enum class Stage{ObjectChunks,SceneryPrepared,SceneryRequired,SceneryAhead,SceneryCancelled};struct Timer{Timer(Stage){}};}}
 namespace Terrain {
+struct PendingChunk:osg::Node {};
 using SceneryCell=std::pair<int,int>;
 struct QuadTreeNode {osg::Vec2f getCenter()const{return {};}};
 struct DefaultLodCallback {static int getNativeLodLevel(QuadTreeNode*,float){return 0;}};
@@ -98,12 +104,12 @@ public:
  struct ChunkRequest {float mSize=1;osg::Vec2f mCenter;unsigned mLodFlags=0;bool mActiveGrid=false;};
  struct ChunkManager {
   struct AsyncResult {bool mSupported=false,mReady=false;osg::ref_ptr<osg::Node> mNode;};
-  AsyncResult result;int synchronous=0,asynchronous=0;osg::Node node;
+  AsyncResult result;int synchronous=0,asynchronous=0;osg::Node node;osg::Node* chunk=&node;
   bool lastQueue=true;
   bool separate=false;bool usesSceneryCoverage()const{return separate;}
   AsyncResult requestChunk(const ChunkRequest&,osg::Vec3f,double,bool queue=true){++asynchronous;lastQueue=queue;return result;}
   osg::ref_ptr<osg::Node> getChunk(float,osg::Vec2f,unsigned char,unsigned,bool,osg::Vec3f,bool,const std::atomic_bool*){
-   ++synchronous;return &node;}
+   ++synchronous;return chunk;}
  };
  struct BatchChunkManager:ChunkManager {using Fetch=std::function<osg::ref_ptr<osg::Node>()>;};
  float mMinSize=1;std::vector<ChunkManager*> mChunkManagers;BatchChunkManager* mBatchChunkManager=nullptr;
@@ -128,7 +134,7 @@ class ObjectPaging:public Resource::NodeResourceManager<ChunkId> {
 public:
  using ChunkRequest=Terrain::QuadTreeWorld::ChunkRequest;
  using AsyncResult=Terrain::QuadTreeWorld::ChunkManager::AsyncResult;
- struct AsyncState;std::unique_ptr<AsyncState> mAsync;
+ struct AsyncState;std::unique_ptr<AsyncState> mAsync;void* mGpuScene=nullptr;
  struct SceneryBridge {};
  struct SceneryState {std::vector<osg::ref_ptr<osg::Referenced>> mRetired;std::size_t mRetiredBytes=0,mQueuedRetiredBytes=0;unsigned mCompileGeneration=0;void clear(){} };
  std::unique_ptr<SceneryState> mScenery=std::make_unique<SceneryState>();
@@ -187,6 +193,10 @@ int main(){
  assert(empty.mRenderingComplete && empty.mRenderingNode->children.size()==1 && objects.synchronous==5);
  std::atomic_bool abort{true};ViewDataEntry stopped;stopped.mNode=&tile;
  world.loadRenderingNode(stopped,&view,8192,request,false,&abort,nullptr,true,1);assert(!stopped.mRenderingNode);
+ // Native terrain placeholders are reported by the extracted production traversal.
+ PendingChunk pending;ground.chunk=&pending;ViewDataEntry deferred;deferred.mNode=&tile;load(deferred,true);
+ assert(deferred.mPending);ground.chunk=&ground.node;
+ ViewDataEntry settled;settled.mNode=&tile;load(settled,true);assert(!settled.mPending);
  for(int kind=0;kind<3;++kind){
   ObjectPaging paging;
   paging.duringCreate=[&]{if(kind==0)paging.clearCache();else if(kind==1)++paging.scene.revision;else ++paging.scene.vfs.revision;};
@@ -248,6 +258,20 @@ int main(){
    assert(!completed.contains(&original) && jobs.clears==clears+1);
   }
   paging.scene.operation=nullptr;assert(paging.updateAsyncState(10));assert(!poll().mSupported);
+ }
+ {
+  // Native preparation has no GL context/fence; exercise the actual factory
+  // routing while real renderer uploads remain covered by the native suite.
+  ObjectPaging paging;auto queue=std::make_shared<SceneUtil::WorkQueue>();
+  paging.mAsync=std::make_unique<ObjectPaging::AsyncState>(queue);paging.mGpuScene=&paging;
+  assert(!paging.updateAsyncState(0) && paging.canPrepareAsync());
+  auto& jobs=paging.mAsync->mRequests;jobs.execute=true;
+  assert(!paging.requestChunk(request,{},1,false).mReady && paging.builds==0);
+  const int preparations=SceneUtil::glPreparations;
+  const auto result=paging.requestChunk(request,{},1);
+  assert(result.mReady && result.mNode && paging.builds==1);
+  assert(jobs.prepared.mEstimatedBytes==128 && !jobs.prepared.mCompletion && !jobs.prepared.mCancel);
+  assert(SceneUtil::glPreparations==preparations && paging.mAsync->mCompleted.contains(result.mNode));
  }
  std::cout<<"PASS: production traversal completes required camera scenery on pending misses without new async jobs; prepared/empty results, rays, active/compatibility paths and aborts retain semantics; publication rejects clear/model/VFS changes during assembly\n";
  std::cout<<"PASS: production requests reuse completed current nodes without new jobs; pending/replaced nodes and all graphics generations retain preparation gates\n";

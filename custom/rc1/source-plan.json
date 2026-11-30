@@ -5115,7 +5115,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "23fba5203f5e4aefe52871cd154b6a65648b0bfe"
+        "blob": "f6b3372c9ba8b2266a765b83054b64d2e01696c3"
       },
       "status": "adapted_for_rc1"
     },
@@ -5883,7 +5883,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b4357fef4132cdc11e7e481a3e4567ca3e3f1b9e"
+        "blob": "ce171536fb691aa4f975b536f55fcefc536287ab"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6128,6 +6128,14 @@
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
+    "CI/run_vulkan_host_game.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "108c60a80973b73b11d6fa34f98169a4ce93cb5e"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
     "CI/run_vulkan_tests.py": {
       "upstream": null,
       "ported": {
@@ -6163,6 +6171,14 @@
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1."
     },
+    "CI/vulkan/host.omwscripts": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "1929771e2435e268178d2b912daebb8b551de9f5"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
     "CI/vulkan/preparation.omwscripts": {
       "upstream": null,
       "ported": {
@@ -6176,6 +6192,22 @@
       "ported": {
         "mode": "100644",
         "blob": "904588be25b9c656c7c71495f010a9c165cededb"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
+    "CI/vulkan/scripts/vulkan_host_menu.lua": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "4f9eba2c9843f2851997424aa0129375f50fc430"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
+    "CI/vulkan/scripts/vulkan_host_player.lua": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "53b4f5dceae45a6e10bd890ed64b7024d7b0145e"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -16807,9 +16839,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "57e75ab74e1c8f48434deef5ef5808e04feda00b"
+        "blob": "a6081ab900bf33cffbbd0cbc2bff4c0cce39290a"
       },
-      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-11-30 Vulkan migration: Represent injected frame submission and frozen native loading in the production-body fixture while retaining all admission, widget-write, input, OpenGL service and compile-budget assertions."
     },
     "custom/performance-tests/test-postload-integration.py": {
       "upstream": null,
@@ -16839,9 +16871,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "23fba5203f5e4aefe52871cd154b6a65648b0bfe"
+        "blob": "f6b3372c9ba8b2266a765b83054b64d2e01696c3"
       },
-      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Keep complete distant scenery during asynchronous optimized-batch preparation; retain validated arrivals and ready sibling batches, bound optional work and retirement, prepare static next-grid resources without gameplay side effects, and verify production handover/ownership plus real graphics compilation. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Update the streaming routing fixture to the reviewed seven-argument AsyncPreparation constructor and explicitly verify CPU2/unresolved8 for normal requests, CPU2/unresolved2 for diagnostic bridges; production engine bytes unchanged. Retained or adapted to the official RC1 source/API."
+      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Keep complete distant scenery during asynchronous optimized-batch preparation; retain validated arrivals and ready sibling batches, bound optional work and retirement, prepare static next-grid resources without gameplay side effects, and verify production handover/ownership plus real graphics compilation. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Update the streaming routing fixture to the reviewed seven-argument AsyncPreparation constructor and explicitly verify CPU2/unresolved8 for normal requests, CPU2/unresolved2 for diagnostic bridges; production engine bytes unchanged. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Extend counted interfaces for pending terrain and native preparation, execute the new routing, and retain all existing traversal, invalidation, cancellation and publication assertions."
     },
     "custom/performance-tests/test-transition-preload.py": {
       "upstream": null,
@@ -17119,9 +17151,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "47ee3237b77258af39014f2a1ac8c6f232fb8f70"
+        "blob": "9d958da937971b84026e852bae6d4679912dcb76"
       },
-      "purpose": "Terrain preparation, shared immutable buffers and required regression evidence. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md."
+      "purpose": "Terrain preparation, shared immutable buffers and required regression evidence. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-30 Vulkan migration: Include the production wrapped-terrain lookup in the existing extracted cache fixture; retain concurrency, cancellation, retry and fallback checks and verify wrapped template reuse."
     },
     "custom/terrain-preparation/test-planning.py": {
       "upstream": null,
@@ -17703,7 +17735,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "00115fbe01acddc32abfed338d683c51fc27537f"
+        "blob": "4400dad41d76120f4a112ab00bf8c5ed77e69165"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },

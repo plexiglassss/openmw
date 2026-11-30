@@ -41,8 +41,10 @@ def main():
     preamble = r'''
 #include <algorithm>
 #include <cstddef>
+#include <functional>
 #include <iostream>
 #include <stdexcept>
+#include <string>
 #include <vector>
 using std::size_t;
 void require(bool ok, const char* message) { if (!ok) throw std::runtime_error(message); }
@@ -76,16 +78,21 @@ struct Viewer {
     osg::Stats stats;
     osg::FrameStamp stamp;
     osgUtil::IncrementalCompileOperation compile;
-    int events = 0, updates = 0, graphics = 0, advances = 0;
+    int events = 0, updates = 0, graphics = 0, advances = 0, resumed = 0;
     std::vector<int> presentedTracks;
     osg::Stats* getViewerStats() { return &stats; }
     osg::FrameStamp* getFrameStamp() { return &stamp; }
     osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation() { return &compile; }
     void eventTraversal() { ++events; }
+    void setDone(bool value) { require(!value, "native loading stopped viewer"); ++resumed; }
     void updateTraversal() { ++updates; }
     void renderingTraversals() { ++graphics; presentedTracks.push_back(bar->track); }
     void advance(double) { ++advances; ++stamp.number; }
 };
+namespace Diagnostics {
+    struct Runtime { std::string mRendererEntry = "opengl"; };
+    Runtime& runtime() { static Runtime value; return value; }
+}
 struct Resources { int reports = 0; void reportStats(unsigned, osg::Stats*) { ++reports; } };
 namespace MWBase {
     struct Input {
@@ -109,9 +116,10 @@ struct LoadingScreen {
     Viewer* mViewer = &viewer;
     Resources* mResourceSystem = &resources;
     Timer mTimer;
-    double mLastRenderTime = 0, mLoadingOnTime = 1, mLastWallpaperChangeTime = 0;
+    double mLastRenderTime = 0, mLoadingOnTime = 1, mLastWallpaperChangeTime = 0, mLongestPause = 0;
     size_t mProgress = 0;
-    bool mShowWallpaper = false;
+    bool mShowWallpaper = false, mFrozen = false;
+    std::function<void()> mRenderFrame = [this] { mViewer->renderingTraversals(); };
     int mNestedLoadingCount = 1, copies = 0, wallpapers = 0;
     double getTargetFrameRate() const { return 120; }
     void changeWallpaper() { ++wallpapers; }
@@ -150,6 +158,8 @@ int main() {
         "admitted draw omitted input, update, graphics, stats or frame advance");
     require(screen.viewer.compile.minimum == 1.0 / 120 && screen.viewer.compile.maximum == 1000,
         "loading graphics compilation budget changed");
+    require(screen.viewer.resumed == 0, "OpenGL viewer state was changed by native loading hook");
+    require(screen.mLongestPause == 198, "loading pause accounting differs");
     screen.setProgressRange(100);
     screen.refresh(true);
     require(screen.viewer.presentedTracks.back() == 0 && screen.mProgress == 0, "range reset was not presented");
@@ -188,7 +198,18 @@ int main() {
     small.mTimer.now = 200;
     small.increaseProgress();
     require(small.viewer.graphics == 2 && small.bar.trackWrites == 2, "visible progress did not catch up");
+    Diagnostics::runtime().mRendererEntry = "vulkan 1.3";
+    LoadingScreen native;
+    int submitted = 0;
+    native.mRenderFrame = [&] { ++submitted; };
+    native.mFrozen = true;
+    native.refresh(true);
+    require(submitted == 1 && native.viewer.graphics == 0 && native.viewer.resumed == 1,
+        "native loading did not use its frame callback or resume the context-free viewer");
+    require(native.copies == 0 && native.viewer.events == 1 && native.viewer.updates == 1
+        && native.viewer.advances == 1, "frozen native loading recaptured or skipped frame service");
     std::cout << "PASS: 12000 object increments -> two admitted progress-widget writes; exact counters, forced/reset/decreasing/empty progress, zero-width/subpixel admission, nested refresh and unchanged graphics service/budget\n";
+    std::cout << "PASS: native loading calls the injected frame submission, resumes its context-free viewer and retains the frozen scene\n";
 }
 '''
     with tempfile.TemporaryDirectory(prefix='openmw-loading-progress-') as directory:

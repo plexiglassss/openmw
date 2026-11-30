@@ -43,6 +43,12 @@ def purpose(path):
         return "Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     if path.startswith("custom/loading-frame-copy/"):
         return "Adapt the production-extraction fixture to the native frame hooks while retaining both OpenGL negative controls."
+    if path == "custom/terrain-preparation/test-chunks.py":
+        return "Include the production wrapped-terrain lookup in the existing extracted cache fixture; retain concurrency, cancellation, retry and fallback checks and verify wrapped template reuse."
+    if path == "custom/performance-tests/test-streaming-paths.py":
+        return "Extend counted interfaces for pending terrain and native preparation, execute the new routing, and retain all existing traversal, invalidation, cancellation and publication assertions."
+    if path == "custom/performance-tests/test-loading-progress.py":
+        return "Represent injected frame submission and frozen native loading in the production-body fixture while retaining all admission, widget-write, input, OpenGL service and compile-budget assertions."
     if path == "custom/performance-tests/verify-loading-quality.py":
         return "Bind the authorized renderer hook adaptation to exact source bytes while retaining Reporter, OpenGL service, progress, admission and save preservation checks."
     if path.endswith("CMakeLists.txt") or path.startswith(("cmake/", "extern/")):
