@@ -41,7 +41,24 @@ jobs:
         run: |
           sudo bash CI/install_debian_deps.sh gcc openmw-deps openmw-deps-dynamic openmw-deps-static openmw-vulkan
           sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev python3-pil git-lfs
+          # Ubuntu's older Lavapipe lacks pixel interlock and skips the real
+          # transparency regressions. Install the pinned Noble driver build;
+          # keep the strict skip checker and every native testcase intact.
+          sudo add-apt-repository -y ppa:kisak/kisak-mesa
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers=26.3.1~kisak3~n
           sudo bash CI/install_vulkan_validation.sh
+
+      - name: Require the software driver's transparency capabilities
+        run: |
+          icd="$(python3 CI/vulkan_ci.py)"
+          xvfb-run -a -s '-screen 0 1280x720x24' env VK_DRIVER_FILES="$icd" vulkaninfo > vulkan-capabilities.txt
+          grep -Eq 'fragmentShaderPixelInterlock[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
+          grep -Eq 'shaderBufferInt64Atomics[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
+          grep -Eq 'shaderInt64[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
+          grep -Eq 'fragmentStoresAndAtomics[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
+          grep -Eq 'bufferDeviceAddress[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
+          dpkg-query -W -f='${Package}\t${Version}\n' mesa-vulkan-drivers libllvm21 >> vulkan-capabilities.txt
 
       - name: Configure the preserved host with native Vulkan
         run: >
@@ -105,6 +122,7 @@ jobs:
           name: clockwork-vulkan-runtime-${{ github.sha }}
           if-no-files-found: warn
           path: |
+            vulkan-capabilities.txt
             build-vulkan/vulkan-tests/
             build-vulkan/vulkan-host-game/
             build-vulkan/vulkan-environment.txt
