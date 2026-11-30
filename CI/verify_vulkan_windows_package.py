@@ -101,6 +101,9 @@ def main():
     missing = [name for name in required if not (install / name).is_file()]
     if missing:
         raise ValueError('Incomplete Windows package: ' + ', '.join(missing))
+    for name in ('opengl32.dll', 'libgallium_wgl.dll'):
+        if (install / name).exists():
+            raise ValueError('Test-only OpenGL runtime entered the installed package: ' + name)
 
     compared = {}
     for name in ('Run-Vulkan.cmd', 'VULKAN-EXPERIMENTAL.txt'):

@@ -28,6 +28,9 @@ jobs:
       SCCACHE_GHA_VERSION: openmw-msvc-2022-Release-v1
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
       SCCACHE_IDLE_TIMEOUT: "0"
+      OPENMW_TEST_SHADER_DIR: ${{ github.workspace }}/files/shaders
+      OPENMW_SHADER_DUMP_DIR: ${{ runner.temp }}/openmw-preservation-shader-dump
+      GALLIUM_DRIVER: llvmpipe
     steps:
       - uses: actions/checkout@v6
         with:
@@ -590,6 +593,11 @@ jobs:
             New-Item -ItemType Directory -Force (Split-Path "build/$plugin") | Out-Null
             Copy-Item "$qt/plugins/$plugin" "build/$plugin"
           }
+      - name: Stage software OpenGL for native shader regressions
+        if: steps.existing_engine.outputs.reused != 'true'
+        id: windows_gl
+        shell: pwsh
+        run: ./CI/setup_windows_gl_tests.ps1 -BuildDirectory build -DepsDirectory deps
       - name: Restore matching compiled companions for packaging-only verification
         id: existing_tools
         if: steps.existing_engine.outputs.reused == 'true'
@@ -609,6 +617,16 @@ jobs:
         run: |
           cmake --build build --target components-tests
           if ($LASTEXITCODE) { throw 'Component regression build failed' }
+          ./build/components-tests.exe --gtest_filter=ShaderTemplateTest.*:ShaderDump.*:ShaderManagerTest.profile_include* --gtest_output=xml:windows-shader-preflight.xml
+          if ($LASTEXITCODE) { throw 'Native Windows shader preflight failed' }
+          [xml]$shaderProof = Get-Content windows-shader-preflight.xml -Raw
+          $shaderCases = @($shaderProof.SelectNodes('//testcase'))
+          if ($shaderCases.Count -ne 9) { throw 'Native shader preflight coverage changed' }
+          foreach ($case in $shaderCases) {
+            if ($case.status -ne 'run' -or $case.result -ne 'completed' -or $case.SelectSingleNode('failure|error|skipped')) {
+              throw "Native shader preflight did not complete: $($case.name)"
+            }
+          }
           ./build/components-tests.exe --gtest_output=xml:components-tests-early.xml
           if ($LASTEXITCODE) { throw 'Early component regressions failed' }
           try {
@@ -870,6 +888,16 @@ jobs:
         run: |
           python custom/smart-map/verify-tests.py --controls map-icon-controls-early.xml --components components-tests.xml --engine openmw-tests.xml
           if ($LASTEXITCODE) { throw 'Required native Smart Map policy, options or persistence tests did not pass' }
+      - name: Remove temporary software OpenGL before runtime packaging
+        if: always() && steps.windows_gl.outcome == 'success'
+        shell: pwsh
+        run: |
+          ./CI/setup_windows_gl_tests.ps1 -Action Clear -BuildDirectory build
+          foreach ($name in 'opengl32.dll','libgallium_wgl.dll') {
+            if ((Test-Path "build/$name") -or (Test-Path "install/$name")) {
+              throw "Test-only OpenGL runtime leaked into packaging: $name"
+            }
+          }
       - name: Package only after Smart Map and cumulative test success
         if: steps.existing_engine.outputs.reused != 'true'
         id: package
@@ -1071,6 +1099,8 @@ jobs:
             map-icon-controls-early.xml
             map-icon-visibility-tests.json
             components-tests-early.xml
+            windows-shader-preflight.xml
+            build/windows-gl-test-runtime.json
             lua-lifetime-*.xml
             lookup-*.xml
             install/UPGRADE-PRESERVATION.json

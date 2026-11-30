@@ -39,6 +39,8 @@ jobs:
       archive: FAILEDTODOWNLOAD
       OPENMW_TEST_VULKAN_ENTRY: vulkan 1.3
       OPENMW_TEST_SHADER_DIR: ${{ github.workspace }}/files/shaders
+      OPENMW_SHADER_DUMP_DIR: ${{ runner.temp }}/openmw-vulkan-windows-shader-dump
+      GALLIUM_DRIVER: llvmpipe
       SCCACHE_GHA_ENABLED: ${{ inputs.diagnostic-fast && 'on' || 'off' }}
       SCCACHE_GHA_VERSION: openmw-msvc-${{ inputs.msvc }}-${{ inputs.build-type }}-v1
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -400,6 +402,11 @@ jobs:
       shell: bash
       run: echo '${{ github.workspace }}/install' >> ${GITHUB_PATH}
 
+    - name: Stage software OpenGL after packaging for native tests
+      if: ${{ inputs.vulkan && ! inputs.package }}
+      id: windows_gl
+      run: ./CI/setup_windows_gl_tests.ps1 -BuildDirectory build -DepsDirectory deps
+
     - name: Run components tests
       if: ${{ ! inputs.package }}
       run: build/components-tests.exe --gtest_output=xml:build/components-tests.xml
@@ -416,6 +423,10 @@ jobs:
       if: ${{ always() && ! inputs.package }}
       run: python CI/report_windows_native_tests.py --build build ${{ inputs.vulkan && '--vulkan' || '' }}
 
+    - name: Remove the temporary native test OpenGL runtime
+      if: ${{ always() && steps.windows_gl.outcome == 'success' }}
+      run: ./CI/setup_windows_gl_tests.ps1 -Action Clear -BuildDirectory build
+
     - name: Store native test execution evidence
       if: ${{ always() && ! inputs.package }}
       uses: actions/upload-artifact@v6
@@ -427,6 +438,7 @@ jobs:
           build/native-execution-summary.json
           build/vulkan-dependencies.json
           build/vulkan-package-verification.json
+          build/windows-gl-test-runtime.json
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}
