@@ -1549,7 +1549,10 @@ vec4 probeColour(vec2 uv)
         for (const unsigned int format : { GL_COMPRESSED_RGBA_BPTC_UNORM, GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM })
         {
             osg::ref_ptr<osg::Image> image = new osg::Image;
-            image->allocateImage(4, 8, 1, format, GL_UNSIGNED_BYTE);
+            // Stock OSG 3.6.5 does not know BC7's block size. Supply the
+            // encoded bytes explicitly, as the DDS reader does for real data.
+            image->setImage(4, 8, 1, format, format, GL_UNSIGNED_BYTE,
+                new unsigned char[blocks.size()], osg::Image::USE_NEW_DELETE);
             std::copy(blocks.begin(), blocks.end(), image->data());
             const Clockwork::CloudCover cover = Clockwork::makeCloudCover(*image, 4);
             EXPECT_FLOAT_EQ(cover.mMean, 0.5f);

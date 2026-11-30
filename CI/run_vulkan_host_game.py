@@ -33,9 +33,10 @@ def main():
     # values required by the preserved host's LOAD scripts.
     fallbacks = [line for line in (root / 'files/openmw.cfg').read_text().splitlines()
                  if line.startswith('fallback=')]
-    # This open game supplies no commercial intro movie.
-    fallbacks = ['fallback=Movies_New_Game,' if line.startswith('fallback=Movies_New_Game,') else line
-                 for line in fallbacks]
+    # This open game supplies no intro movie. Replace inherited fallbacks and
+    # omit this optional key: the configuration parser rejects empty values.
+    fallbacks = ['replace=fallback', *(line for line in fallbacks
+                                     if not line.startswith('fallback=Movies_New_Game,'))]
     # The open example game has no Morrowind.ini import. Supply its two
     # Morrowind-specific weather entries from the stock fog fixture so the
     # preserved LOAD script can create all ten records without invalid zeros.

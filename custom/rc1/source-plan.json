@@ -6132,7 +6132,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "91ab40745910a35d44f5df5bbc297e551f5069b6"
+        "blob": "3cc66a4528220b0f9b1a004d3f25262c0182c8e5"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -10731,7 +10731,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "6e114c0ad33d90c0e4baeecb239d2bc696c0c09b"
+        "blob": "044f75367aca558479543cde9f133666002d612f"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
