@@ -1,0 +1,34 @@
+name: Complete compiled Vulkan host preservation modes
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/vulkan-clockwork-preservation-20261130]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  PreservationReplay:
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: core.autocrlf
+      GIT_CONFIG_VALUE_0: 'false'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ed1ddbda388e61efc6b8f54740e1acf6f3c57126
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.sha }}
+          path: ci-preservation
+      - name: Execute missing original modes and verify complete raw evidence
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python ci-preservation/CI/replay_vulkan_preservation.py --root "${{ github.workspace }}"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vulkan-host-preservation-${{ github.sha }}
+          if-no-files-found: error
+          path: preservation-replay/
