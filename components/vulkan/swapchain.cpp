@@ -128,6 +128,10 @@ namespace Vulkan
 
     VkExtent2D fitExtent(const VkSurfaceCapabilitiesKHR& capabilities, VkExtent2D wanted)
     {
+        // An explicit zero area suspends presentation even when X11 still
+        // reports the window's previous nonzero surface extent.
+        if (wanted.width == 0 || wanted.height == 0)
+            return {};
         // Wayland leaves the extent to the swapchain.
         VkExtent2D size = capabilities.currentExtent.width != UINT32_MAX ? capabilities.currentExtent : wanted;
         if (size.width == 0 || size.height == 0)
@@ -193,6 +197,7 @@ namespace Vulkan
         : mDevice(device)
         , mSurface(options.mSurface)
         , mWanted(options.mMode)
+        , mRequestedSize(options.mSize)
         , mSize(options.mSize)
     {
         mFormat = pickFormat(device.physical(), mSurface);
@@ -246,7 +251,7 @@ namespace Vulkan
         }
         check(asked, "vkGetPhysicalDeviceSurfaceCapabilitiesKHR");
 
-        const SurfaceFit fit = fitSurface(capabilities, mSize);
+        const SurfaceFit fit = fitSurface(capabilities, mRequestedSize);
         mSize = fit.mExtent;
         // A minimised window reports no area.
         if (mSize.width == 0 || mSize.height == 0)
@@ -400,7 +405,7 @@ namespace Vulkan
                 return std::nullopt;
             }
             if (mState == SwapchainState::Stale || mSwapchain == VK_NULL_HANDLE)
-                recreate(mSize);
+                recreate(mRequestedSize);
             else
                 mState = SwapchainState::Ready;
             if (mState != SwapchainState::Ready)
@@ -512,7 +517,7 @@ namespace Vulkan
         const VkSwapchainKHR old = mSwapchain;
         dropImages();
         mSwapchain = VK_NULL_HANDLE;
-        mSize = size;
+        mRequestedSize = size;
         try
         {
             build(old);

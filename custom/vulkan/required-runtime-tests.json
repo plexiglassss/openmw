@@ -5,6 +5,7 @@
     "VulkanDevice.creates_an_instance",
     "VulkanSwapchain.cycles_and_recreates",
     "VulkanSwapchain.suspends_without_area_and_resumes",
+    "VulkanSwapchain.retries_requested_size_after_zero_fitted_extent",
     "VulkanSwapchain.rebinds_a_lost_surface",
     "MWRenderGpuSceneVk.lays_the_opaque_depth_down_before_shading",
     "MWRenderFrameDriver.loading_copy_waits_for_the_requested_frame",

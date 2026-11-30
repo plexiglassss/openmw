@@ -148,6 +148,8 @@ namespace Vulkan
         std::size_t copyHistory(std::span<char> room) const;
 
     private:
+        friend struct SwapchainTestAccess;
+
         /// @return False when the surface has no area.
         bool build(VkSwapchainKHR old);
 
@@ -168,6 +170,8 @@ namespace Vulkan
         VkSurfaceFormatKHR mFormat{};
         PresentMode mWanted = PresentMode::Fifo;
         VkPresentModeKHR mPresent = VK_PRESENT_MODE_FIFO_KHR;
+        // Keep caller intent when a temporarily minimised surface fits to zero.
+        VkExtent2D mRequestedSize{};
         VkExtent2D mSize{};
         SurfaceFit mFit;
         std::vector<VkImage> mImages;

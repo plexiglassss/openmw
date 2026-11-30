@@ -5883,7 +5883,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "127417953f6678eae6ef7860f01b558176dcb7b6"
+        "blob": "3ce6107b3f90e2bf808aedba9114039e31b1929e"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -7236,7 +7236,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f0baaa0d8f3af38113cb10c290904cf85a8af6b1"
+        "blob": "ffb2047a23a80bb5611918b59121d6ccdd52cc26"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -14368,7 +14368,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "1c62f7e444faef05a5a935588a38893715025d08"
+        "blob": "915b1729c0b330faa86906fe1833cca8873cf758"
       },
       "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -14376,7 +14376,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "d92d451aaf806423cb2a860f5bc2fe07c78cb239"
+        "blob": "e0379d11f517d305cfde6db9630aa54e1f899100"
       },
       "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
     },
@@ -17754,7 +17754,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "6241fa509f26b4d0b480da63d55f836f63092d2a"
+        "blob": "468557cfd4fc58ee5c2cb7808dc4044972ab614e"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },

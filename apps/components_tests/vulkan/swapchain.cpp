@@ -22,6 +22,14 @@
 #include <SDL.h>
 #include <SDL_vulkan.h>
 
+namespace Vulkan
+{
+    struct SwapchainTestAccess
+    {
+        static void setFittedExtent(Swapchain& swapchain, VkExtent2D extent) { swapchain.mSize = extent; }
+    };
+}
+
 namespace
 {
     using namespace Vulkan;
@@ -86,6 +94,23 @@ namespace
         // A minimised window has no area.
         capabilities.currentExtent = { 0, 0 };
         EXPECT_EQ(fitExtent(capabilities, { 800, 600 }).width, 0u);
+    }
+
+    TEST(VulkanSwapchain, honours_zero_requested_extent_with_fixed_surface)
+    {
+        VkSurfaceCapabilitiesKHR capabilities{};
+        capabilities.minImageExtent = { 1, 1 };
+        capabilities.maxImageExtent = { 4096, 4096 };
+        for (const VkExtent2D surface : { VkExtent2D{ 1280, 720 }, VkExtent2D{ UINT32_MAX, UINT32_MAX } })
+        {
+            capabilities.currentExtent = surface;
+            for (const VkExtent2D wanted : { VkExtent2D{ 0, 0 }, VkExtent2D{ 0, 480 }, VkExtent2D{ 640, 0 } })
+            {
+                const VkExtent2D fitted = fitExtent(capabilities, wanted);
+                EXPECT_EQ(fitted.width, 0u);
+                EXPECT_EQ(fitted.height, 0u);
+            }
+        }
     }
 
     constexpr VkSurfaceTransformFlagBitsKHR sIdentity = VK_SURFACE_TRANSFORM_IDENTITY_BIT_KHR;
@@ -400,6 +425,34 @@ namespace
         EXPECT_EQ(swapchain.state(), SwapchainState::Ready);
         EXPECT_EQ(swapchain.builds(), 2u);
         EXPECT_TRUE(cycle(headless, swapchain, 2).has_value());
+        headless.mRing->waitAll();
+        expectNoMessages(headless);
+    }
+
+    TEST(VulkanSwapchain, retries_requested_size_after_zero_fitted_extent)
+    {
+        Headless headless;
+        open(headless);
+        if (headless.mRing == nullptr)
+            GTEST_SKIP() << headless.mError;
+
+        SwapchainOptions options;
+        options.mSurface = headless.mSurface;
+        options.mSize = { 640, 480 };
+        Swapchain swapchain(*headless.mDevice, options);
+        ASSERT_TRUE(cycle(headless, swapchain, 0).has_value());
+
+        // Reproduce the stored result of a temporarily zero surface without
+        // relying on a window manager to minimise a CI window. The retry and
+        // subsequent presentation use the actual Vulkan device and surface.
+        SwapchainTestAccess::setFittedExtent(swapchain, {});
+        ASSERT_TRUE(swapchain.noteResult(VK_ERROR_OUT_OF_DATE_KHR, Diagnostics::DriverCall::Acquire));
+        EXPECT_EQ(swapchain.state(), SwapchainState::Stale);
+        ASSERT_TRUE(cycle(headless, swapchain, 1).has_value());
+        EXPECT_EQ(swapchain.state(), SwapchainState::Ready);
+        EXPECT_EQ(swapchain.size().width, 640u);
+        EXPECT_EQ(swapchain.size().height, 480u);
+        EXPECT_EQ(swapchain.builds(), 2u);
         headless.mRing->waitAll();
         expectNoMessages(headless);
     }
