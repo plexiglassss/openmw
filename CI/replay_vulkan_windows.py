@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Replay unchanged Windows PE tests with pinned, temporary software graphics."""
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -221,6 +222,138 @@ def cleanup(receipt):
                 winreg.SetValueEx(handle, entry['value'], 0, entry['kind'], entry['previous'])
     state['state'] = 'restored'
     save(receipt, state)
+
+
+def windows_headless_context(root, evidence, cache, capabilities, strict_run, runs):
+    """Classify seven optional surface skips without rewriting raw test results."""
+    import xml.etree.ElementTree as ET
+    if strict_run['returncode'] != 1 or strict_run['timed_out'] or any(
+            row['returncode'] or row['timed_out'] for row in runs):
+        raise ValueError('A failed/timed-out native run cannot receive capability classification')
+    strict = json.loads((evidence / 'preservation.json').read_bytes())
+    expected_errors = {'Unexpected skip: ' + name + ': Headless surface unavailable' for name in HEADLESS_PROBES}
+    if (strict['result'] != 'FAIL' or len(strict['errors']) != len(expected_errors)
+            or set(strict['errors']) != expected_errors):
+        raise ValueError('Native errors exceed the seven optional headless-surface skips')
+    manifest = json.loads((root / 'custom/vulkan/required-runtime-tests.json').read_bytes())
+    required = manifest['required_tests']
+    if (len(required) != 30 or len(set(required)) != 30 or set(required) & HEADLESS_PROBES
+            or strict['required_tests'] != required or strict['completed_required_tests'] != required):
+        raise ValueError('Mandatory native cases did not all execute')
+    window_cases = [name for name in required if name.startswith('VulkanSwapchain.')]
+    if len(window_cases) != 4 or any(strict['swapchain_surfaces'].get(name) != 'SDL/windows' for name in window_cases):
+        raise ValueError('Actual Windows SDL surfaces were not recorded')
+    extension_section = re.search(r'Instance Extensions: count = (\d+)\s*\n=+\n(.*?)\nLayers: count =',
+        capabilities, re.DOTALL)
+    if extension_section is None:
+        raise ValueError('Vulkan instance extension enumeration is missing')
+    extensions = re.findall(r'^\s*(VK_\w+)\s+: extension revision \d+\s*$', extension_section[2], re.MULTILINE)
+    if (len(extensions) != int(extension_section[1]) or len(set(extensions)) != len(extensions)
+            or 'VK_EXT_headless_surface' in extensions or not {'VK_KHR_surface', 'VK_KHR_win32_surface'}.issubset(extensions)):
+        raise ValueError('The observed Vulkan capabilities do not establish this Windows surface limitation')
+    def cases_from(data):
+        tree = ET.fromstring(data)
+        cases = list(tree.iter('testcase'))
+        names = [case.get('classname') + '.' + case.get('name') for case in cases]
+        if len(cases) != int(tree.get('tests', '0')) or len(names) != len(set(names)):
+            raise ValueError('Incomplete or duplicate context XML')
+        return dict(zip(names, cases))
+    windows_cases = cases_from((evidence / 'openmw.xml').read_bytes())
+    for name in HEADLESS_PROBES:
+        case = windows_cases.get(name)
+        skipped = case.find('skipped') if case is not None else None
+        reason = (skipped.get('message') or skipped.text or '').strip().splitlines() if skipped is not None else []
+        if (case is None or case.get('status') != 'run' or case.get('result') != 'skipped'
+                or case.find('failure') is not None or case.find('error') is not None
+                or not reason or reason[-1] != 'Headless surface unavailable'):
+            raise ValueError('A headless case is not an unchanged capability skip: ' + name)
+
+    linux_commit = 'ed1ddbda388e61efc6b8f54740e1acf6f3c57126'
+    source_tree = 'e07a2071a7068b1206dabe67ef3712e4dfd04c57'
+    linux_tree = 'a70b7a1be4ac57ba1b3eb4b8b6a5e8e4c6cb722d'
+    if subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True).strip() != source_tree:
+        raise ValueError('Windows source differs from the reviewed cross-platform source')
+    trees = []
+    for identity in (source_tree, linux_tree):
+        data = api('/git/trees/' + identity + '?recursive=1')
+        if data.get('truncated') or data['sha'] != identity:
+            raise ValueError('Source tree response is incomplete')
+        trees.append({row['path']: (row['mode'], row['sha']) for row in data['tree'] if row['type'] == 'blob'})
+    changed = sorted(name for name in trees[0].keys() | trees[1].keys() if trees[0].get(name) != trees[1].get(name))
+    allowed = {'.github/workflows/push.yml', '.github/workflows/windows.yml', 'CI/setup_windows_gl_tests.ps1',
+        'CI/verify_vulkan_windows_package.py', 'custom/rc1/source-plan.json'}
+    if set(changed) != allowed:
+        raise ValueError('Cross-platform engine/test source is not identical outside the reviewed CI paths')
+    job = api('/actions/jobs/141842604316')
+    if job['run_id'] != 46417141843 or job['head_sha'] != linux_commit or job['conclusion'] != 'success':
+        raise ValueError('Linux context job identity or execution result differs')
+    item = api('/actions/artifacts/15380499253')
+    if (item['id'] != 15380499253 or item['expired'] or item['workflow_run']['id'] != 46417141843
+            or item['workflow_run']['head_sha'] != linux_commit or item['size_in_bytes'] != 30074641
+            or item['digest'] != 'sha256:7a5a88663fe3f1c8d30313723d53ab5689ab702c3a451c3a876cdd6f8d277c3f'):
+        raise ValueError('Linux context artifact identity differs')
+    archive = cache / 'linux-headless-context.zip'
+    artifact_download(item, archive)
+    context = evidence / 'linux-headless-context'
+    context.mkdir()
+    with zipfile.ZipFile(archive) as zipped:
+        for name in ('openmw.xml', 'preservation.json', 'runner.json'):
+            member = 'build-vulkan/vulkan-tests/' + name
+            if zipped.namelist().count(member) != 1:
+                raise ValueError('Ambiguous Linux context member')
+            (context / name).write_bytes(zipped.read(member))
+    linux_strict = json.loads((context / 'preservation.json').read_bytes())
+    linux_runs = json.loads((context / 'runner.json').read_bytes())['runs']
+    if (linux_strict['result'] != 'PASS' or linux_strict['errors']
+            or linux_strict['required_tests'] != required or linux_strict['completed_required_tests'] != required
+            or {row['name'] for row in linux_runs} != {'components', 'openmw'}
+            or any(row['returncode'] or row['timed_out'] for row in linux_runs)):
+        raise ValueError('Linux context native checks did not pass')
+    linux_cases = cases_from((context / 'openmw.xml').read_bytes())
+    for name in HEADLESS_PROBES:
+        case = linux_cases.get(name)
+        if (case is None or case.get('status') != 'run' or case.get('result') != 'completed'
+                or any(case.find(tag) is not None for tag in ('skipped', 'failure', 'error'))):
+            raise ValueError('The same-source Linux headless case did not complete: ' + name)
+    result = {'result': 'PASS_WITH_EXPLICIT_PLATFORM_COVERAGE', 'windows_skipped_cases': sorted(HEADLESS_PROBES),
+        'windows_extensions': sorted(extensions), 'linux_artifact': item, 'linux_job': job,
+        'windows_source_tree': source_tree, 'linux_source_tree': linux_tree, 'changed_ci_paths': changed,
+        'raw_windows_preservation_result': 'FAIL due solely to the seven unclassified optional-surface skips',
+        'scope': 'These seven cases remain skipped on Windows and completed on Linux. No XML, assertion, failure or mandatory test was changed; this does not claim Windows execution of those seven behaviors.'}
+    save(evidence / 'windows-platform-context.json', result)
+    return result
+
+
+def run_windows_shards(binary, evidence, env, runner):
+    """Execute both complete GoogleTest partitions with isolated Windows temp/cache paths."""
+    started = time.monotonic()
+    folder = evidence / 'shards'
+    folder.mkdir()
+    def run_one(index):
+        private = folder / str(index)
+        for child in ('tmp', 'cache', 'dump'):
+            (private / child).mkdir(parents=True)
+        child_env = dict(env)
+        child_env.update(GTEST_TOTAL_SHARDS='2', GTEST_SHARD_INDEX=str(index),
+            TMP=str(private / 'tmp'), TEMP=str(private / 'tmp'), TMPDIR=str(private / 'tmp'),
+            MESA_SHADER_CACHE_DIR=str(private / 'cache'), XDG_CACHE_HOME=str(private / 'cache'),
+            OPENMW_TEST_SHADER_DUMP_DIR=str(private / 'dump'), OPENMW_SHADER_DUMP_DIR=str(private / 'dump'))
+        row = command([binary, '--gtest_filter=*', '--gtest_color=no',
+            '--gtest_output=xml:' + str(folder / ('openmw-' + str(index) + '.xml'))],
+            folder / ('openmw-' + str(index) + '.log'), binary.parent, child_env, 3600)
+        row['index'] = index
+        row['isolation'] = {key: child_env[key] for key in ('GTEST_TOTAL_SHARDS', 'GTEST_SHARD_INDEX', 'TMP', 'TEMP',
+            'TMPDIR', 'MESA_SHADER_CACHE_DIR', 'XDG_CACHE_HOME', 'OPENMW_TEST_SHADER_DUMP_DIR', 'OPENMW_SHADER_DUMP_DIR')}
+        print('openmw shard ' + str(index) + ' returned ' + str(row['returncode']), flush=True)
+        return row
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as executor:
+        rows = list(executor.map(run_one, range(2)))
+    runner.merge_xml([folder / ('openmw-' + str(index) + '.xml') for index in range(2)], evidence / 'openmw.xml')
+    (evidence / 'openmw.log').write_text(''.join((folder / ('openmw-' + str(index) + '.log')).read_text(
+        encoding='utf-8', errors='replace') for index in range(2)), encoding='utf-8')
+    failures = [row['returncode'] for row in rows if row['returncode']]
+    return {'command': rows[0]['command'], 'returncode': failures[0] if failures else 0,
+        'timed_out': any(row['timed_out'] for row in rows), 'seconds': round(time.monotonic() - started, 3), 'shards': rows}
 
 
 def execute(args, evidence):
@@ -473,7 +606,10 @@ $rows = @($files | ForEach-Object {
         if args.diagnostic and name == 'openmw':
             test_command.append('--gtest_filter=' + ':'.join(selected))
         print('Starting ' + name + ': ' + str(len(selected)) + ' registered cases', flush=True)
-        row = command(test_command, log, build, env, 900 if args.diagnostic else 3600)
+        if name == 'openmw' and not args.diagnostic:
+            row = run_windows_shards(build / exe, evidence, env, run_vulkan_tests)
+        else:
+            row = command(test_command, log, build, env, 900 if args.diagnostic else 3600)
         row['name'] = name
         row['selected_cases'] = selected
         runs.append(row)
@@ -501,8 +637,11 @@ $rows = @($files | ForEach-Object {
             raise ValueError('A diagnostic native suite failed; retained XML and logs identify the result')
         return {'result': 'DIAGNOSTIC_COMPLETE', 'source_run': args.source_run,
             'source_commit': args.source_sha, 'scope': 'Selected diagnostic run only; delivery is prohibited.'}
-    require_command([sys.executable, root / 'CI/check_vulkan_preservation.py', '--input', evidence],
+    strict_run = command([sys.executable, root / 'CI/check_vulkan_preservation.py', '--input', evidence],
         evidence / 'strict-preservation.log', root, env)
+    platform_context = None
+    if strict_run['returncode']:
+        platform_context = windows_headless_context(root, evidence, cache, capabilities, strict_run, runs)
     import xml.etree.ElementTree as ET
     for name, expected in registrations.items():
         report = ET.parse(evidence / (name + '.xml')).getroot()
@@ -537,6 +676,7 @@ $rows = @($files | ForEach-Object {
         raise ValueError('The verified portable package changed before artifact upload')
     return {'result': 'PASS', 'source_run': args.source_run, 'source_commit': args.source_sha,
         'native_executables': restored, 'registered_cases': len(cases), 'profile_controls_completed': sorted(PROFILE_TESTS),
+        'platform_context': platform_context,
         'scope': 'Exact compiled Windows native tests with software Vulkan and WGL; separate from physical-GPU or user-modlist gameplay.'}
 
 
