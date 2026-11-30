@@ -28,6 +28,9 @@ set(BUILTIN_DATA_FILES
     textures/omw_steam_button_r1.dds
     textures/omw_steam_button_r2.dds
     textures/omw_steam_button_r3.dds
+    textures/smaa/area.dds
+    textures/smaa/search.dds
+    textures/smaa/LICENSE.txt
     textures/omw_steam_button_rstick.dds
     textures/omw_steam_button_view.dds
     textures/omw_steam_button_x.dds
@@ -197,6 +200,7 @@ set(BUILTIN_DATA_FILES
     shaders/bloomlinear.omwfx
     shaders/debug.omwfx
     shaders/internal_distortion.omwfx
+    shaders/smaa.omwfx
 
     mygui/core.skin
     mygui/core.xml

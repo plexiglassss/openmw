@@ -64,6 +64,8 @@ namespace SceneUtil
 
         void stop();
 
+        void waitIdle();
+
         /// Add a new work item to the back of the queue.
         /// @par The work item's waitTillDone() method may be used by the caller to wait until the work is complete.
         /// @param front If true, add item to the front of the queue. If false (default), add to the back.
@@ -98,8 +100,14 @@ namespace SceneUtil
 
         mutable std::mutex mMutex;
         std::condition_variable mCondition;
+        std::condition_variable mIdleCondition;
+        std::size_t mOutstanding = 0;
 
         std::vector<std::unique_ptr<WorkThread>> mThreads;
+
+        void finishWorkItem();
+
+        friend class WorkThread;
     };
 
     /// Internally used by WorkQueue.

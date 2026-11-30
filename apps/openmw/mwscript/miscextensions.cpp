@@ -46,6 +46,8 @@
 
 #include <components/files/conversion.hpp>
 #include <components/misc/strings/conversion.hpp>
+#include <components/sceneutil/util.hpp>
+#include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -72,6 +74,9 @@
 
 #include "../mwrender/animation.hpp"
 #include "../mwrender/texturereport.hpp"
+#include "../mwrender/capture.hpp"
+#include "../mwrender/npcanimation.hpp"
+#include "../mwrender/renderingmanager.hpp"
 
 #include "interpretercontext.hpp"
 #include "ref.hpp"
@@ -395,12 +400,13 @@ namespace MWScript
             }
         };
 
+        template <MWRender::RenderMode Mode>
         class OpToggleWireframe : public Interpreter::Opcode0
         {
         public:
             void execute(Interpreter::Runtime& runtime) override
             {
-                bool enabled = MWBase::Environment::get().getWorld()->toggleRenderMode(MWRender::Render_Wireframe);
+                bool enabled = MWBase::Environment::get().getWorld()->toggleRenderMode(Mode);
 
                 runtime.getContext().report(enabled ? "Wireframe Rendering -> On" : "Wireframe Rendering -> Off");
             }
@@ -1674,6 +1680,70 @@ namespace MWScript
             }
         };
 
+        MWRender::CaptureManager& captureManager()
+        {
+            return MWBase::Environment::get().getWorld()->getRenderingManager()->getCaptureManager();
+        }
+
+        class OpSnapshot : public Interpreter::Opcode1
+        {
+        public:
+            void execute(Interpreter::Runtime& runtime, unsigned int arg0) override
+            {
+                MWRender::CaptureOptions options;
+                if (arg0 == 1)
+                {
+                    options.mNote = runtime.getStringLiteral(runtime[0].mInteger);
+                    runtime.pop();
+                }
+                MWRender::CaptureManager& manager = captureManager();
+                const std::string id = manager.allocateId();
+                manager.snapshot(id, options);
+                runtime.getContext().report("Snapshot " + id + " armed");
+            }
+        };
+
+        class OpTrace : public Interpreter::Opcode1
+        {
+        public:
+            void execute(Interpreter::Runtime& runtime, unsigned int arg0) override
+            {
+                double seconds = Settings::diagnostics().mTraceSeconds;
+                MWRender::CaptureOptions options;
+                options.mDeltas = true;
+                if (arg0 > 0)
+                {
+                    seconds = runtime[0].mInteger;
+                    runtime.pop();
+                    --arg0;
+                }
+                if (arg0 > 0)
+                {
+                    options.mNote = runtime.getStringLiteral(runtime[0].mInteger);
+                    runtime.pop();
+                }
+                MWRender::CaptureManager& manager = captureManager();
+                if (manager.stopTrace())
+                {
+                    runtime.getContext().report("Trace stopping");
+                    return;
+                }
+                const std::string id = manager.allocateId();
+                manager.trace(id, seconds, options);
+                runtime.getContext().report("Trace " + id + " armed");
+            }
+        };
+
+        class OpCaptureStatus : public Interpreter::Opcode0
+        {
+        public:
+            void execute(Interpreter::Runtime& runtime) override
+            {
+                const MWRender::CaptureManager& manager = captureManager();
+                runtime.getContext().report("Captures go to " + Files::pathToUnicodeString(manager.directory()));
+            }
+        };
+
         class OpTestModels : public Interpreter::Opcode0
         {
             template <class T>
@@ -1755,7 +1825,10 @@ namespace MWScript
             interpreter.installSegment5<OpUnlock<ExplicitRef>>(Compiler::Misc::opcodeUnlockExplicit);
             interpreter.installSegment5<OpToggleCollisionDebug>(Compiler::Misc::opcodeToggleCollisionDebug);
             interpreter.installSegment5<OpToggleCollisionBoxes>(Compiler::Misc::opcodeToggleCollisionBoxes);
-            interpreter.installSegment5<OpToggleWireframe>(Compiler::Misc::opcodeToggleWireframe);
+            interpreter.installSegment5<OpToggleWireframe<MWRender::Render_Wireframe>>(
+                Compiler::Misc::opcodeToggleWireframe);
+            interpreter.installSegment5<OpToggleWireframe<MWRender::Render_WireframeDepth>>(
+                Compiler::Misc::opcodeToggleWireframeDepth);
             interpreter.installSegment5<OpFadeIn>(Compiler::Misc::opcodeFadeIn);
             interpreter.installSegment5<OpFadeOut>(Compiler::Misc::opcodeFadeOut);
             interpreter.installSegment5<OpFadeTo>(Compiler::Misc::opcodeFadeTo);
@@ -1855,6 +1928,9 @@ namespace MWScript
             interpreter.installSegment5<OpHelp>(Compiler::Misc::opcodeHelp);
             interpreter.installSegment5<OpReloadLua>(Compiler::Misc::opcodeReloadLua);
             interpreter.installSegment5<OpTestModels>(Compiler::Misc::opcodeTestModels);
+            interpreter.installSegment3<OpSnapshot>(Compiler::Misc::opcodeSnapshot);
+            interpreter.installSegment3<OpTrace>(Compiler::Misc::opcodeTrace);
+            interpreter.installSegment5<OpCaptureStatus>(Compiler::Misc::opcodeCaptureStatus);
         }
     }
 }

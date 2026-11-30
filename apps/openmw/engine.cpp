@@ -11,18 +11,28 @@
 #include <future>
 #include <string_view>
 #include <system_error>
+#include <utility>
 
 #include <osg/Stats>
 #include <osg/Timer>
+#include <osg/GLExtensions>
+#include <osg/GLObjects>
 #include <osgDB/ReaderWriter>
 #include <osgDB/Registry>
 #include <osgViewer/Renderer>
 #include <osgViewer/ViewerEventHandlers>
 
 #include <SDL.h>
+#include <SDL_opengl_glext.h>
+#ifdef OPENMW_USE_VULKAN
+#include <SDL_vulkan.h>
+#endif
 
 #include <components/debug/debuglog.hpp>
 #include <components/debug/gldebug.hpp>
+#include <components/diagnostics/identity.hpp>
+#include <components/diagnostics/inflight.hpp>
+#include <components/diagnostics/scope.hpp>
 
 #include <components/misc/framestats.hpp>
 #include <components/misc/rng.hpp>
@@ -64,6 +74,8 @@
 #include <components/sceneutil/unrefqueue.hpp>
 #include <components/sceneutil/util.hpp>
 
+#include <components/shader/shadermanager.hpp>
+
 #include <components/settings/shadermanager.hpp>
 #include <components/settings/values.hpp>
 
@@ -84,7 +96,15 @@
 #include "mwworld/datetimemanager.hpp"
 #include "mwworld/worldimp.hpp"
 
+#include "mwrender/capture.hpp"
+#include "mwrender/renderingmanager.hpp"
 #include "mwrender/vismask.hpp"
+
+#ifdef OPENMW_USE_VULKAN
+#include "mwrender/clockwork/device/renderer.hpp"
+#include "mwrender/clockwork/frame/preparation.hpp"
+#include "mwrender/gpuscene.hpp"
+#endif
 
 #include "mwclass/classes.hpp"
 
@@ -199,6 +219,17 @@ namespace
             profiler.removeUserStatsLine(" -Async");
     }
 
+    void pressHandler(osgGA::GUIEventHandler& handler, osgViewer::Viewer& viewer, int key, std::size_t count)
+    {
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            osg::ref_ptr<osgGA::GUIEventAdapter> event = new osgGA::GUIEventAdapter;
+            event->setEventType(osgGA::GUIEventAdapter::KEYDOWN);
+            event->setKey(key);
+            handler.handle(*event, viewer);
+        }
+    }
+
     struct ScreenCaptureMessageBox
     {
         void operator()(std::string filePath) const
@@ -238,6 +269,22 @@ namespace
             Log(Debug::Info) << "OpenGL Renderer: " << glGetString(GL_RENDERER);
             Log(Debug::Info) << "OpenGL Version: " << glGetString(GL_VERSION);
             glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &mMaxTextureImageUnits);
+
+            Diagnostics::Runtime& facts = Diagnostics::runtime();
+            facts.mGlVendor = readString(GL_VENDOR);
+            facts.mGlRenderer = readString(GL_RENDERER);
+            facts.mGlVersion = readString(GL_VERSION);
+            facts.mGlShadingLanguage = readString(GL_SHADING_LANGUAGE_VERSION);
+            // GL_CONTEXT_FLAGS needs OpenGL 3.0.
+            if (osg::getGLVersionNumber() >= 3.f)
+                glGetIntegerv(GL_CONTEXT_FLAGS, &facts.mGlContextFlags);
+
+#if OSG_VERSION_LESS_THAN(3, 6, 6)
+            // https://github.com/openscenegraph/OpenSceneGraph/issues/1028
+            osg::GLExtensions& exts = *graphicsContext->getState()->get<osg::GLExtensions>();
+            if (!osg::isGLExtensionSupported(exts.contextID, "NV_framebuffer_multisample_coverage"))
+                exts.glRenderbufferStorageMultisampleCoverageNV = nullptr;
+#endif
         }
 
         int getMaxTextureImageUnits() const
@@ -248,6 +295,12 @@ namespace
         }
 
     private:
+        static std::string readString(GLenum name)
+        {
+            const GLubyte* const text = glGetString(name);
+            return text == nullptr ? std::string() : reinterpret_cast<const char*>(text);
+        }
+
         int mMaxTextureImageUnits = 0;
     };
 
@@ -310,12 +363,30 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     try
     {
+#ifdef OPENMW_USE_VULKAN
+        // Input waits here, not after the update.
+        if (mRendererEntry != Settings::RendererEntry::OpenGL && mClockwork != nullptr)
+            mClockwork->pace();
+#endif
         // Stop the background GC started at the previous frame's end.
         // Input handling can run Lua (the menu key does), so the state
         // must not be collected from this point on.
         {
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::GcWait);
             mLuaWorker->finishGc();
+        }
+
+#ifdef OPENMW_USE_VULKAN
+        // A loaded scene's hidden frames still change the screen.
+        if (mRendererEntry != Settings::RendererEntry::OpenGL)
+            mWorld->getRenderingManager()->showHidden();
+#endif
+
+        if (mRendererSwitches.pending())
+        {
+            MWRender::CaptureManager& capture = mWorld->getRenderingManager()->getCaptureManager();
+            if (!capture.stopTrace() && !capture.hasPending())
+                switchRenderer();
         }
 
         // update input
@@ -447,6 +518,14 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             mWindowManager->update(frametime);
         }
     }
+#ifdef OPENMW_USE_VULKAN
+    catch (const MWRender::Clockwork::PreparationError& error)
+    {
+        // An unconfirmed switch returns to the renderer it left.
+        if (!mRendererSwitches.failFrame(error))
+            throw;
+    }
+#endif
     catch (const std::exception& e)
     {
         Log(Debug::Error) << "Error in frame: " << e.what();
@@ -488,9 +567,15 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::SceneGraph);
-        mViewer->eventTraversal();
+        if (mRendererEntry == Settings::RendererEntry::OpenGL)
+            mViewer->eventTraversal();
+        else
+            refreshVulkanWindow();
         mViewer->updateTraversal();
     }
+
+    // A capture renders and reads the frame.
+    mWorld->getRenderingManager()->getCaptureManager().beginFrame(frameNumber);
 
     // update focus object for GUI
     {
@@ -507,13 +592,66 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Render);
-        mViewer->renderingTraversals();
+        if (mRendererEntry == Settings::RendererEntry::OpenGL)
+        {
+            mViewer->renderingTraversals();
+            if (mRendererStatus.mOutcome != "success")
+            {
+                mRendererStatus.mOutcome = "success";
+                Settings::writeRendererStatus(mCfgMgr.getLogPath() / "renderer.status", mRendererStatus);
+            }
+            if (mRendererSwitches.presented())
+                finishRenderer();
+        }
+#ifdef OPENMW_USE_VULKAN
+        else
+        {
+            bool hasSurface = true;
+            try
+            {
+                hasSurface = mClockwork->frame(*mViewer);
+            }
+            catch (const MWRender::Clockwork::PreparationError& error)
+            {
+                if (!mRendererSwitches.failFrame(error))
+                    throw;
+            }
+            if (!hasSurface)
+            {
+                if (!mRendererSwitches.lose(RendererSwitch{ mRendererEntry, Settings::video().mVulkanDevice }))
+                {
+                    Log(Debug::Error) << "The Vulkan surface is gone, quitting";
+                    mStateManager->requestQuit();
+                }
+            }
+            // A switch keeps its way back until discovery ends.
+            else if (mRendererSwitches.presented() && !mWorld->getRenderingManager()->isLoadedSceneHidden()
+                && Settings::readRendererStatus(mCfgMgr.getLogPath() / "renderer.status").mOutcome == "success")
+                finishRenderer();
+        }
+#endif
     }
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::LuaFinish);
         mLuaWorker->finishUpdate(statsEpoch, frameNumber, frameStats);
     }
+
+#ifdef OPENMW_USE_VULKAN
+    // The load's probes record beside the Lua update.
+    if (mRendererEntry != Settings::RendererEntry::OpenGL)
+    {
+        try
+        {
+            mWorld->getRenderingManager()->readProbes();
+        }
+        catch (const MWRender::Clockwork::PreparationError& error)
+        {
+            if (!mRendererSwitches.failFrame(error))
+                throw;
+        }
+    }
+#endif
 
     // The Lua state is unused until the next frame starts: the worker collects
     // garbage through the frame tail and the framerate-limiter sleep.
@@ -523,6 +661,8 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     }
 
     postLoadFrame.mCompleted = true;
+    mWorld->getRenderingManager()->getCaptureManager().endFrame(frameNumber);
+
     return true;
 }
 
@@ -579,13 +719,20 @@ OMW::Engine::~Engine()
     mScreenCaptureHandler = nullptr;
     reportShutdownStage("mScreenCaptureHandler");
 
+#ifdef OPENMW_USE_VULKAN
+    if (mClockwork != nullptr)
+        mClockwork->stop(false);
+#endif
+
     mMechanicsManager = nullptr;
     reportShutdownStage("mMechanicsManager");
     mDialogueManager = nullptr;
     reportShutdownStage("mDialogueManager");
     mJournal = nullptr;
     reportShutdownStage("mJournal");
-    mWindowManager = nullptr;
+    mLuaWorker.reset();
+    reportShutdownStage("mLuaWorker");
+    mWindowManager.reset();
     reportShutdownStage("mWindowManager");
     mScriptManager = nullptr;
     reportShutdownStage("mScriptManager");
@@ -599,8 +746,6 @@ OMW::Engine::~Engine()
     reportShutdownStage("mInputManager");
     mStateManager = nullptr;
     reportShutdownStage("mStateManager");
-    mLuaWorker = nullptr;
-    reportShutdownStage("mLuaWorker");
     mLuaManager = nullptr;
     reportShutdownStage("mLuaManager");
     mL10nManager = nullptr;
@@ -628,6 +773,10 @@ OMW::Engine::~Engine()
 
     mResourceSystem.reset();
     reportShutdownStage("resource system");
+
+#ifdef OPENMW_USE_VULKAN
+    mClockwork.reset();
+#endif
 
     mEncoder = nullptr;
     reportShutdownStage("mEncoder");
@@ -690,7 +839,7 @@ void OMW::Engine::setSkipMenu(bool skipMenu, bool newGame)
     mNewGame = newGame;
 }
 
-void OMW::Engine::createWindow()
+void OMW::Engine::createWindow(bool hidden)
 {
     const int screen = Settings::video().mScreen;
     const int width = Settings::video().mResolutionX;
@@ -709,10 +858,10 @@ void OMW::Engine::createWindow()
         posY = SDL_WINDOWPOS_UNDEFINED_DISPLAY(screen);
     }
 
-    Uint32 flags = SDL_WINDOW_OPENGL | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
-    if (windowMode == Settings::WindowMode::Fullscreen)
+    Uint32 flags = (hidden ? SDL_WINDOW_HIDDEN : SDL_WINDOW_SHOWN) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+    if (!hidden && windowMode == Settings::WindowMode::Fullscreen)
         flags |= SDL_WINDOW_FULLSCREEN;
-    else if (windowMode == Settings::WindowMode::WindowedFullscreen)
+    else if (!hidden && windowMode == Settings::WindowMode::WindowedFullscreen)
         flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 
     // Allows for Windows snapping features to properly work in borderless window
@@ -723,6 +872,46 @@ void OMW::Engine::createWindow()
         flags |= SDL_WINDOW_BORDERLESS;
 
     SDL_SetHint(SDL_HINT_VIDEO_MINIMIZE_ON_FOCUS_LOSS, Settings::video().mMinimizeOnFocusLoss ? "1" : "0");
+
+    auto& runtime = Diagnostics::runtime();
+    runtime.mRendererRequested = Settings::rendererEntryName(mRendererRequest.mEntry);
+    const auto statusPath = mCfgMgr.getLogPath() / "renderer.status";
+    const auto previous = hidden ? Settings::RendererStatus{} : Settings::readRendererStatus(statusPath);
+    mRendererStatus.mRequested = runtime.mRendererRequested;
+    // Only a launch's own start can skip an entry later.
+    mRendererStatus.mOutcome = hidden ? "switching" : "starting";
+    for (const auto& entry : Settings::rendererEntries())
+        if (!hidden && Settings::skipRenderer(previous, entry.mEntry))
+            mRendererStatus.mBlocked.emplace_back(Settings::rendererEntryName(entry.mEntry));
+    bool requested = false;
+    for (const auto& entry : Settings::rendererEntries())
+    {
+        requested = requested || entry.mEntry == mRendererRequest.mEntry;
+        if (!requested)
+            continue;
+        if (entry.mEntry == Settings::RendererEntry::OpenGL)
+            break;
+        if (!hidden && Settings::skipRenderer(previous, entry.mEntry))
+        {
+            runtime.mRendererReason
+                = std::string(Settings::rendererLabel(entry.mEntry)) + " did not finish starting; new builds retry it";
+            Log(Debug::Warning) << runtime.mRendererReason;
+            mVulkanSkipped = true;
+            continue;
+        }
+        if (createVulkanWindow(flags | SDL_WINDOW_VULKAN, posX, posY, entry.mEntry))
+            return;
+    }
+    if (mRendererRequest.mEntry != Settings::RendererEntry::OpenGL)
+        Log(Debug::Warning) << "Using OpenGL: " << runtime.mRendererReason;
+    runtime.mFallbackChain.emplace_back("opengl");
+    mRendererStatus.mActual = "opengl";
+    mRendererStatus.mReason = runtime.mRendererReason;
+    Settings::writeRendererStatus(statusPath, mRendererStatus);
+    if (mRendererRequest.mHeadless)
+        Log(Debug::Warning) << "No Vulkan entry started, so the session opens a window";
+    flags |= SDL_WINDOW_OPENGL;
+    mViewer->setThreadingModel(mOpenGLThreadingModel);
 
     checkSDLError(SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8));
     checkSDLError(SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8));
@@ -892,10 +1081,489 @@ void OMW::Engine::createWindow()
     }
 
     mViewer->realize();
+    mOpenGLThreadingModel = mViewer->getThreadingModel();
     mGlMaxTextureImageUnits = identifyOp->getMaxTextureImageUnits();
 
     mViewer->getEventQueue()->getCurrentEventState()->setWindowRectangle(
         0, 0, graphicsWindow->getTraits()->width, graphicsWindow->getTraits()->height);
+}
+
+bool OMW::Engine::createVulkanWindow(std::uint32_t flags, int posX, int posY, Settings::RendererEntry entry)
+{
+#ifdef OPENMW_USE_VULKAN
+    const int width = Settings::video().mResolutionX;
+    const int height = Settings::video().mResolutionY;
+    const bool ownsWindow = mWindow == nullptr;
+
+    if (!mRendererRequest.mHeadless && ownsWindow)
+    {
+        mWindow = SDL_CreateWindow("OpenMW", posX, posY, width, height, flags);
+        if (mWindow == nullptr)
+        {
+            Diagnostics::runtime().mRendererReason = SDL_GetError();
+            Log(Debug::Warning) << "No Vulkan window: " << SDL_GetError();
+            return false;
+        }
+
+        // The window takes the requested physical resolution.
+        int w = 0, h = 0;
+        SDL_GetWindowSize(mWindow, &w, &h);
+        int dw = 0, dh = 0;
+        SDL_Vulkan_GetDrawableSize(mWindow, &dw, &dh);
+        if (dw != w || dh != h)
+            SDL_SetWindowSize(mWindow, width / (dw / w), height / (dh / h));
+
+        setWindowIcon();
+    }
+
+    int drawableWidth = width;
+    int drawableHeight = height;
+    if (mWindow != nullptr)
+        SDL_Vulkan_GetDrawableSize(mWindow, &drawableWidth, &drawableHeight);
+
+    MWRender::Clockwork::RendererOptions options;
+    options.mCachePath = mCfgMgr.getCachePath() / "spirv";
+    options.mWindow = mWindow;
+    options.mVsync = Settings::video().mVsyncMode;
+    options.mWidth = static_cast<std::uint32_t>(drawableWidth);
+    options.mHeight = static_cast<std::uint32_t>(drawableHeight);
+    options.mValidation = mRendererRequest.mValidation;
+    options.mProfile = mRendererRequest.mProfile;
+    options.mFullDiagnostics = mRendererRequest.mFullDiagnostics;
+#ifndef NDEBUG
+    if (!options.mValidation.any())
+        options.mValidation.mCore = true;
+    options.mFullDiagnostics = true;
+#endif
+
+    options.mEntry = entry;
+    mRendererStatus.mActual = Settings::rendererEntryName(entry);
+    mRendererStatus.mReason = Diagnostics::runtime().mRendererReason;
+    options.mStatusPath = mCfgMgr.getLogPath() / "renderer.status";
+    options.mStatus = mRendererStatus;
+    Settings::writeRendererStatus(options.mStatusPath, mRendererStatus);
+    Diagnostics::runtime().mFallbackChain.emplace_back(Settings::rendererEntryName(entry));
+    mClockwork = MWRender::Clockwork::Renderer::create(options);
+    if (mClockwork == nullptr)
+    {
+        if (ownsWindow && mWindow != nullptr)
+        {
+            SDL_DestroyWindow(mWindow);
+            mWindow = nullptr;
+        }
+        return false;
+    }
+    mRendererEntry = entry;
+    // The shader dialect follows the entry.
+    Diagnostics::runtime().mRendererEntry = Settings::rendererEntryName(entry);
+    mClockwork->describe(Diagnostics::runtime());
+    Settings::entryProbe(Settings::video().mRenderer.get(), entry, &mClockwork->device().instance());
+    // Classic also stores the count the window took.
+    const int samples = static_cast<int>(mClockwork->device().caps().mSamples);
+    if (Settings::video().mAntialiasing > samples)
+        Settings::video().mAntialiasing.set(samples);
+
+    // Classic shaders size their unit budget.
+    mGlMaxTextureImageUnits = 32;
+    SceneUtil::setGLExtensions(nullptr);
+    mViewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
+    mViewer->getCamera()->setViewport(0, 0, drawableWidth, drawableHeight);
+    mViewer->getEventQueue()->getCurrentEventState()->setWindowRectangle(0, 0, drawableWidth, drawableHeight);
+    Log(Debug::Info) << "Renderer " << Settings::rendererEntryName(mRendererEntry) << " on "
+                     << mClockwork->device().describe();
+    return true;
+#else
+    Diagnostics::runtime().mRendererReason = "This build has no Vulkan renderer";
+    Log(Debug::Warning) << "This build has no Vulkan renderer, using opengl";
+    Diagnostics::runtime().mFallbackChain.emplace_back(Settings::rendererEntryName(entry));
+    return false;
+#endif
+}
+
+void OMW::Engine::refreshVulkanWindow()
+{
+#ifdef OPENMW_USE_VULKAN
+    // The viewer stops at a missing context.
+    mViewer->setDone(false);
+    osgGA::EventQueue::Events events;
+    mViewer->getEventQueue()->takeEvents(events);
+
+    // The handlers get what the OpenGL event traversal gives them.
+    osg::Stats* const stats = mViewer->getViewerStats();
+    const bool timed = stats->collectStats("event");
+    const double begin = timed ? mViewer->elapsedTime() : 0;
+    for (const osg::ref_ptr<osgGA::Event>& event : events)
+    {
+        osgGA::GUIEventAdapter* const adapter = event->asGUIEventAdapter();
+        if (adapter == nullptr)
+            continue;
+        for (const osg::ref_ptr<osgGA::EventHandler>& handler : mViewer->getEventHandlers())
+        {
+            auto* const gui = dynamic_cast<osgGA::GUIEventHandler*>(handler.get());
+            if (gui != nullptr && gui->handle(*adapter, *mViewer))
+                adapter->setHandled(true);
+        }
+    }
+    if (timed)
+    {
+        const double end = mViewer->elapsedTime();
+        const unsigned frame = mViewer->getFrameStamp()->getFrameNumber();
+        stats->setAttribute(frame, "Event traversal begin time", begin);
+        stats->setAttribute(frame, "Event traversal end time", end);
+        stats->setAttribute(frame, "Event traversal time taken", end - begin);
+    }
+
+    // A headless surface follows the resolution settings.
+    int width = Settings::video().mResolutionX;
+    int height = Settings::video().mResolutionY;
+    if (mWindow != nullptr)
+    {
+        SDL_Vulkan_GetDrawableSize(mWindow, &width, &height);
+        // The pacing takes its period from the output.
+        SDL_DisplayMode mode{};
+        if ((mViewer->getFrameStamp()->getFrameNumber() & 63) == 0
+            && SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(mWindow), &mode) == 0)
+            mClockwork->setRefreshRate(mode.refresh_rate);
+    }
+    osg::Viewport* const viewport = mViewer->getCamera()->getViewport();
+    if (width <= 0 || height <= 0 || (viewport->width() == width && viewport->height() == height))
+        return;
+
+    viewport->setViewport(0, 0, width, height);
+    mViewer->getEventQueue()->getCurrentEventState()->setWindowRectangle(0, 0, width, height);
+    mClockwork->resize(static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height));
+#endif
+}
+
+void OMW::Engine::requestRenderer(Settings::RendererEntry entry, int device)
+{
+    mRendererSwitches.request(RendererSwitch{ entry, device });
+}
+
+void OMW::Engine::dropStats()
+{
+    if (mProfiler != nullptr)
+        mViewer->removeEventHandler(mProfiler);
+    if (mResourceStats != nullptr)
+        mViewer->removeEventHandler(mResourceStats);
+    mProfiler = nullptr;
+    mResourceStats = nullptr;
+}
+
+void OMW::Engine::resetStats(bool ownScene, int level, int detail, std::size_t page)
+{
+    mProfiler = new Resource::Profiler(mStatsOffline, *mVFS, ownScene);
+    initStatsHandler(*mProfiler);
+    mViewer->addEventHandler(mProfiler);
+    mResourceStats = new Resource::StatsHandler(mStatsOffline, *mVFS, ownScene);
+    mViewer->addEventHandler(mResourceStats);
+
+    pressHandler(*mProfiler, *mViewer, osgGA::GUIEventAdapter::KEY_F3, level);
+    if (!ownScene)
+        pressHandler(*mProfiler, *mViewer, osgGA::GUIEventAdapter::KEY_F3, detail);
+    pressHandler(*mResourceStats, *mViewer, osgGA::GUIEventAdapter::KEY_F4, page);
+}
+
+void OMW::Engine::switchRenderer()
+{
+    const RendererSwitch target = mRendererSwitches.take();
+    const bool recovering = mRendererSwitches.recovering();
+    if (Stereo::getStereo())
+    {
+        Diagnostics::runtime().mRendererReason = "Stereo blocks renderer switching";
+        mWindowManager->rendererReady();
+        return;
+    }
+
+    MWRender::CaptureManager& capture = mWorld->getRenderingManager()->getCaptureManager();
+    capture.stopTrace();
+    if (mScreenCaptureOperation != nullptr)
+        mScreenCaptureOperation->stop();
+    mViewer->stopThreading();
+#ifdef OPENMW_USE_VULKAN
+    if (mClockwork != nullptr)
+        mClockwork->quiesce();
+#endif
+    mWorkQueue->waitIdle();
+
+    SDL_Window* const oldWindow = mWindow;
+    int oldX = SDL_WINDOWPOS_UNDEFINED;
+    int oldY = SDL_WINDOWPOS_UNDEFINED;
+    bool oldWindowed = false;
+    if (oldWindow != nullptr)
+    {
+        SDL_GetWindowPosition(oldWindow, &oldX, &oldY);
+        oldWindowed = (SDL_GetWindowFlags(oldWindow) & (SDL_WINDOW_FULLSCREEN | SDL_WINDOW_FULLSCREEN_DESKTOP)) == 0;
+    }
+    const int oldSamples = Settings::video().mAntialiasing;
+    const RendererRequest oldRequest = mRendererRequest;
+    // The file holds the running renderer's own outcome.
+    const Settings::RendererStatus oldStatus = Settings::readRendererStatus(mCfgMgr.getLogPath() / "renderer.status");
+    const Settings::RendererEntry oldEntry = mRendererEntry;
+    const Diagnostics::Runtime oldRuntime = Diagnostics::runtime();
+    const int oldUnits = mGlMaxTextureImageUnits;
+    const bool oldReverse = SceneUtil::AutoDepth::isReversed();
+    const GLenum oldDepthFormat = SceneUtil::AutoDepth::depthInternalFormat();
+    const double oldReferenceTime = mViewer->getFrameStamp()->getReferenceTime();
+    const osgViewer::ViewerBase::ThreadingModel oldThreading = mViewer->getThreadingModel();
+    const osgViewer::ViewerBase::ThreadingModel oldOpenGLThreading = mOpenGLThreadingModel;
+    const int statsLevel = mProfiler == nullptr ? 0 : mProfiler->level();
+    const int statsDetail = mProfiler == nullptr ? 0 : mProfiler->detail();
+    const std::size_t statsPage = mResourceStats == nullptr ? 0 : mResourceStats->page();
+    osg::ref_ptr<osg::GraphicsContext> oldContext = mViewer->getCamera()->getGraphicsContext();
+    osg::ref_ptr<osg::GLExtensions> oldActiveExtensions;
+    if (SceneUtil::glExtensionsReady())
+        oldActiveExtensions = &SceneUtil::getGLExtensions();
+    MWRender::RenderingManager* const rendering = mWorld->getRenderingManager();
+#ifdef OPENMW_USE_VULKAN
+    if (mClockwork != nullptr && rendering->getGpuScene() != nullptr)
+    {
+        try
+        {
+            rendering->getGpuScene()->setEnabled(false);
+        }
+        catch (const std::exception& error)
+        {
+            rendering->getGpuScene()->setEnabled(true);
+            Diagnostics::runtime().mRendererReason = error.what();
+            mViewer->startThreading();
+            mWindowManager->rendererReady();
+            return;
+        }
+    }
+    std::unique_ptr<MWRender::Clockwork::Renderer> oldClockwork = std::move(mClockwork);
+    const bool serialVulkan = oldClockwork != nullptr && target.mEntry != Settings::RendererEntry::OpenGL;
+    if (serialVulkan)
+    {
+        rendering->detachClockwork();
+        oldClockwork->stop();
+        oldClockwork.reset();
+    }
+#endif
+
+    mWindow = nullptr;
+    mRendererRequest.mEntry = target.mEntry;
+    mRendererSwitches.open(target);
+    mRendererStatus = {};
+    Diagnostics::runtime().mRendererReason.clear();
+    Diagnostics::runtime().mFallbackChain.clear();
+    mViewer->setDone(false);
+    bool created = false;
+    try
+    {
+        createWindow(true);
+        created = true;
+    }
+    catch (const std::exception& error)
+    {
+        Diagnostics::runtime().mRendererReason = error.what();
+    }
+    mViewer->setReferenceTime(oldReferenceTime);
+    mViewer->stopThreading();
+
+    if (mRendererStatus.mActual == "opengl")
+    {
+        mRendererEntry = Settings::RendererEntry::OpenGL;
+        Diagnostics::runtime().mRendererEntry = "opengl";
+    }
+    const bool hasOutput = target.mEntry == Settings::RendererEntry::OpenGL ? mWindow != nullptr
+#ifdef OPENMW_USE_VULKAN
+                                                                            : mClockwork != nullptr;
+#else
+                                                                            : false;
+#endif
+    created = created && hasOutput && mRendererStatus.mActual == Settings::rendererEntryName(target.mEntry);
+    if (!created)
+    {
+        const std::string reason = Diagnostics::runtime().mRendererReason;
+#ifdef OPENMW_USE_VULKAN
+        if (mClockwork != nullptr)
+        {
+            mClockwork->stop();
+            mClockwork.reset();
+        }
+#endif
+        osg::ref_ptr<osg::GraphicsContext> context = mViewer->getCamera()->getGraphicsContext();
+        if (context != nullptr && context != oldContext)
+            SceneUtil::closeContext(*context);
+        context = nullptr;
+        if (mWindow != nullptr)
+            SDL_DestroyWindow(mWindow);
+        mViewer->getCamera()->setGraphicsContext(oldContext);
+        mWindow = oldWindow;
+#ifdef OPENMW_USE_VULKAN
+        if (!serialVulkan)
+        {
+            mClockwork = std::move(oldClockwork);
+            if (rendering->getGpuScene() != nullptr)
+                rendering->getGpuScene()->setEnabled(true);
+        }
+#endif
+        SceneUtil::setGLExtensions(oldActiveExtensions.get());
+        mRendererRequest = oldRequest;
+        mRendererStatus = oldStatus;
+        mRendererEntry = oldEntry;
+        mGlMaxTextureImageUnits = oldUnits;
+        mOpenGLThreadingModel = oldOpenGLThreading;
+        mViewer->setThreadingModel(oldThreading);
+        SceneUtil::AutoDepth::setReversed(oldReverse);
+        SceneUtil::AutoDepth::setDepthFormat(oldDepthFormat);
+        Diagnostics::runtime() = oldRuntime;
+        Diagnostics::runtime().mRendererReason = reason;
+        mRendererSwitches.restore();
+        Settings::video().mAntialiasing.set(oldSamples);
+        Settings::Manager::resetPendingChanges(
+            { { "Video", "renderer" }, { "Video", "vulkan device" }, { "Video", "antialiasing" } });
+#ifdef OPENMW_USE_VULKAN
+        if (serialVulkan)
+        {
+            bool restored = false;
+            try
+            {
+                restored = createVulkanWindow(0, oldX, oldY, oldEntry);
+            }
+            catch (const std::exception& error)
+            {
+                Log(Debug::Error) << "Renderer rollback failed: " << error.what();
+            }
+            if (!restored)
+            {
+                if (mClockwork != nullptr)
+                {
+                    mClockwork->stop();
+                    mClockwork.reset();
+                }
+                SDL_Window* const rollbackWindow = mWindow;
+                mWindow = nullptr;
+                mRendererSwitches.recoverTo(RendererSwitch{ Settings::RendererEntry::OpenGL, -1 });
+                switchRenderer();
+                if (mWindow != nullptr)
+                    SDL_DestroyWindow(rollbackWindow);
+                else
+                {
+                    mWindow = rollbackWindow;
+                    mRendererEntry = Settings::RendererEntry::OpenGL;
+                    mViewer->setDone(true);
+                }
+                return;
+            }
+            rendering->setClockwork(mClockwork.get());
+            mClockwork->setStats(mProfiler.get(), mResourceStats.get(), &rendering->getCaptureManager().blackBox());
+            rendering->prepareMaterials(mResDir / "shaders", *mWindowManager->getLoadingScreen());
+            mRendererStatus = oldStatus;
+            Diagnostics::runtime() = oldRuntime;
+            Diagnostics::runtime().mRendererReason = reason;
+        }
+#endif
+        Settings::writeRendererStatus(mCfgMgr.getLogPath() / "renderer.status", oldStatus);
+        mViewer->startThreading();
+        if (!recovering)
+            mWindowManager->rendererReady();
+        else if (!mRendererSwitches.stepDown())
+            mStateManager->requestQuit();
+        return;
+    }
+
+    if (target.mEntry == Settings::RendererEntry::OpenGL)
+    {
+        mRendererEntry = target.mEntry;
+        Diagnostics::runtime().mRendererEntry = "opengl";
+    }
+    osg::ref_ptr<osg::GraphicsContext> newContext
+        = target.mEntry == Settings::RendererEntry::OpenGL ? mViewer->getCamera()->getGraphicsContext() : nullptr;
+
+    if (oldContext != nullptr)
+    {
+        oldContext->makeCurrent();
+        rendering->releaseContext(oldContext->getState());
+        mViewer->getSceneData()->releaseGLObjects(oldContext->getState());
+        osgViewer::Viewer::Cameras cameras;
+        mViewer->getCameras(cameras);
+        for (osg::Camera* camera : cameras)
+            camera->releaseGLObjects(oldContext->getState());
+    }
+    dropStats();
+    if (oldContext != nullptr)
+        osg::flushAllDeletedGLObjects(oldContext->getState()->getContextID());
+    rendering->detachClockwork();
+#ifdef OPENMW_USE_VULKAN
+    if (oldClockwork != nullptr)
+    {
+        oldClockwork->stop();
+        oldClockwork.reset();
+    }
+#endif
+    if (oldContext != nullptr)
+    {
+        oldContext->releaseContext();
+        SceneUtil::closeContext(*oldContext);
+    }
+    oldContext = nullptr;
+    oldActiveExtensions = nullptr;
+    mViewer->getCamera()->setGraphicsContext(newContext);
+    if (newContext != nullptr)
+        newContext->makeCurrent();
+    else
+        mViewer->setDone(false);
+
+    mWindowManager->setWindow(mWindow);
+    mInputManager->setWindow(mWindow);
+    if (mWindow != nullptr && oldWindowed)
+        SDL_SetWindowPosition(mWindow, oldX, oldY);
+    if (oldWindow != nullptr)
+        SDL_DestroyWindow(oldWindow);
+    if (mWindow != nullptr)
+    {
+        Uint32 fullscreen = 0;
+        const Settings::WindowMode windowMode = Settings::video().mWindowMode;
+        if (windowMode == Settings::WindowMode::Fullscreen)
+            fullscreen = SDL_WINDOW_FULLSCREEN;
+        else if (windowMode == Settings::WindowMode::WindowedFullscreen)
+            fullscreen = SDL_WINDOW_FULLSCREEN_DESKTOP;
+        if (SDL_SetWindowFullscreen(mWindow, fullscreen) != 0)
+            Log(Debug::Error) << "Failed to restore fullscreen: " << SDL_GetError();
+        SDL_ShowWindow(mWindow);
+    }
+
+    mResourceSystem->getSceneManager()->getShaderManager().setMaxTextureUnits(mGlMaxTextureImageUnits);
+    resetStats(target.mEntry == Settings::RendererEntry::OpenGL, statsLevel, statsDetail, statsPage);
+    if (newContext != nullptr)
+        newContext->releaseContext();
+    mRendererSwitches.leave(oldEntry);
+#ifdef OPENMW_USE_VULKAN
+    rendering->setClockwork(mClockwork.get());
+    if (mClockwork != nullptr)
+    {
+        mClockwork->setStats(mProfiler.get(), mResourceStats.get(), &rendering->getCaptureManager().blackBox());
+        try
+        {
+            rendering->prepareMaterials(mResDir / "shaders", *mWindowManager->getLoadingScreen());
+        }
+        catch (const MWRender::Clockwork::PreparationError& error)
+        {
+            if (!mRendererSwitches.fail(error))
+                throw;
+            switchRenderer();
+            return;
+        }
+    }
+#endif
+    if (target.mEntry == Settings::RendererEntry::OpenGL)
+        rendering->refreshRenderer();
+    mViewer->startThreading();
+    mRendererSwitches.restore();
+    if (std::string failure = mRendererSwitches.present(target); !failure.empty())
+        Diagnostics::runtime().mRendererReason = std::move(failure);
+}
+
+void OMW::Engine::finishRenderer()
+{
+    if (!mRendererSwitches.finish())
+        return;
+    Settings::Manager::saveUser(mCfgMgr.getUserConfigPath() / "settings.cfg");
+    Settings::Manager::resetPendingChanges(
+        { { "Video", "renderer" }, { "Video", "vulkan device" }, { "Video", "antialiasing" } });
+    mWindowManager->rendererReady();
 }
 
 void OMW::Engine::setWindowIcon()
@@ -928,7 +1596,14 @@ void OMW::Engine::prepareEngine()
     mStateManager = std::make_unique<MWState::StateManager>(mCfgMgr.getUserDataPath() / "saves", mContentFiles);
     mEnvironment.setStateManager(*mStateManager);
 
-    const bool stereoEnabled = Settings::stereo().mStereoEnabled || osg::DisplaySettings::instance().get()->getStereo();
+    bool stereoEnabled = Settings::stereo().mStereoEnabled || osg::DisplaySettings::instance().get()->getStereo();
+#ifdef OPENMW_USE_VULKAN
+    if (stereoEnabled && mRendererRequest.mEntry != Settings::RendererEntry::OpenGL)
+    {
+        Log(Debug::Warning) << "Stereo needs the opengl renderer, rendering one view";
+        stereoEnabled = false;
+    }
+#endif
     mStereoManager = std::make_unique<Stereo::Manager>(
         mViewer, stereoEnabled, Settings::camera().mNearClip, Settings::camera().mViewingDistance);
 
@@ -947,6 +1622,10 @@ void OMW::Engine::prepareEngine()
     mResourceSystem = std::make_unique<Resource::ResourceSystem>(
         mVFS.get(), Settings::cells().mCacheExpiryDelay, &mEncoder.get()->getStatelessEncoder());
     mResourceSystem->getSceneManager()->getShaderManager().setMaxTextureUnits(mGlMaxTextureImageUnits);
+    // The GUI builds shaders first.
+    Shader::ShaderManager::DefineMap shaderGlobals
+        = { { "glslVersion", Diagnostics::runtime().mRendererEntry == "opengl" ? "120" : "450" } };
+    mResourceSystem->getSceneManager()->getShaderManager().setGlobalDefines(shaderGlobals);
     mResourceSystem->getSceneManager()->setUnRefImageDataAfterApply(
         false); // keep to Off for now to allow better state sharing
     mResourceSystem->getSceneManager()->setFilterSettings(Settings::general().mTextureMagFilter,
@@ -1019,13 +1698,13 @@ void OMW::Engine::prepareEngine()
 
     // gui needs our shaders path before everything else
     mResourceSystem->getSceneManager()->setShaderPath(mResDir / "shaders");
-
-    osg::GLExtensions& exts = SceneUtil::getGLExtensions();
-
-#if OSG_VERSION_LESS_THAN(3, 6, 6)
-    // hack fix for https://github.com/openscenegraph/OpenSceneGraph/issues/1028
-    if (!osg::isGLExtensionSupported(exts.contextID, "NV_framebuffer_multisample_coverage"))
-        exts.glRenderbufferStorageMultisampleCoverageNV = nullptr;
+#ifdef OPENMW_USE_VULKAN
+    if (mClockwork != nullptr)
+    {
+        Shader::ShaderManager& shaders = mResourceSystem->getSceneManager()->getShaderManager();
+        shaders.setSpirvCache(mClockwork->sceneDevice().mCachePath);
+        mClockwork->setGuiShaders(&shaders);
+    }
 #endif
 
     osg::ref_ptr<osg::Group> guiRoot = new osg::Group;
@@ -1035,12 +1714,37 @@ void OMW::Engine::prepareEngine()
     rootNode->addChild(guiRoot);
 
     if (mStartupScreen) mStartupScreen->setStage(L"Creating the user interface");
-    mWindowManager = std::make_unique<MWGui::WindowManager>(mWindow, mViewer, guiRoot, mResourceSystem.get(),
-        mWorkQueue, mCfgMgr.getLogPath(), mScriptConsoleMode, mTranslationDataStorage, mEncoding, mExportFonts,
-        Version::getOpenmwVersionDescription(), mCfgMgr);
+    // Draws the startup videos and loading screen.
+#ifdef OPENMW_USE_VULKAN
+    auto engineFrame = [this] {
+        if (mClockwork == nullptr)
+            return false;
+        if (!mClockwork->frame(*mViewer, MWRender::Clockwork::FrameKind::Loading))
+            mStateManager->requestQuit();
+        return true;
+    };
+#else
+    auto engineFrame = [] { return false; };
+#endif
+    mWindowManager = std::make_unique<MWGui::WindowManager>(
+        mWindow, mViewer, guiRoot, mResourceSystem.get(), mWorkQueue, mCfgMgr.getLogPath(), mScriptConsoleMode,
+        mTranslationDataStorage, mEncoding, mExportFonts, Version::getOpenmwVersionDescription(), mCfgMgr,
+        [this](Settings::RendererEntry entry, int device) { requestRenderer(entry, device); }, engineFrame);
     mEnvironment.setWindowManager(*mWindowManager);
 
     auto takeScreenshot = [this] {
+        // The Vulkan entries have no GL context to read.
+        MWRender::RenderingManager* const rendering = MWBase::Environment::get().getWorld()->getRenderingManager();
+        if (rendering != nullptr && Diagnostics::runtime().mRendererEntry != "opengl")
+        {
+            osg::ref_ptr<osg::Image> image = new osg::Image;
+            osg::ref_ptr<osg::Image> withGui = new osg::Image;
+            rendering->screenshot(image, 0, 0, withGui);
+            const osg::Image& shot = withGui->data() != nullptr ? *withGui : *image;
+            if (shot.data() != nullptr)
+                (*mScreenCaptureOperation)(shot, 0);
+            return;
+        }
         mScreenCaptureHandler->setFramesToCapture(1);
         mScreenCaptureHandler->captureNextFrame(*mViewer);
     };
@@ -1138,6 +1842,11 @@ void OMW::Engine::prepareEngine()
 
     mWorld->init(mMaxRecastLogLevel, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue,
         mCfgMgr.getUserConfigPath() / "location-rendering.yaml");
+#ifdef OPENMW_USE_VULKAN
+    mWorld->getRenderingManager()->setClockwork(mClockwork.get());
+    mWorld->getRenderingManager()->prepareMaterials(mResDir / "shaders", *listener);
+#endif
+    armCapture();
     mEnvironment.setWorldScene(mWorld->getWorldScene());
     mWorld->setupPlayer();
     mWorld->setRandomSeed(mRandomSeed);
@@ -1169,6 +1878,9 @@ void OMW::Engine::prepareEngine()
 void OMW::Engine::go()
 {
     assert(!mContentFiles.empty());
+
+    Diagnostics::setThreadClass(Diagnostics::ScopeThread::Main);
+    Diagnostics::nameThread("main");
 
     Log(Debug::Info) << "OSG version: " << osgGetVersion();
     SDL_version sdlVersion;
@@ -1220,17 +1932,20 @@ void OMW::Engine::go()
     }
 
     // Setup profiler
-    osg::ref_ptr<Resource::Profiler> statsHandler = new Resource::Profiler(stats.is_open(), *mVFS);
-
-    initStatsHandler(*statsHandler);
-
-    mViewer->addEventHandler(statsHandler);
-
-    osg::ref_ptr<Resource::StatsHandler> resourcesHandler = new Resource::StatsHandler(stats.is_open(), *mVFS);
-    mViewer->addEventHandler(resourcesHandler);
+    // A Vulkan entry draws both displays itself.
+    mStatsOffline = stats.is_open();
+    resetStats(mRendererEntry == Settings::RendererEntry::OpenGL, 0, 0, 0);
+#ifdef OPENMW_USE_VULKAN
+    if (mClockwork != nullptr)
+        mClockwork->setStats(
+            mProfiler.get(), mResourceStats.get(), &mWorld->getRenderingManager()->getCaptureManager().blackBox());
+#endif
 
     if (stats.is_open())
+    {
         Resource::collectStatistics(*mViewer);
+        mWorld->getRenderingManager()->getCaptureManager().setScopeStats(true);
+    }
 
     // Start the game
     if (!mSaveGameFile.empty())
@@ -1261,6 +1976,9 @@ void OMW::Engine::go()
         mWindowManager->executeInConsole(mStartupScript);
     }
 
+    if (mVulkanSkipped && mRendererEntry == Settings::RendererEntry::OpenGL)
+        mWindowManager->messageBox("#{OMWEngine:RendererVulkanSkipped}");
+
     // Start the main rendering loop
     MWWorld::DateTimeManager& timeManager = *mWorld->getTimeManager();
     Misc::FrameRateLimiter frameRateLimiter = Misc::makeFrameRateLimiter(mEnvironment.getFrameRateLimit());
@@ -1268,7 +1986,8 @@ void OMW::Engine::go()
     Diagnostics::PostLoad::Monitor postLoadMonitor(Diagnostics::PostLoad::capture(), reportPostLoadHeartbeat);
     if (postLoadMonitor.failed())
         Log(Debug::Warning) << "Post-load diagnostic monitor unavailable; completed-frame timings remain enabled";
-    while (!mViewer->done() && !mStateManager->hasQuitRequest())
+    // The viewer reports done without a context.
+    while ((mRendererEntry != Settings::RendererEntry::OpenGL || !mViewer->done()) && !mStateManager->hasQuitRequest())
     {
         const double dt = std::chrono::duration_cast<std::chrono::duration<double>>(
                               std::min(frameRateLimiter.getLastFrameDuration(), maxSimulationInterval))
@@ -1279,6 +1998,7 @@ void OMW::Engine::go()
             Diagnostics::PostLoad::LoopScope postLoadWait(Diagnostics::PostLoad::LoopPhase::Advance);
             mViewer->advance(timeManager.getRenderingSimulationTime());
         }
+        Diagnostics::markThreadFrame();
 
         const unsigned frameNumber = mViewer->getFrameStamp()->getFrameNumber();
 
@@ -1334,6 +2054,55 @@ void OMW::Engine::go()
     Settings::ShaderManager::get().save();
     mLuaManager->savePermanentStorage(mCfgMgr.getUserConfigPath());
     Log(Debug::Info) << "Shutdown: permanent storage saved";
+}
+
+void OMW::Engine::armCapture()
+{
+    MWRender::CaptureManager& capture = mWorld->getRenderingManager()->getCaptureManager();
+
+    MWRender::CaptureEnvironment environment;
+    environment.mLogPath = mCfgMgr.getLogPath() / "openmw.log";
+    environment.mDirectory = mCapture.mDirectory;
+    if (environment.mDirectory.empty())
+    {
+        const std::string& configured = Settings::diagnostics().mCaptureDirectory;
+        environment.mDirectory
+            = configured.empty() ? mCfgMgr.getScreenshotPath() : Files::pathFromUnicodeString(configured);
+    }
+    // The writer creates no directory.
+    std::error_code error;
+    std::filesystem::create_directories(environment.mDirectory, error);
+    if (error)
+        Log(Debug::Warning) << "Capture directory " << environment.mDirectory << ": " << error.message();
+    environment.mDataDirectories = mDataDirs;
+    for (const std::string& file : mContentFiles)
+        environment.mContentFiles.push_back(mFileCollections.getPath(file));
+    capture.setEnvironment(std::move(environment));
+    capture.setExitAfterCapture(mCapture.mExitAfterCapture);
+
+    MWRender::CaptureOptions options;
+    options.mNote = mCapture.mNote;
+    options.mDeveloperQuality = mCapture.mDeveloperQuality;
+    options.mGuiImage = mCapture.mGuiImage;
+    if (mCapture.mSnapshot)
+    {
+        options.mFrame = mCapture.mSnapshotFrame;
+        const std::string id = capture.allocateId();
+        capture.snapshot(id, options);
+        capture.waitForExit(id);
+    }
+    if (mCapture.mTrace)
+    {
+        options.mFrame = mCapture.mTraceFrame;
+        options.mDeltas = mCapture.mTraceDeltas;
+        const std::string id = capture.allocateId();
+        capture.trace(id, mCapture.mTraceSeconds, options);
+        capture.waitForExit(id);
+    }
+    if (!mCapture.mDumpDirectory.empty()
+        && mWorld->getRenderingManager()->dumpFrames(mCapture.mDumpDirectory, mCapture.mDumpSeconds, mCapture.mDumpRate,
+            mCapture.mDumpQuality, mCapture.mDumpGui))
+        capture.waitForDump();
 }
 
 void OMW::Engine::setCompileAll(bool all)

@@ -1,8 +1,11 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
-uniform vec4 color;
+osg_ParamsBegin(OutlineParams, 2, 24)
+osg_Param(vec4, color)
+osg_ParamsEnd
 
 void main()
 {
-    gl_FragData[0] = color;
+    osg_FragColor = color;
 }

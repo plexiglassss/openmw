@@ -171,6 +171,50 @@ endif()
 option(RECASTNAVIGATION_STATIC "Build recastnavigation static libraries" ${_recastnavigation_static_default})
 
 option(OPENMW_USE_SYSTEM_SQLITE3 "Use system provided SQLite3 library" ON)
+option(OPENMW_USE_SYSTEM_GLSLANG "Use system provided glslang libraries" ON)
+option(OPENMW_USE_SYSTEM_VULKAN_HEADERS "Use system provided Vulkan headers" ON)
+option(OPENMW_USE_SYSTEM_VMA "Use system provided Vulkan Memory Allocator" OFF)
+
+# The Vulkan sources name EShTargetVulkan_1_4 and VK_EXT_present_timing.
+set(OPENMW_GLSLANG_MINIMUM 15.1)
+set(OPENMW_VULKAN_HEADERS_MINIMUM 1.4.335)
+set(_vulkan_default OFF)
+if (NOT OPENMW_USE_SYSTEM_GLSLANG OR NOT OPENMW_USE_SYSTEM_VULKAN_HEADERS)
+    set(_vulkan_missing "fetched dependencies require explicit opt-in")
+else()
+    find_package(glslang CONFIG QUIET)
+    find_package(Vulkan ${OPENMW_VULKAN_HEADERS_MINIMUM} QUIET)
+    if (NOT glslang_FOUND)
+        set(_vulkan_missing "glslang ${OPENMW_GLSLANG_MINIMUM} or newer not found")
+    elseif (NOT glslang_VERSION OR glslang_VERSION VERSION_LESS OPENMW_GLSLANG_MINIMUM)
+        set(_vulkan_missing "glslang '${glslang_VERSION}' is older than ${OPENMW_GLSLANG_MINIMUM}")
+    elseif (NOT Vulkan_FOUND)
+        set(_vulkan_missing "no Vulkan headers ${OPENMW_VULKAN_HEADERS_MINIMUM} or newer")
+    else()
+        set(_vulkan_default ON)
+    endif()
+endif()
+if (DEFINED OPENMW_USE_VULKAN)
+    set(_vulkan_requested TRUE)
+endif()
+option(OPENMW_USE_VULKAN "Build the Vulkan renderer" ${_vulkan_default})
+set(OPENMW_DEPENDENCY_LICENSE_FILES)
+if (OPENMW_USE_VULKAN)
+    if (NOT OPENMW_USE_SYSTEM_GLSLANG)
+        list(APPEND OPENMW_DEPENDENCY_LICENSE_FILES
+            "${OpenMW_SOURCE_DIR}/files/licenses/glslang.txt"
+            "${OpenMW_SOURCE_DIR}/files/licenses/spirv-headers.txt"
+            "${OpenMW_SOURCE_DIR}/files/licenses/spirv-tools.txt")
+    endif()
+    if (NOT OPENMW_USE_SYSTEM_VULKAN_HEADERS)
+        list(APPEND OPENMW_DEPENDENCY_LICENSE_FILES
+            "${OpenMW_SOURCE_DIR}/files/licenses/vulkan-headers.txt")
+    endif()
+    if (NOT OPENMW_USE_SYSTEM_VMA)
+        list(APPEND OPENMW_DEPENDENCY_LICENSE_FILES
+            "${OpenMW_SOURCE_DIR}/files/licenses/vulkan-memory-allocator.txt")
+    endif()
+endif()
 
 option(OPENMW_USE_SYSTEM_BENCHMARK "Use system Google Benchmark library." OFF)
 option(OPENMW_USE_SYSTEM_GOOGLETEST "Use system Google Test library." OFF)
@@ -236,6 +280,17 @@ if (MSVC)
             endforeach()
         endif()
     endif()
+endif()
+
+# Fetched glslang needs the MSVC ccache setup above.
+if (OPENMW_USE_VULKAN)
+    include(OpenMWVulkan)
+    openmw_configure_vulkan()
+    message(STATUS "Vulkan renderer on, glslang ${glslang_VERSION}, headers ${Vulkan_VERSION}")
+elseif (_vulkan_default OR _vulkan_requested)
+    message(STATUS "Vulkan renderer off by request")
+else()
+    message(STATUS "Vulkan renderer off, ${_vulkan_missing}")
 endif()
 
 include(GNUInstallDirs)
@@ -583,6 +638,11 @@ include_directories(
     ${SOL_CONFIG_DIR}
     ${ICU_INCLUDE_DIRS}
 )
+if (OPENMW_USE_VULKAN)
+    # Broad dependency include roots may contain an older Vulkan SDK. Keep the
+    # selected headers ahead of them, matching the registry used for generation.
+    include_directories(BEFORE SYSTEM "${OPENMW_VULKAN_INCLUDE_DIR}")
+endif()
 include_directories(".")
 
 if(MYGUI_STATIC)
@@ -625,6 +685,13 @@ else (APPLE)
 endif (APPLE)
 
 # Other files
+
+if (WIN32)
+    foreach (license_file IN LISTS OPENMW_DEPENDENCY_LICENSE_FILES)
+        get_filename_component(license_name "${license_file}" NAME)
+        copy_resource_file("${license_file}" "${OpenMW_BINARY_DIR}" "licenses/${license_name}")
+    endforeach()
+endif()
 
 pack_resource_file(${OpenMW_SOURCE_DIR}/files/settings-default.cfg
     "${OpenMW_BINARY_DIR}" "defaults.bin")
@@ -1013,6 +1080,9 @@ if (APPLE)
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/README.md" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/LICENSE" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/AUTHORS.md" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
+    if (OPENMW_DEPENDENCY_LICENSE_FILES)
+        INSTALL(FILES ${OPENMW_DEPENDENCY_LICENSE_FILES} DESTINATION "/${INSTALLED_OPENMW_APP}/../licenses")
+    endif()
 
     set(PLUGINS ${PLUGINS} "${INSTALLED_OPENMW_APP}/Contents/PlugIns/${QT_COCOA_PLUGIN_GROUP}/${QT_COCOA_PLUGIN_NAME}")
     set(PLUGINS ${PLUGINS} "${INSTALLED_OPENMW_APP}/Contents/PlugIns/${QT_QMACSTYLE_PLUGIN_GROUP}/${QT_QMACSTYLE_PLUGIN_NAME}")
@@ -1061,6 +1131,9 @@ elseif(NOT APPLE)
                                                                                                                             PATTERN "Testing" EXCLUDE
                                                                                                                             PATTERN "tests_output" EXCLUDE
                                                                                                                             PATTERN "try-compile" EXCLUDE)
+        if (OPENMW_DEPENDENCY_LICENSE_FILES)
+            INSTALL(FILES ${OPENMW_DEPENDENCY_LICENSE_FILES} DESTINATION "licenses")
+        endif()
 
         SET(CPACK_GENERATOR "NSIS")
         SET(CPACK_PACKAGE_EXECUTABLES "openmw;OpenMW")
@@ -1115,6 +1188,9 @@ elseif(NOT APPLE)
             INSTALL(FILES "${OpenMW_BINARY_DIR}/org.openmw.cs.desktop" DESTINATION "${CMAKE_INSTALL_DATAROOTDIR}/applications" COMPONENT "opencs")
             INSTALL(FILES "${OpenMW_SOURCE_DIR}/files/opencs/openmw-cs.png" DESTINATION "${ICONDIR}" COMPONENT "opencs")
         ENDIF(BUILD_OPENCS)
+        if (OPENMW_DEPENDENCY_LICENSE_FILES)
+            INSTALL(FILES ${OPENMW_DEPENDENCY_LICENSE_FILES} DESTINATION "${LICDIR}")
+        endif()
 
     endif(WIN32)
 

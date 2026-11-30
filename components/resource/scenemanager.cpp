@@ -14,6 +14,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <format>
+#include <new>
 
 #include <osg/AlphaFunc>
 #include <osg/Capability>
@@ -79,6 +80,35 @@
 
 namespace
 {
+    /// Marks the alpha-tested or blended state of a flora mesh.
+    class MarkFoliageVisitor : public osg::NodeVisitor
+    {
+    public:
+        MarkFoliageVisitor()
+            : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+        {
+        }
+
+        void apply(osg::Node& node) override
+        {
+            mark(node.getStateSet());
+            traverse(node);
+        }
+
+        void apply(osg::Drawable& drawable) override { mark(drawable.getStateSet()); }
+
+    private:
+        static void mark(osg::StateSet* state)
+        {
+            if (state == nullptr)
+                return;
+            // Vanilla's leaves blend; mods' often test.
+            if (state->getAttribute(osg::StateAttribute::ALPHAFUNC) != nullptr
+                || state->getAttribute(osg::StateAttribute::BLENDFUNC) != nullptr)
+                state->setUserValue(Misc::OsgUserValues::sFoliage, true);
+        }
+    };
+
     class InitWorldSpaceParticlesCallback
         : public SceneUtil::NodeCallback<InitWorldSpaceParticlesCallback, osgParticle::ParticleSystem*>
     {
@@ -680,7 +710,24 @@ namespace Resource
 
     void SceneManager::setSupportsClusteredLighting(bool supported)
     {
+        const std::unique_lock lock(mModelSettingsMutex);
+        if (mSupportsClusteredLighting == supported)
+            return;
+        ++mModelSettingsRevision;
+        mInstanceCache.clear();
+        clearPreparedModels();
         mSupportsClusteredLighting = supported;
+    }
+
+    void SceneManager::setMarkFoliage(bool mark)
+    {
+        const std::unique_lock lock(mModelSettingsMutex);
+        if (mMarkFoliage == mark)
+            return;
+        ++mModelSettingsRevision;
+        mInstanceCache.clear();
+        clearPreparedModels();
+        mMarkFoliage = mark;
     }
 
     bool SceneManager::isClusteredLightingSupported() const
@@ -1089,6 +1136,27 @@ namespace Resource
         return options;
     }
 
+    /// Merges a fresh template's state, or only shares it.
+    static void shareTemplate(
+        osg::Node* loaded, std::string_view path, osgDB::SharedStateManager& shared, std::mutex* sharedMutex)
+    {
+        if (canOptimize(path))
+        {
+            SceneUtil::Optimizer optimizer;
+            optimizer.setSharedStateManager(&shared, sharedMutex);
+            optimizer.setIsOperationPermissibleForObjectCallback(new CanOptimizeCallback);
+            static const unsigned int options = getOptimizationOptions() | SceneUtil::Optimizer::SHARE_DUPLICATE_STATE;
+            optimizer.optimize(loaded, options);
+        }
+        else if (sharedMutex != nullptr)
+        {
+            const std::lock_guard<std::mutex> lock(*sharedMutex);
+            shared.share(loaded);
+        }
+        else
+            shared.share(loaded);
+    }
+
     void SceneManager::shareState(osg::ref_ptr<osg::Node> node)
     {
         const std::lock_guard lock(mSharedStateMutex);
@@ -1330,6 +1398,12 @@ namespace Resource
                 mMinFilter, mMagFilter, mMaxAnisotropy);
             loaded->accept(setFilterSettingsControllerVisitor);
         }
+        // Mark foliage before state sharing so Vulkan can identify leaf materials.
+        if (mMarkFoliage && path.filename().value().find("flora") != std::string_view::npos)
+        {
+            MarkFoliageVisitor markFoliage;
+            loaded->accept(markFoliage);
+        }
         {
             Diagnostics::Scope timing("model", "template", "shaders");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateShaders);
@@ -1343,6 +1417,29 @@ namespace Resource
     {
         auto object = mCache->getRefFromObjectCache(path);
         return static_cast<const osg::Node*>(object.get());
+    }
+
+    osg::ref_ptr<osg::Node> SceneManager::getErrorTemplate()
+    {
+        const std::shared_lock settingsLock(mModelSettingsMutex);
+        osg::ref_ptr<osg::Node> result = cloneErrorMarker();
+        applyTemplateShaders(*result);
+        return result;
+    }
+
+    void SceneManager::applyTemplateShaders(osg::Node& node)
+    {
+        osg::ref_ptr<Shader::ShaderVisitor> visitor(createShaderVisitor());
+        node.accept(*visitor);
+    }
+
+    osg::ref_ptr<osg::Node> SceneManager::buildTemplate(
+        VFS::Path::NormalizedView path, osgDB::SharedStateManager& shared, std::mutex* sharedMutex)
+    {
+        const std::shared_lock settingsLock(mModelSettingsMutex);
+        osg::ref_ptr<osg::Node> loaded = prepareCpuTemplate(path, true);
+        shareTemplate(loaded.get(), path.value(), shared, sharedMutex);
+        return loaded;
     }
 
     osg::ref_ptr<const osg::Node> SceneManager::getTemplate(VFS::Path::NormalizedView path, bool compile)
@@ -1408,6 +1505,45 @@ namespace Resource
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateWait);
             return future.get();
         });
+    }
+
+    osg::ref_ptr<const osg::Node> SceneManager::loadMaterialTemplate(
+        VFS::Path::NormalizedView path, ImageManager& images)
+    {
+        const std::shared_lock settingsLock(mModelSettingsMutex);
+        osg::ref_ptr<osg::Node> loaded;
+        try
+        {
+            // The caller's thread frees the NIF file, not a cache.
+            if (Misc::getFileExtension(path.value()) == "nif")
+                loaded = NifOsg::Loader::load(*mNifFileManager->read(path), &images, mBgsmFileManager);
+            else
+                loaded = load(path, mVFS, &images, mNifFileManager, mBgsmFileManager);
+        }
+        catch (const std::exception& e)
+        {
+            // Content errors repeat; memory errors may not.
+            if (dynamic_cast<const std::bad_alloc*>(&e) != nullptr)
+                mVFS->discardDependencies();
+            Log(Debug::Error) << "Failed to load '" << path << "': " << e.what() << ", using marker_error instead";
+            loaded = cloneErrorMarker();
+        }
+
+        if (mMarkFoliage && path.filename().value().find("flora") != std::string_view::npos)
+        {
+            MarkFoliageVisitor markFoliage;
+            loaded->accept(markFoliage);
+        }
+
+        osg::ref_ptr<Shader::ShaderVisitor> visitor(createShaderVisitor("objects", &images));
+        visitor->setGenerateTangents(false);
+        visitor->setMaterialUniforms(false);
+        loaded->accept(*visitor);
+
+        // Local sharing: same merges, nothing reaches the global cache.
+        osg::ref_ptr<SharedStateManager> shared = new SharedStateManager;
+        shareTemplate(loaded.get(), path.value(), *shared, nullptr);
+        return loaded;
     }
 
     osg::ref_ptr<osg::Node> SceneManager::getInstance(VFS::Path::NormalizedView path)
@@ -1757,10 +1893,11 @@ namespace Resource
         reportPrepared("RetentionEstimate", mRetentionEstimates);
     }
 
-    osg::ref_ptr<Shader::ShaderVisitor> SceneManager::createShaderVisitor(const std::string& shaderPrefix)
+    osg::ref_ptr<Shader::ShaderVisitor> SceneManager::createShaderVisitor(
+        const std::string& shaderPrefix, ImageManager* images)
     {
-        osg::ref_ptr<Shader::ShaderVisitor> shaderVisitor(
-            new Shader::ShaderVisitor(*mShaderManager.get(), *mImageManager, shaderPrefix));
+        osg::ref_ptr<Shader::ShaderVisitor> shaderVisitor(new Shader::ShaderVisitor(
+            *mShaderManager.get(), images != nullptr ? *images : *mImageManager, shaderPrefix));
         shaderVisitor->setAutoUseNormalMaps(mAutoUseNormalMaps);
         shaderVisitor->setNormalMapPattern(mNormalMapPattern);
         shaderVisitor->setNormalHeightMapPattern(mNormalHeightMapPattern);

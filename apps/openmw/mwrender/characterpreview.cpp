@@ -1,7 +1,6 @@
 #include "characterpreview.hpp"
 
 #include <cmath>
-
 #include <osg/BlendFunc>
 #include <osg/Camera>
 #include <osg/Fog>
@@ -26,19 +25,23 @@
 #include <components/settings/values.hpp>
 #include <components/stereo/multiview.hpp>
 
+#include "../mwbase/environment.hpp"
+#include "../mwbase/world.hpp"
+
 #include "../mwworld/class.hpp"
 #include "../mwworld/inventorystore.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/weapontype.hpp"
 
+#include "gpuscene.hpp"
 #include "npcanimation.hpp"
+#include "renderingmanager.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
 {
-
     class DrawOnceCallback : public SceneUtil::NodeCallback<DrawOnceCallback>
     {
     public:
@@ -162,6 +165,17 @@ namespace MWRender
             setDepthBufferInternalFormat(GL_DEPTH24_STENCIL8);
         }
 
+        void refreshRenderer()
+        {
+            if (SceneUtil::AutoDepth::isReversed())
+                mPerspectiveMatrix = static_cast<osg::Matrixf>(
+                    SceneUtil::getReversedZProjectionMatrixAsPerspective(fovYDegrees, mAspectRatio, znear, zfar));
+            else
+                mPerspectiveMatrix = osg::Matrixf::perspective(fovYDegrees, mAspectRatio, znear, zfar);
+            mGroup->getOrCreateStateSet()->getUniform("projectionMatrix")->set(mPerspectiveMatrix);
+            SceneUtil::setCameraClearDepth(getCamera(nullptr));
+        }
+
         void setDefaults(osg::Camera* camera) override
         {
             camera->setName("CharacterPreview");
@@ -224,18 +238,24 @@ namespace MWRender
         mRTTNode = new CharacterPreviewRTTNode(sizeX, sizeY);
         mRTTNode->setNodeMask(Mask_RenderToTexture);
 
-        osg::ref_ptr<SceneUtil::LightManager> lightManager = new SceneUtil::LightManager(
+        mRendering = MWBase::Environment::get().getWorld()->getRenderingManager();
+        GpuScene* const scene = mRendering->getGpuScene();
+        mLightManager = new SceneUtil::LightManager(
             SceneUtil::LightSettings{
                 .mClusteredLighting = Settings::shaders().mClusteredLighting,
                 .mMaxLights = Settings::shaders().mMaxLights,
                 .mMaximumLightDistance = Settings::shaders().mMaximumLightDistance,
                 .mLightFadeStart = Settings::shaders().mLightFadeStart,
                 .mLightRadiusMultiplier = Settings::shaders().mLightRadiusMultiplier,
+                .mBaseRadiusMultiplier
+                = scene != nullptr ? SceneUtil::sVulkanLightReach : SceneUtil::sDefaultLightRadiusMultiplier,
                 .mClusteredGridSize = { 1, 1, 1 },
                 .mClusteredWorkGroupSize = 1,
+                .mSupportsClustered = scene != nullptr,
+                .mRequiresClustered = scene != nullptr,
             },
             resourceSystem);
-        osg::ref_ptr<osg::StateSet> stateset = lightManager->getOrCreateStateSet();
+        osg::ref_ptr<osg::StateSet> stateset = mLightManager->getOrCreateStateSet();
         // Inventory/race previews use the user's ordinary material settings,
         // independently of the currently displayed game world's cell profile.
         stateset->addUniform(new osg::Uniform("locationRenderingProfileActive", false),
@@ -260,6 +280,7 @@ namespace MWRender
             new osg::Uniform("screenRes", osg::Vec2f{ static_cast<float>(sizeX), static_cast<float>(sizeY) }));
         stateset->addUniform(new osg::Uniform("alpha", 1.f));
         stateset->addUniform(new osg::Uniform("actorFade", 1.f));
+        stateset->addUniform(new osg::Uniform("effectFade", 0.f));
 
         osg::ref_ptr<osg::Texture2D> dummyTexture = new osg::Texture2D();
         dummyTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
@@ -290,24 +311,63 @@ namespace MWRender
         light->setConstantAttenuation(1.f);
         light->setLinearAttenuation(0.f);
         light->setQuadraticAttenuation(0.f);
-        lightManager->setSunlight(std::move(light));
+        mLightManager->setSunlight(light);
 
-        mRTTNode->addChild(lightManager);
+        mRTTNode->addChild(mLightManager);
 
         mNode = new osg::PositionAttitudeTransform;
-        lightManager->addChild(mNode);
-
+        mLightManager->addChild(mNode);
         mDrawOnceCallback = new DrawOnceCallback(mRTTNode->mGroup);
         mRTTNode->addUpdateCallback(mDrawOnceCallback);
 
         mParent->addChild(mRTTNode);
+        mRendering->addPreview(*this);
 
         mCharacter.mCell = nullptr;
     }
 
     CharacterPreview::~CharacterPreview()
     {
+        mRendering->removePreview(*this);
         mParent->removeChild(mRTTNode);
+    }
+
+    void CharacterPreview::refreshRenderer()
+    {
+        mRTTNode->refreshRenderer();
+        redraw();
+    }
+
+    void CharacterPreview::setScene(GpuScene* scene)
+    {
+        if (mScene == scene)
+            return;
+        if (mAnimation != nullptr)
+            mAnimation->setGpuScene(nullptr);
+        if (mScene != nullptr)
+        {
+            mScene->releaseRoot(*mRoot);
+            mRoot->removeChild(mNode);
+            mLightManager->removeChild(mRoot);
+            mRoot = nullptr;
+        }
+        else
+            mLightManager->removeChild(mNode);
+        mScene = scene;
+        if (scene != nullptr)
+        {
+            mLightManager->configureBackend(true, Settings::shaders().mClusteredLighting);
+            mRoot = scene->addRoot(mLightManager);
+            mLightManager->addChild(mRoot);
+            mRoot->addChild(mNode);
+            if (mAnimation != nullptr)
+                mAnimation->setGpuScene(scene, scene->rootOf(*mRoot));
+        }
+        else
+        {
+            mLightManager->configureBackend(false, false);
+            mLightManager->addChild(mNode);
+        }
     }
 
     int CharacterPreview::getTextureWidth() const
@@ -343,6 +403,8 @@ namespace MWRender
 
         mAnimation = std::make_unique<NpcAnimation>(mCharacter, mNode, mResourceSystem, true,
             (renderHeadOnly() ? NpcAnimation::VM_HeadOnly : NpcAnimation::VM_Normal));
+        if (mScene != nullptr)
+            mAnimation->setGpuScene(mScene, mScene->rootOf(*mRoot));
 
         onSetup();
 

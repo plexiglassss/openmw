@@ -2,6 +2,8 @@
 #define MWINPUT_ACTIONMANAGER_H
 
 #include <functional>
+#include <string>
+#include <vector>
 
 namespace MWInput
 {
@@ -21,6 +23,8 @@ namespace MWInput
         void toggleMainMenu();
         void toggleConsole();
         void screenshot();
+
+        void capture(bool trace);
         void activate();
         void rest();
         void quickLoad();
@@ -40,6 +44,7 @@ namespace MWInput
         std::function<void()> mTakeScreenshot;
 
         float mTimeIdle;
+        std::vector<std::string> mCaptures;
     };
 }
 #endif

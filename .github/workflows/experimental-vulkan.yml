@@ -1,0 +1,94 @@
+name: Experimental Clockwork Vulkan and OpenGL control
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/vulkan-clockwork-20261130]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  CumulativePreservation:
+    # Run the inherited Windows, GL and integration gates unchanged. The two
+    # general native test binaries alone do not replace their execution modes.
+    uses: ./.github/workflows/push.yml
+
+  VulkanExperimental:
+    uses: ./.github/workflows/windows.yml
+    with:
+      image: "2022"
+      msvc: "2022"
+      build-type: Release
+      package: false
+      release: false
+      vulkan: true
+
+  VulkanRuntime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      SDL_VIDEODRIVER: x11
+      OPENMW_TEST_FRAME_WINDOW: "1"
+      OPENMW_TEST_SWAPCHAIN_WINDOW: "1"
+      LP_NUM_THREADS: "2"
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Install native Vulkan and virtual display dependencies
+        run: |
+          sudo bash CI/install_debian_deps.sh gcc openmw-deps openmw-deps-dynamic openmw-deps-static openmw-vulkan
+          sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev
+          sudo bash CI/install_vulkan_validation.sh
+
+      - name: Configure the preserved host with native Vulkan
+        run: >
+          cmake -S . -B build-vulkan -G Ninja
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DOPENMW_USE_VULKAN=ON -DUSE_LUAJIT=ON
+          -DOPENMW_USE_SYSTEM_GLSLANG=OFF -DOPENMW_USE_SYSTEM_VULKAN_HEADERS=OFF
+          -DOPENMW_USE_SYSTEM_VMA=OFF -DOPENMW_USE_SYSTEM_MYGUI=OFF
+          -DOPENMW_USE_SYSTEM_OSG=OFF -DOSG_STATIC=ON
+          -DOPENMW_USE_SYSTEM_BULLET=OFF -DOPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF
+          -DBUILD_COMPONENTS_TESTS=ON -DBUILD_OPENMW_TESTS=ON
+          -DBUILD_OPENCS_TESTS=OFF -DBUILD_OPENCS=OFF -DBUILD_LAUNCHER=OFF
+          -DBUILD_WIZARD=OFF -DBUILD_BENCHMARKS=OFF
+          -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF
+          -DBUILD_NIFTEST=OFF -DBUILD_BULLETOBJECTTOOL=OFF
+
+      - name: Build engine and both native suites
+        run: cmake --build build-vulkan --target openmw components-tests openmw-tests --parallel 2
+
+      - name: Record the actual Vulkan driver and validation layer
+        run: |
+          icd="$(python3 CI/vulkan_ci.py)"
+          echo "OPENMW_TEST_ICD=$icd" >> "$GITHUB_ENV"
+          xvfb-run -a -s '-screen 0 1280x720x24' env VK_DRIVER_FILES="$icd" vulkaninfo --summary > build-vulkan/vulkan-environment.txt
+          dpkg-query -W -f='${Package}\t${Version}\n' mesa-vulkan-drivers libvulkan1 vulkan-validationlayers >> build-vulkan/vulkan-environment.txt
+
+      - name: Execute native Vulkan, shader, window and preserved host tests
+        run: >
+          xvfb-run -a -s '-screen 0 1280x720x24'
+          python3 CI/run_vulkan_tests.py
+          --components build-vulkan/components-tests --openmw build-vulkan/openmw-tests
+          --shaders files/shaders --output build-vulkan/vulkan-tests
+          --cache '${{ github.workspace }}/.cache/vulkan' --entry 'vulkan 1.3' --icd "$OPENMW_TEST_ICD"
+          --all --shards 2 --timeout 3600
+
+      - name: Require executed Vulkan preservation tests without skips
+        if: always()
+        run: python3 CI/check_vulkan_preservation.py --input build-vulkan/vulkan-tests
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: clockwork-vulkan-runtime-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            build-vulkan/vulkan-tests/
+            build-vulkan/vulkan-environment.txt
+            build-vulkan/CMakeCache.txt
+            build-vulkan/compile_commands.json
+            build-vulkan/CMakeFiles/CMakeConfigureLog.yaml

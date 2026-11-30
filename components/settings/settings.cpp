@@ -4,6 +4,7 @@
 
 #include <charconv>
 #include <filesystem>
+#include <optional>
 #include <sstream>
 #include <system_error>
 
@@ -106,6 +107,20 @@ namespace Settings
         }
     }
 
+    void migrateSettings(CategorySettingValueMap& settings)
+    {
+        for (const char* name : { "rainbow", "lightning strength", "surface weather", "surface drying time",
+                 "puddle reflections", "cloud shadows" })
+        {
+            const auto old = settings.find({ "Shaders", name });
+            if (old == settings.end())
+                continue;
+            const char* category = std::string_view(name) == "cloud shadows" ? "Shadows" : "Weather";
+            settings.try_emplace({ category, name }, std::move(old->second));
+            settings.erase(old);
+        }
+    }
+
     CategorySettingValueMap Manager::mDefaultSettings = CategorySettingValueMap();
     CategorySettingValueMap Manager::mUserSettings = CategorySettingValueMap();
     CategorySettingVector Manager::mChangedSettings = CategorySettingVector();
@@ -157,7 +172,14 @@ namespace Settings
         {
             const auto additionalDefaults = paths[i] / userSettingsFile;
             if (std::filesystem::exists(additionalDefaults))
-                parser.loadSettingsFile(additionalDefaults, mDefaultSettings, false, true);
+            {
+                CategorySettingValueMap layer;
+                parser.loadSettingsFile(additionalDefaults, layer, false, true);
+                if (!loadEditorSettings)
+                    migrateSettings(layer);
+                for (auto& [key, value] : layer)
+                    mDefaultSettings.insert_or_assign(key, std::move(value));
+            }
         }
 
         if (!loadEditorSettings)
@@ -170,7 +192,10 @@ namespace Settings
             parser.loadSettingsFile(settingspath, mUserSettings, false, false);
 
         if (!loadEditorSettings)
+        {
+            migrateSettings(mUserSettings);
             Settings::StaticValues::init();
+        }
 
         for (const auto& [key, value] : originalDefaultSettings)
             if (!sInitialized.contains(key))
@@ -493,6 +518,11 @@ namespace Settings
         setInt(setting, category, static_cast<int>(value));
     }
 
+    void Manager::set(std::string_view setting, std::string_view category, RendererEntry value)
+    {
+        setString(setting, category, std::string(rendererEntryName(value)));
+    }
+
     void Manager::recordInit(std::string_view setting, std::string_view category)
     {
         sInitialized.emplace(category, setting);
@@ -514,6 +544,54 @@ namespace Settings
             return GyroscopeAxis::MinusZ;
 
         throw std::runtime_error("Invalid gyroscope axis: " + std::string(value));
+    }
+
+    namespace
+    {
+        std::optional<RendererEntry> findRendererEntry(std::string_view value)
+        {
+            if (Misc::StringUtils::ciEqual(value, "opengl"))
+                return RendererEntry::OpenGL;
+            if (Misc::StringUtils::ciEqual(value, "vulkan 1.4"))
+                return RendererEntry::Vulkan14;
+            if (Misc::StringUtils::ciEqual(value, "vulkan 1.3"))
+                return RendererEntry::Vulkan13;
+            if (Misc::StringUtils::ciEqual(value, "vulkan 1.2"))
+                return RendererEntry::Vulkan12;
+            return std::nullopt;
+        }
+    }
+
+    RendererEntry parseRendererEntry(std::string_view value)
+    {
+        if (const std::optional<RendererEntry> entry = findRendererEntry(value))
+            return *entry;
+
+        throw std::invalid_argument("Invalid renderer entry: " + std::string(value));
+    }
+
+    RendererEntry readRendererEntry(std::string_view value)
+    {
+        if (const std::optional<RendererEntry> entry = findRendererEntry(value))
+            return *entry;
+        Log(Debug::Warning) << "Unknown renderer entry: " << value << ", using opengl";
+        return RendererEntry::OpenGL;
+    }
+
+    std::string_view rendererEntryName(RendererEntry value)
+    {
+        switch (value)
+        {
+            case RendererEntry::Vulkan14:
+                return "vulkan 1.4";
+            case RendererEntry::Vulkan13:
+                return "vulkan 1.3";
+            case RendererEntry::Vulkan12:
+                return "vulkan 1.2";
+            case RendererEntry::OpenGL:
+                break;
+        }
+        return "opengl";
     }
 
     NavMeshRenderMode parseNavMeshRenderMode(std::string_view value)

@@ -83,6 +83,8 @@ namespace Gui
     public:
         MyGUI::IntSize getRequestedSize() override;
         void setCaption(const MyGUI::UString& value) override;
+        // Left edge of the drawn frame, in widget coordinates.
+        int getFrameLeft() const;
 
     protected:
         void setPropertyOverride(std::string_view key, std::string_view value) override;

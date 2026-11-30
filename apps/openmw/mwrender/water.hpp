@@ -11,6 +11,8 @@
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include "gpuscenematerial.hpp"
+
 namespace osg
 {
     class Group;
@@ -46,6 +48,7 @@ namespace MWRender
 {
 
     class Reflection;
+    class GpuScene;
     class RippleSimulation;
     class RainSettingsUpdater;
     class Ripples;
@@ -60,6 +63,7 @@ namespace MWRender
         osg::ref_ptr<osg::PositionAttitudeTransform> mWaterNode;
         osg::ref_ptr<osg::Geometry> mWaterGeom;
         Resource::ResourceSystem* mResourceSystem;
+        GpuScene* mGpuScene;
         osg::ref_ptr<osgUtil::IncrementalCompileOperation> mIncrementalCompileOperation;
 
         std::unique_ptr<RippleSimulation> mSimulation;
@@ -83,18 +87,21 @@ namespace MWRender
 
         void createShaderWaterStateSet(osg::Node* node);
 
-        void updateWaterMaterial();
-
     public:
         Water(osg::Group* parent, osg::Group* sceneRoot, Resource::ResourceSystem* resourceSystem,
-            osgUtil::IncrementalCompileOperation* ico);
+            osgUtil::IncrementalCompileOperation* ico, GpuScene* gpuScene);
         ~Water();
 
         void setCullCallback(osg::Callback* callback);
 
         void listAssetsToPreload(std::vector<VFS::Path::Normalized>& textures);
 
+        std::vector<MaterialRecipe> collectMaterials(
+            Shader::MaterialMode mode, const std::vector<const osg::StateSet*>& inherited = {}) const;
+
         void setEnabled(bool enabled);
+
+        void setGpuScene(GpuScene* scene);
 
         bool toggle();
 
@@ -125,6 +132,8 @@ namespace MWRender
         osg::Drawable* getDrawable() const;
 
         void processChangedSettings(const Settings::CategorySettingVector& settings);
+
+        void updateWaterMaterial();
 
         void showWorld(bool show);
     };

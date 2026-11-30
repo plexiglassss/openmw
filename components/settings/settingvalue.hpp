@@ -3,6 +3,7 @@
 
 #include "gyroscopeaxis.hpp"
 #include "navmeshrendermode.hpp"
+#include "rendererentry.hpp"
 #include "sanitizer.hpp"
 #include "settings.hpp"
 
@@ -42,6 +43,7 @@ namespace Settings
         HrtfMode,
         WindowMode,
         VSyncMode,
+        RendererEntry,
         NormalizedPath,
     };
 
@@ -169,6 +171,12 @@ namespace Settings
     }
 
     template <>
+    inline constexpr SettingValueType getSettingValueType<RendererEntry>()
+    {
+        return SettingValueType::RendererEntry;
+    }
+
+    template <>
     inline constexpr SettingValueType getSettingValueType<VFS::Path::Normalized>()
     {
         return SettingValueType::NormalizedPath;
@@ -218,6 +226,8 @@ namespace Settings
                 return "window mode";
             case SettingValueType::VSyncMode:
                 return "vsync mode";
+            case SettingValueType::RendererEntry:
+                return "renderer entry";
             case SettingValueType::NormalizedPath:
                 return "normalized path";
         }

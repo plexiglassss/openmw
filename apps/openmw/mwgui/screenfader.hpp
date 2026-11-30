@@ -50,6 +50,8 @@ namespace MWGui
 
         void setFactor(float factor);
         void setRepeat(bool repeat);
+        /// Holds the fade while frames show no scene.
+        void setPaused(bool paused) { mPaused = paused; }
 
         void queue(float time, float targetAlpha, float delay);
         bool isEmpty();
@@ -66,6 +68,7 @@ namespace MWGui
         float mFactor;
 
         bool mRepeat; // repeat queued operations without removing them
+        bool mPaused = false;
         std::deque<FadeOp::Ptr> mQueue;
     };
 }

@@ -64,6 +64,8 @@ namespace SceneUtil
             discarded.swap(mQueue);
             maintenance.swap(mMaintenance);
             mCondition.notify_all();
+            if (mOutstanding == 0)
+                mIdleCondition.notify_all();
         }
         // Abort, destruct and notify outside the queue lock. Destructors may
         // touch other queues, and owners must not wait forever for dropped work.
@@ -72,10 +74,17 @@ namespace SceneUtil
             {
                 item->abort();
                 item->signalDone();
+                finishWorkItem();
             }
         discarded.clear();
         maintenance.clear();
         mThreads.clear();
+    }
+
+    void WorkQueue::waitIdle()
+    {
+        std::unique_lock<std::mutex> lock(mMutex);
+        mIdleCondition.wait(lock, [this] { return mOutstanding == 0; });
     }
 
     void WorkQueue::addWorkItem(std::shared_ptr<WorkItem> item, bool front)
@@ -106,6 +115,7 @@ namespace SceneUtil
                 }
                 else
                     queue.push_back(std::move(item));
+                ++mOutstanding;
                 mCondition.notify_one();
                 return;
             }
@@ -166,6 +176,7 @@ namespace SceneUtil
         if (!removed)
             return false;
         removed->signalDone();
+        finishWorkItem();
         return true;
     }
 
@@ -207,6 +218,14 @@ namespace SceneUtil
             mThreads.begin(), mThreads.end(), 0u, [](auto r, const auto& t) { return r + t->isActive(); });
     }
 
+    void WorkQueue::finishWorkItem()
+    {
+        const std::lock_guard lock(mMutex);
+        --mOutstanding;
+        if (mOutstanding == 0)
+            mIdleCondition.notify_all();
+    }
+
     WorkThread::WorkThread(WorkQueue& workQueue)
         : mWorkQueue(&workQueue)
         , mActive(false)
@@ -232,6 +251,7 @@ namespace SceneUtil
             else
                 mWorkQueue->continueWorkItem(std::move(item));
             mActive = false;
+            mWorkQueue->finishWorkItem();
         }
     }
 

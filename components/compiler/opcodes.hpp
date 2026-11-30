@@ -222,6 +222,7 @@ namespace Compiler
         const int opcodeToggleCollisionDebug = 0x2000132;
         const int opcodeToggleCollisionBoxes = 0x20001ac;
         const int opcodeToggleWireframe = 0x200013b;
+        const int opcodeToggleWireframeDepth = 0x2000328;
         const int opcodeFadeIn = 0x200013c;
         const int opcodeFadeOut = 0x200013d;
         const int opcodeFadeTo = 0x200013e;
@@ -330,6 +331,9 @@ namespace Compiler
         const int opcodeHelp = 0x2000320;
         const int opcodeReloadLua = 0x2000321;
         const int opcodeTestModels = 0x2000325;
+        const int opcodeSnapshot = 0x20031;
+        const int opcodeTrace = 0x20032;
+        const int opcodeCaptureStatus = 0x2000327;
     }
 
     namespace Sky

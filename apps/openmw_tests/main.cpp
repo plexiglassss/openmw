@@ -4,6 +4,10 @@
 #include <components/settings/values.hpp>
 #include <components/testing/util.hpp>
 
+#ifdef OPENMW_USE_VULKAN
+#include <apps/openmw/mwrender/clockwork/frame/pipelinetable.hpp>
+#endif
+
 #include <gtest/gtest.h>
 
 #include <filesystem>
@@ -23,6 +27,11 @@ int main(int argc, char* argv[])
     Settings::Manager::mUserSettings = Settings::Manager::mDefaultSettings;
 
     Settings::StaticValues::init();
+
+#ifdef OPENMW_USE_VULKAN
+    // Parallel test shards starve idle priority workers.
+    MWRender::Clockwork::PipelineTable::setIdlePool(false);
+#endif
 
     testing::InitGoogleTest(&argc, argv);
 

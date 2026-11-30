@@ -1,11 +1,32 @@
-#version 120
+#version @glslVersion
+#if __VERSION__ >= 450
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
+#include "lib/core/profile_fragment.glsl"
 
-uniform sampler2D diffuseMap;
+#if __VERSION__ >= 450
+#include "lib/core/gamma.glsl"
+// A batch is one slot and the window ramp.
+layout(set = 1, binding = 0) uniform sampler2D guiTextures[];
+layout(push_constant) uniform GuiParams
+{
+    uint guiSlot;
+    float guiGamma;
+    float guiContrast;
+};
+#else
+osg_Sampler2D(diffuseMap, @diffuseMapUnit)
+#endif
 
-varying vec2 diffuseMapUV;
-varying vec4 passColor;
+osg_Varying(vec2, diffuseMapUV)
+osg_Varying(vec4, passColor)
 
 void main()
 {
-    gl_FragData[0] = texture2D(diffuseMap, diffuseMapUV) * passColor;
+#if __VERSION__ >= 450
+    vec4 color = texture(guiTextures[guiSlot], diffuseMapUV) * passColor;
+    osg_FragColor = vec4(applyGamma(color.rgb, guiGamma, guiContrast), color.a);
+#else
+    osg_FragColor = texture2D(diffuseMap, diffuseMapUV) * passColor;
+#endif
 }

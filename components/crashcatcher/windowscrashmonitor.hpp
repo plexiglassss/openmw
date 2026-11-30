@@ -4,6 +4,7 @@
 #include <components/misc/windows.hpp>
 
 #include <atomic>
+#include <filesystem>
 #include <unordered_map>
 
 namespace Crash
@@ -52,6 +53,9 @@ namespace Crash
         void shmUnlock();
 
         void handleCrash(bool isFreeze);
+
+        /// Writes the app's crash arena beside the dump.
+        void copyArena(std::filesystem::path path);
 
         void showFreezeMessageBox();
 

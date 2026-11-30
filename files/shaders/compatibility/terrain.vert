@@ -1,50 +1,95 @@
-#version 120
+#version @glslVersion
 
 #if @useGPUShader4
     #extension GL_EXT_gpu_shader4: require
 #endif
+#include "lib/core/profile_vertex.glsl"
 
 #include "lib/core/vertex.h.glsl"
-varying vec2 uv;
-varying float euclideanDepth;
-varying float linearDepth;
+#include "lib/core/instance.h.glsl"
+#if __VERSION__ >= 450
+#include "lib/core/scene.glsl"
+#include "lib/core/terrainmorph.glsl"
+#endif
 
-#define PER_PIXEL_LIGHTING (@normalMap || @specularMap || @forcePPL)
+osg_Varying(vec2, uv)
+#if __VERSION__ >= 450 && @gpuInstanced && @gpuMaterial && @forcePPL && @surfaceWeather && @blendMap && !@normalMap && !@specularMap && !@parallax
+osg_VaryingFlat(uvec2, terrainPair)
+#endif
+osg_Varying(float, euclideanDepth)
+osg_Varying(float, linearDepth)
 
-#if !PER_PIXEL_LIGHTING
-centroid varying vec3 shadedLighting;
-centroid varying vec3 shadedSpecular;
-centroid varying vec3 passLighting;
-centroid varying vec3 passSpecular;
+#if !@forcePPL
+osg_VaryingCentroid(vec3, shadedLighting)
+osg_VaryingCentroid(vec3, shadedSpecular)
+osg_VaryingCentroid(vec3, passLighting)
+osg_VaryingCentroid(vec3, passSpecular)
+#if __VERSION__ >= 450
+#if @surfaceWeather
+osg_VaryingCentroid(vec3, shadedSnow)
+osg_VaryingCentroid(vec3, passSnow)
+#if @ambientOcclusion
+osg_VaryingCentroid(vec3, snowAmbient)
+#endif
+#endif
+#if @ambientOcclusion
+osg_VaryingCentroid(vec3, passAmbient)
+#endif
+#endif
 #include "lib/light/clamp.glsl"
 #endif
 
-varying vec3 passViewPos;
-varying vec3 passNormal;
+osg_Varying(vec3, passViewPos)
+osg_Varying(vec3, passNormal)
 
 #include "lib/material/vertexcolors.glsl"
+#if __VERSION__ >= 450
+#define SHADOW_REGION_FROM_VIEW
+#endif
 #include "shadows_vertex.glsl"
 #include "compatibility/normals.glsl"
 
 #include "lib/view/depth.glsl"
+#if __VERSION__ >= 450
+#include "lib/light/weather.glsl"
+#endif
 
-centroid varying vec4 passColor;
+osg_VaryingCentroid(vec4, passColor)
+
+#if __VERSION__ >= 450
+// The depth prepass needs the position alone.
+invariant gl_Position;
+#endif
 
 void main(void)
 {
+#if __VERSION__ >= 450
+    mat4 world = instanceWorld();
+    float blend = terrainMorph(world);
+    vec4 vertex = world * terrainMorphVertex(blend);
+    vec2 coarse = osg_MultiTexCoord7.zw;
+    vec3 coarseNormal = vec3(coarse, sqrt(max(0.0, 1.0 - dot(coarse, coarse))));
+    passNormal = instanceNormal() * normalize(mix(osg_Normal.xyz, coarseNormal, blend));
+#else
+    vec4 vertex = instanceWorld() * osg_Vertex;
+    passNormal = instanceNormal() * osg_Normal.xyz;
+#endif
     Material material = getMaterial();
+    gl_Position = modelToClip(vertex);
 
-    gl_Position = modelToClip(gl_Vertex);
-
-    vec4 viewPos = modelToView(gl_Vertex);
-    gl_ClipVertex = viewPos;
+    vec4 viewPos = modelToView(vertex);
+    osg_ClipVertex(viewPos);
+#if __VERSION__ >= 450 && @depthOnly && !@depthAlpha
+    // The prepass derives the slot surface from it.
+    passViewPos = viewPos.xyz;
+    return;
+#endif
     euclideanDepth = length(viewPos.xyz);
     linearDepth = getLinearDepth(gl_Position.z, viewPos.z);
 
-    passColor = gl_Color;
-    passNormal = gl_Normal.xyz;
+    passColor = osg_Color;
     passViewPos = viewPos.xyz;
-    normalToViewMatrix = gl_NormalMatrix;
+    normalToViewMatrix = osg_NormalMatrix;
 
 #if @normalMap
     mat3 tbnMatrix = generateTangentSpace(vec4(1.0, 0.0, 0.0, 1.0), passNormal);
@@ -52,11 +97,11 @@ void main(void)
     normalToViewMatrix *= tbnMatrix;
 #endif
 
-#if !PER_PIXEL_LIGHTING || @shadows_enabled
-    vec3 viewNormal = normalize(gl_NormalMatrix * passNormal);
+#if !@forcePPL || @shadows_enabled
+    vec3 viewNormal = normalize(osg_NormalMatrix * passNormal);
 #endif
 
-#if !PER_PIXEL_LIGHTING
+#if !@forcePPL
     float shininess = max(1e-4, material.shininess);
     vec3 viewDir = passViewPos / euclideanDepth;
     vec3 diffuseColor = getDiffuseColor(material, passColor).rgb;
@@ -66,16 +111,44 @@ void main(void)
 
     vec3 sunDiffuse, sunAmbient, sunSpecular, pointDiffuse, pointAmbient, pointSpecular;
     directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, sunSpecular);
+#if __VERSION__ >= 450 && (@skyLight || @skyVisibility)
+    sunAmbient *= weatherAmbient(passViewPos, viewNormal, false);
+#endif
     pointLighting(clipToScreen(gl_Position), viewDir, passViewPos, viewNormal, shininess, pointDiffuse, pointAmbient, pointSpecular);
+#if __VERSION__ >= 450
+    // Negative lights take ambient light only, keeping its hue.
+    float left = ambientLeft(pointAmbient + sunAmbient);
+    pointAmbient *= left;
+    sunAmbient *= left;
+#endif
     shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor;
     shadedSpecular = specularColor * pointSpecular;
     passLighting = shadedLighting + diffuseColor * sunDiffuse;
     passSpecular = shadedSpecular + specularColor * sunSpecular;
+#if __VERSION__ >= 450
+#if @surfaceWeather
+    vec3 snowDiffuse = getDiffuseColor(material, vec4(1.0)).rgb;
+    vec3 snowFill = getAmbientColor(material, vec4(1.0)).rgb * (pointAmbient + sunAmbient);
+    shadedSnow = snowDiffuse * pointDiffuse + snowFill + emissionColor;
+    passSnow = shadedSnow + snowDiffuse * sunDiffuse;
+    clampLighting(shadedSnow);
+    clampLighting(passSnow);
+#if @ambientOcclusion
+    snowAmbient = snowFill;
+#endif
+#endif
+#if @ambientOcclusion
+    passAmbient = ambientColor * (pointAmbient + sunAmbient);
+#endif
+#endif
     clampLighting(shadedLighting);
     clampLighting(passLighting);
 #endif
 
-    uv = gl_MultiTexCoord0.xy;
+    uv = osg_MultiTexCoord0.xy;
+#if __VERSION__ >= 450 && @gpuInstanced && @gpuMaterial && @forcePPL && @surfaceWeather && @blendMap && !@normalMap && !@specularMap && !@parallax
+    terrainPair = instanceTerrainPair();
+#endif
 
 #if (@shadows_enabled)
     setupShadowCoords(viewPos, viewNormal);

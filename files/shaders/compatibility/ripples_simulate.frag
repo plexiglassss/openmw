@@ -1,6 +1,7 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
-uniform sampler2D imageIn;
+osg_Sampler2D(imageIn, @imageInUnit)
 
 #include "lib/water/ripples.glsl"
 
@@ -29,5 +30,5 @@ void main()
 
     vec4 color = texture2D(imageIn, uv);
 
-    gl_FragColor = applySprings(color, n, n2);
+    osg_FragColor = applySprings(color, n, n2);
 }

@@ -1,0 +1,84 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+#include "lib/core/drawbuffers.glsl"
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer Words { uint values[]; };
+struct StreamTask
+{
+    uint first;
+    uint count;
+    uint counts;
+    uint indices;
+    uint references;
+    uint command;
+};
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer Tasks { StreamTask values[]; };
+layout(push_constant) uniform StreamParams
+{
+    Commands commands;
+    Words visible;
+    Words indices;
+    Words vertices;
+    Tasks tasks;
+    Words outputWords;
+};
+
+shared uvec2 sums[2][256];
+
+void main()
+{
+    StreamTask task = tasks.values[gl_WorkGroupID.x];
+    uint lane = gl_LocalInvocationID.x;
+    uint run = (task.count + 255u) / 256u;
+    uint first = min(lane * run, task.count);
+    uint last = min(first + run, task.count);
+    uvec2 own = uvec2(0u);
+    for (uint item = first; item < last; ++item)
+    {
+        Command command = commands.values[task.first + item];
+        if (command.instanceCount != 0u)
+            own += uvec2(command.count, vertices.values[task.counts + item]);
+    }
+    uvec2 total = own;
+    uint side = 0u;
+    sums[side][lane] = total;
+    barrier();
+    for (uint stride = 1u; stride < 256u; stride <<= 1u)
+    {
+        if (lane >= stride)
+            total += sums[side][lane - stride];
+        side ^= 1u;
+        sums[side][lane] = total;
+        barrier();
+    }
+    uvec2 target = total - own;
+    for (uint item = first; item < last; ++item)
+    {
+        Command command = commands.values[task.first + item];
+        if (command.instanceCount == 0u)
+            continue;
+        uint count = vertices.values[task.counts + item];
+        uint instance = visible.values[command.baseInstance];
+        for (uint vertex = 0u; vertex < count; ++vertex)
+        {
+            uint word = task.references / 4u + (target.y + vertex) * 2u;
+            outputWords.values[word] = uint(command.baseVertex) + vertex;
+            outputWords.values[word + 1u] = instance;
+        }
+        for (uint index = 0u; index < command.count; ++index)
+            outputWords.values[task.indices / 4u + target.x + index]
+                = target.y + indices.values[command.firstIndex + index];
+        target += uvec2(command.count, count);
+    }
+    if (lane == 255u)
+    {
+        uint word = task.command / 4u;
+        outputWords.values[word] = total.x;
+        outputWords.values[word + 1u] = 1u;
+        outputWords.values[word + 2u] = task.indices / 4u;
+        outputWords.values[word + 3u] = 0u;
+        outputWords.values[word + 4u] = 0u;
+    }
+}

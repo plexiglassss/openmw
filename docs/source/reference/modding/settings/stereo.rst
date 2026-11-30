@@ -8,6 +8,7 @@ Stereo Settings
    :default: false
 
    Enable/disable stereo view. This setting is ignored in VR.
+   The Vulkan entries render one view and log a warning when this is true.
 
 .. omw-setting::
    :title: multiview

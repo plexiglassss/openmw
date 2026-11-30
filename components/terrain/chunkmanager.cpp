@@ -6,6 +6,11 @@
 
 #include <osg/KdTree>
 
+#include <cmath>
+#include <utility>
+
+#include <osg/Group>
+#include <osg/Image>
 #include <osg/Texture2D>
 
 #include <osgUtil/IncrementalCompileOperation>
@@ -19,12 +24,52 @@
 
 #include "compositemaprenderer.hpp"
 #include "material.hpp"
+#include "morph.hpp"
 #include "storage.hpp"
 #include "terraindrawable.hpp"
 #include "texturemanager.hpp"
 
 namespace Terrain
 {
+
+    const TerrainDrawable* findTerrainDrawable(const osg::Node* node)
+    {
+        // A retry still building has no child.
+        while (node != nullptr && node->asGroup() != nullptr)
+        {
+            const osg::Group* group = node->asGroup();
+            node = group->getNumChildren() != 0 ? group->getChild(0) : nullptr;
+        }
+        return dynamic_cast<const TerrainDrawable*>(node);
+    }
+
+    namespace
+    {
+        /// Coarse height, switch distance and coarse normal xy.
+        osg::ref_ptr<osg::Vec4Array> morphTargets(
+            const osg::Geometry& geometry, unsigned int verts, unsigned int lodFlags, float switchDistance)
+        {
+            const auto& positions = static_cast<const osg::Vec3Array&>(*geometry.getVertexArray());
+            const auto& normals = static_cast<const osg::Vec3Array&>(*geometry.getNormalArray());
+            std::vector<float> heights(positions.size());
+            std::vector<float> normalX(normals.size());
+            std::vector<float> normalY(normals.size());
+            for (std::size_t i = 0; i < positions.size(); ++i)
+            {
+                heights[i] = positions[i].z();
+                normalX[i] = normals[i].x();
+                normalY[i] = normals[i].y();
+            }
+            const std::vector<osg::Vec2f> height = Morph::targets(heights, verts, lodFlags);
+            const std::vector<osg::Vec2f> x = Morph::targets(normalX, verts, lodFlags);
+            const std::vector<osg::Vec2f> y = Morph::targets(normalY, verts, lodFlags);
+            osg::ref_ptr<osg::Vec4Array> out = new osg::Vec4Array(osg::Array::BIND_PER_VERTEX);
+            out->reserve(height.size());
+            for (std::size_t i = 0; i < height.size(); ++i)
+                out->push_back({ height[i].x(), switchDistance * height[i].y(), x[i].x(), y[i].x() });
+            return out;
+        }
+    }
 
     struct UpdateTextureFilteringFunctor
     {
@@ -36,7 +81,9 @@ namespace Terrain
 
         void operator()(ChunkKey, osg::Object* obj)
         {
-            TerrainDrawable* drawable = static_cast<TerrainDrawable*>(obj);
+            const TerrainDrawable* drawable = findTerrainDrawable(static_cast<osg::Node*>(obj));
+            if (drawable == nullptr)
+                return;
             const CompositeMap* composite = drawable->getCompositeMap().get();
             if (composite && composite->mTexture)
                 mSceneManager->applyFilterSettings(composite->mTexture);
@@ -66,6 +113,42 @@ namespace Terrain
         mMultiPassRoot->setAttributeAndModes(material, osg::StateAttribute::ON);
     }
 
+    std::vector<osg::ref_ptr<osg::StateSet>> ChunkManager::getMaterialStates() const
+    {
+        osg::ref_ptr<osg::Texture2D> diffuse = new osg::Texture2D;
+        const auto normal = [](GLenum format) {
+            osg::ref_ptr<osg::Image> image = new osg::Image;
+            image->setPixelFormat(format);
+            return osg::ref_ptr<osg::Texture2D>(new osg::Texture2D(image));
+        };
+        const osg::ref_ptr<osg::Texture2D> rgba = normal(GL_RGBA);
+        const osg::ref_ptr<osg::Texture2D> rg = normal(GL_RG);
+        std::vector<osg::ref_ptr<osg::StateSet>> result;
+        const auto append = [&](const TextureLayer& layer, const DetailFade& fade, bool blend) {
+            const std::vector<TextureLayer> layers(blend ? 2 : 1, layer);
+            const std::vector<osg::ref_ptr<osg::Texture2D>> blends(blend ? 2 : 0, diffuse);
+            auto states = ::Terrain::createPasses(
+                mSceneManager, layers, blends, 1, 1.f, false, ESM::isEsm4Ext(mWorldspace), fade);
+            for (std::size_t i = 0; i < states.size(); ++i)
+            {
+                osg::ref_ptr<osg::StateSet> state = new osg::StateSet(*mMultiPassRoot, osg::CopyOp::SHALLOW_COPY);
+                state->merge(*states[i]);
+                state->setRenderBinDetails(static_cast<int>(i), "RenderBin");
+                result.push_back(std::move(state));
+            }
+        };
+        for (const bool specular : { false, true })
+            for (const auto& shape : { std::pair{ osg::ref_ptr<osg::Texture2D>{}, false }, std::pair{ rg, false },
+                     std::pair{ rgba, false }, std::pair{ rgba, true } })
+            {
+                const TextureLayer layer{ diffuse, shape.first, shape.second, specular };
+                append(layer, mDetailFade, false);
+                append(layer, mDetailFade, true);
+            }
+        append(TextureLayer{ diffuse, nullptr, false, false }, {}, false);
+        return result;
+    }
+
     osg::ref_ptr<osg::Node> ChunkManager::getChunk(float size, const osg::Vec2f& center, unsigned char lod,
         unsigned int lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile, const std::atomic_bool*)
     {
@@ -89,7 +172,7 @@ namespace Terrain
             const TerrainDrawable* templateGeometry = nullptr;
             if (pair.has_value() && templateKey == TemplateKey{
                     .mCenter = pair->first.mCenter, .mLod = pair->first.mLod, .mSize = pair->first.mSize })
-                templateGeometry = static_cast<const TerrainDrawable*>(pair->second.get());
+                templateGeometry = findTerrainDrawable(static_cast<const osg::Node*>(pair->second.get()));
             auto node = createChunk(size, center, lod, lodFlags, compile, templateGeometry);
             mCache->addEntryToObjectCache(key, node);
             return node;
@@ -239,7 +322,7 @@ namespace Terrain
         int tileCount = mStorage->getTextureTileCount(chunkSize, mWorldspace);
 
         return ::Terrain::createPasses(mSceneManager, layers, blendmapTextures, tileCount,
-            static_cast<float>(tileCount), forCompositeMap, ESM::isEsm4Ext(mWorldspace));
+            static_cast<float>(tileCount), forCompositeMap, ESM::isEsm4Ext(mWorldspace), mDetailFade);
     }
 
     osg::ref_ptr<osg::Node> ChunkManager::createChunk(float chunkSize, const osg::Vec2f& chunkCenter, unsigned char lod,
@@ -316,8 +399,6 @@ namespace Terrain
 
         geometry->setTexCoordArrayList(osg::Geometry::ArrayList(numUvSets, mBufferCache.getUVBuffer(numVerts)));
 
-        geometry->createClusterCullingCallback();
-
         geometry->setStateSet(mMultiPassRoot);
 
         if (templateGeometry)
@@ -357,6 +438,32 @@ namespace Terrain
         }
 
         geometry->setupWaterBoundingBox(-1, chunkSize * mStorage->getCellWorldSize(mWorldspace) / numVerts);
+
+        if (mGpuChunkFactory != nullptr)
+        {
+            const double cellWorldSize = mStorage->getCellWorldSize(mWorldspace);
+            const osg::Vec3d offset(chunkCenter.x() * cellWorldSize, chunkCenter.y() * cellWorldSize, 0.);
+            // Chunks of one vertex resolution morph alike.
+            const float morphSize = std::ldexp(1.f, static_cast<int>(lod) + mVertexLodMod);
+            geometry->setTexCoordArray(7,
+                morphTargets(*geometry, numVerts, lodFlags,
+                    Morph::switchDistance(morphSize, static_cast<float>(cellWorldSize), mLodFactor)),
+                osg::Array::BIND_PER_VERTEX);
+            if (osg::ref_ptr<osg::Node> gpu = mGpuChunkFactory->createTerrainChunk(*geometry, offset, chunkSize <= 1.f))
+            {
+                if (const std::shared_ptr<CompositeMap>& compositeMap = geometry->getCompositeMap())
+                    mCompositeMapRenderer->removeCompositeMap(compositeMap);
+                geometry->setNodeMask(mGpuProxyMask);
+                osg::ref_ptr<osg::Group> group = new osg::Group;
+                group->addChild(geometry);
+                group->addChild(gpu);
+                group->setNodeMask(mNodeMask);
+                return group;
+            }
+        }
+
+        // Only the classic draw reads the cluster cull data.
+        geometry->createClusterCullingCallback();
 
         if (!templateGeometry && compile && mSceneManager->getIncrementalCompileOperation())
         {

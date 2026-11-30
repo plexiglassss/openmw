@@ -53,6 +53,7 @@
 #include "../mwmechanics/spellcasting.hpp"
 
 #include "../mwrender/animation.hpp"
+#include "../mwrender/gpuscene.hpp"
 #include "../mwrender/renderingmanager.hpp"
 #include "../mwrender/util.hpp"
 #include "../mwrender/vismask.hpp"
@@ -311,14 +312,17 @@ namespace MWWorld
             projectileLight.setAmbient(osg::Vec4(1.0f, 1.0f, 1.0f, 1.0f));
             projectileLight.setDiffuse(lightDiffuseColor);
             projectileLight.setSpecular(osg::Vec4(0.0f, 0.0f, 0.0f, 0.0f));
+            // Vanilla: radius 66, linear falloff 0.1.
+            const float radius = Settings::game().mMagicProjectileLightRadius;
             projectileLight.setConstantAttenuation(0.f);
-            projectileLight.setLinearAttenuation(0.1f);
+            projectileLight.setLinearAttenuation(6.6f / radius);
             projectileLight.setQuadraticAttenuation(0.f);
             projectileLight.setPosition(osg::Vec4(pos, 1.0));
 
             SceneUtil::LightSource* projectileLightSource = new SceneUtil::LightSource;
             projectileLightSource->setNodeMask(MWRender::Mask_Lighting);
-            projectileLightSource->setRadius(66.f);
+            projectileLightSource->setRadius(radius);
+            projectileLightSource->setProjectile(true);
 
             state.mNode->addChild(projectileLightSource);
             projectileLightSource->setLight(projectileLight);
@@ -327,6 +331,9 @@ namespace MWWorld
         state.mNode->addCullCallback(new SceneUtil::LightListCallback);
 
         mParent->addChild(state.mNode);
+        // The Vulkan entries draw what the GPU scene captured.
+        if (MWRender::GpuScene* scene = mRendering->getGpuScene())
+            scene->capture(*state.mNode, MWRender::GpuProducer::Effect);
 
         state.mEffectAnimationTime = std::make_shared<MWRender::EffectAnimationTime>();
 

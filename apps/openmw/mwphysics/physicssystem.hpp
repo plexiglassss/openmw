@@ -13,6 +13,8 @@
 
 #include <osg/BoundingBox>
 #include <osg/Quat>
+#include <osg/Timer>
+#include <osg/Vec4f>
 
 #include <components/misc/framestats.hpp>
 #include <components/vfs/pathutil.hpp>
@@ -76,6 +78,8 @@ namespace MWPhysics
         ActorFrameData(Actor& actor, bool inert, bool waterCollision, float slowFall, float waterlevel, bool isPlayer);
         osg::Vec3f mPosition;
         osg::Vec3f mInertia;
+        osg::Vec4f mGroundPlane;
+        const unsigned int mGroundRevision;
         const btCollisionObject* mStandingOn;
         bool mIsOnGround;
         bool mIsOnSlope;

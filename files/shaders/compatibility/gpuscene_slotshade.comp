@@ -1,0 +1,196 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+// Slots evaluate as particle corners do: no derivatives.
+#define LOCAL_SHADOW_VERTEX
+// The surface word names the actor.
+bool slotActor = false;
+#define LOCAL_SLOT_ACTOR slotActor
+
+#include "lib/core/scene.glsl"
+#include "lib/core/passinputs.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/bindings.glsl"
+#include "lib/light/util.glsl"
+#if @localShadows && @shadows_enabled
+shared vec2 slotDisk[32];
+#define LOCAL_DISK slotDisk
+#endif
+#include "lib/light/localshadows.glsl"
+#include "lib/light/slotsurface.glsl"
+
+// The prepass's surface words; sample zero stands for the pixel.
+#if @multisample
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform usampler2DMS slotSurface;
+#else
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform usampler2D slotSurface;
+#endif
+// Six light keys with shares, then the owner depth.
+layout(set = 3, binding = 16, rgba32ui) uniform writeonly uimage2D slotShares;
+// Extended-reach darkening, with its cover in alpha.
+layout(set = 3, binding = 17, rgba16f) uniform writeonly image2D slotExtra;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer SlotOverflow
+{
+    uint overflow;
+};
+
+layout(push_constant) uniform SlotShadeParams
+{
+    mat4 inverseProjection;
+    /// Target size, then the surface size.
+    vec4 shape;
+    SlotOverflow counter;
+};
+
+#if @localShadows && @shadows_enabled
+// Pairs one texel keeps: 5-bit key, 11-bit share.
+const int sPairs = 6;
+const float sShareLevels = 2047.0;
+
+// Each slot's light, named by its lowest slot.
+shared uint slotKeys[sLocalSlots];
+
+// Rows run from the top under Vulkan.
+vec3 viewFrom(vec2 coord, float stored)
+{
+    vec2 uv = (coord + 0.5) / shape.zw;
+    vec4 clip = inverseProjection * vec4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, stored, 1.0);
+    return clip.xyz / clip.w;
+}
+
+/// The live slots' lit shares at one prepassed surface.
+void shade(ivec2 coord, uint live)
+{
+    // A coarse texel shades its block's centre pixel.
+    ivec2 full = min(ivec2((vec2(coord) + 0.5) * shape.zw / shape.xy), ivec2(shape.zw) - 1);
+    uvec2 surface = texelFetch(slotSurface, full, 0).xy;
+    // Draws may read any texel: no pairs, its owner.
+    if (surface.x == 0u)
+    {
+        imageStore(slotShares, coord, uvec4(0u));
+        return;
+    }
+    vec3 viewPos = viewFrom(vec2(full), uintBitsToFloat(surface.x));
+    vec2 screenCoord = vec2(float(full.x) + 0.5, shape.w - float(full.y) - 0.5) * (screenRes / shape.zw);
+    live &= ~slotGridAt(getClusterTileIndex(screenRes, gridSize, near, screenCoord, viewPos.z));
+    if (live == 0u)
+    {
+        imageStore(slotShares, coord, uvec4(0u, 0u, 0u, surface.x));
+        return;
+    }
+    bool actor = (surface.y & sSurfaceActor) != 0u;
+    slotActor = actor;
+    bool foliage = (surface.y & sSurfaceFoliage) != 0u;
+    // A degenerate facet faces the eye.
+    vec3 facet = (surface.y & sSurfaceFacet) != 0u ? surfaceFacet(surface.y) : normalize(-viewPos);
+    vec3 worldPos = (osg_ViewMatrixInverse * vec4(viewPos, 1.0)).xyz;
+    vec3 normal = mat3(osg_ViewMatrixInverse) * facet;
+    for (int i = 0; i < clamp(localShadowCount, 0, sLocalSlots); ++i)
+    {
+        if ((live & (1u << uint(i))) == 0u)
+            continue;
+        localSlotLit[i] = 1.0;
+        if (LS_SLOT(i).weight.x == 0.0)
+            continue;
+        vec3 toLight = LS_SLOT(i).light.xyz - worldPos;
+        // A facet turned from the light takes no shadow.
+        if (!foliage && dot(normal, toLight) < 0.0)
+            continue;
+        // A leaf receives shadows on its side facing the light.
+        vec3 side = foliage && dot(normal, toLight) < 0.0 ? -normal : normal;
+        localSlotLit[i] = localSlotShadow(i, worldPos, side, LS_SLOT(i).light.xyz);
+    }
+    if (actor)
+        localSoftenSelf(live, worldPos);
+
+    // A light's share is its darkest live slot.
+    uint keys[sPairs];
+    float shares[sPairs];
+    int count = 0;
+    bool overflowed = false;
+    uint slots = live;
+    while (slots != 0u)
+    {
+        int i = findLSB(slots);
+        slots &= slots - 1u;
+        uint key = slotKeys[i];
+        float lit = localSlotLit[i];
+        int found = -1;
+        for (int pair = 0; pair < count; ++pair)
+        {
+            if (keys[pair] == key)
+                found = pair;
+        }
+        if (found >= 0)
+        {
+            shares[found] = min(shares[found], lit);
+            continue;
+        }
+        if (count < sPairs)
+        {
+            keys[count] = key;
+            shares[count] = lit;
+            ++count;
+            continue;
+        }
+        // Past six lights the least shadowed drops.
+        overflowed = true;
+        int weakest = 0;
+        for (int pair = 1; pair < sPairs; ++pair)
+        {
+            if (shares[pair] > shares[weakest])
+                weakest = pair;
+        }
+        if (lit < shares[weakest])
+        {
+            keys[weakest] = key;
+            shares[weakest] = lit;
+        }
+    }
+    if (overflowed)
+        atomicAdd(counter.overflow, 1u);
+    uint words[3] = uint[3](0u, 0u, 0u);
+    for (int pair = 0; pair < count; ++pair)
+    {
+        uint packed = (keys[pair] + 1u) | (uint(clamp(shares[pair], 0.0, 1.0) * sShareLevels + 0.5) << 5u);
+        words[pair / 2] |= packed << (16u * uint(pair & 1));
+    }
+    imageStore(slotShares, coord, uvec4(words[0], words[1], words[2], surface.x));
+    if (localShadowReach.x > 1.0)
+    {
+        localLiveSlots = live;
+        localFacetKnown = true;
+        localFacet = facet;
+        imageStore(slotExtra, coord, localShadowExtra(viewPos, facet));
+    }
+}
+#endif
+
+void main()
+{
+#if @localShadows && @shadows_enabled
+    if (gl_LocalInvocationIndex < 32u)
+        slotDisk[gl_LocalInvocationIndex] = localDisk[gl_LocalInvocationIndex];
+    int count = clamp(localShadowCount, 0, sLocalSlots);
+    // The first slot of the same light keys every slot.
+    if (gl_LocalInvocationIndex < uint(count))
+    {
+        int i = int(gl_LocalInvocationIndex);
+        uint key = uint(i);
+        for (int j = i - 1; j >= 0; --j)
+        {
+            if (LS_SLOT(j).color.w == LS_SLOT(i).color.w)
+                key = uint(j);
+        }
+        slotKeys[i] = key;
+    }
+    barrier();
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(coord, ivec2(shape.xy))))
+        return;
+    shade(coord, (1u << uint(count)) - 1u);
+#endif
+}

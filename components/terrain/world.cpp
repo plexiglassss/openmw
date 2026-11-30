@@ -161,4 +161,16 @@ namespace Terrain
         return mHeightCullCallback;
     }
 
+    std::vector<osg::ref_ptr<osg::StateSet>> World::getMaterialStates() const
+    {
+        return mChunkManager != nullptr ? mChunkManager->getMaterialStates()
+                                        : std::vector<osg::ref_ptr<osg::StateSet>>{};
+    }
+
+    void World::setGpuChunkFactory(GpuChunkFactory* factory, unsigned int proxyMask)
+    {
+        mGpuChunks = factory != nullptr;
+        if (mChunkManager != nullptr)
+            mChunkManager->setGpuChunkFactory(factory, proxyMask);
+    }
 }

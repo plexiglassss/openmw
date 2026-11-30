@@ -1,6 +1,7 @@
 #ifndef GAME_MWWORLD_WEATHER_H
 #define GAME_MWWORLD_WEATHER_H
 
+#include <array>
 #include <cstdint>
 #include <map>
 #include <string>
@@ -11,6 +12,7 @@
 
 #include <components/esm/refid.hpp>
 #include <components/fallback/fallback.hpp>
+#include <components/misc/rng.hpp>
 #include <components/vfs/pathutil.hpp>
 
 #include "../mwbase/soundmanager.hpp"
@@ -43,6 +45,46 @@ namespace Fallback
 namespace MWWorld
 {
     class TimeStamp;
+
+    /// A strike's pulse in flash decays: flash, dark, return.
+    inline constexpr float sLightningPulse = 6.f;
+
+    float decayFlash(float brightness, float decrement, float seconds);
+    osg::Vec3f lightningDirection(Misc::Rng::Generator prng);
+    /// The strike's channel shape, from a copy of the generator.
+    std::uint32_t lightningSeed(Misc::Rng::Generator prng);
+    /// The channel's glow after a strike, zero to one.
+    struct LightningStrokes
+    {
+        /// Every return stroke, then a short afterglow.
+        float mTrunk = 0.f;
+        /// The first stroke alone.
+        float mBranches = 0.f;
+    };
+
+    /// Return strokes after a strike: one at each start.
+    LightningStrokes lightningStrokes(std::uint32_t seed, float seconds);
+    /// The bolt's pulse, with flash decays left before it ends.
+    MWRender::Lightning lightningPulse(
+        const osg::Vec3f& direction, float brightness, float peak, float left, const LightningStrokes& strokes);
+
+    /// How often a weather's thunder strikes, and its sounds.
+    struct Thunder
+    {
+        float mFrequency = 0.f;
+        float mThreshold = 0.f;
+        float mFlashDecrement = 0.f;
+        std::array<ESM::RefId, 4> mSounds;
+    };
+
+    /// Chance of a strike over a step past the threshold.
+    float thunderChance(const Thunder& thunder, float transitionRatio, float elapsedSeconds);
+
+    /// A strike's flash colour, white or in the air's hue.
+    osg::Vec4f flashColour(float brightness, const osg::Vec3f& air, bool tinted);
+
+    /// Adds a strike's flash to the weather's colours.
+    void addFlash(MWRender::WeatherResult& result, const osg::Vec4f& flash);
 
     struct Moon
     {
@@ -150,6 +192,18 @@ namespace MWWorld
         T mSunriseValue, mDayValue, mSunsetValue, mNightValue;
     };
 
+    /// Clear air's visibility by weather index, in perceived metres.
+    constexpr std::array<float, 10> sWeatherVisibility{ 40000.f, 25000.f, 10000.f, 15000.f, 10000.f, 10000.f, 10000.f,
+        10000.f, 10000.f, 10000.f };
+
+    // Standard MWScript weather indices. Custom records can retain one of these
+    // indices with their own particle models; other indices have no implicit
+    // ash, blight or snow rendering classification.
+    inline constexpr int sAshstormWeather = 6;
+    inline constexpr int sBlightWeather = 7;
+    inline constexpr int sSnowWeather = 8;
+    inline constexpr int sBlizzardWeather = 9;
+
     /// Defines a single weather setting (according to INI)
     class Weather
     {
@@ -201,6 +255,9 @@ namespace MWWorld
         // Also appears to modify how visible the sun, moons, and stars are for various weather effects.
         float mGlareView;
 
+        // Clear air's visibility in perceived metres.
+        float mVisibility = 0.f;
+
         // Fog factor and offset used with distant land rendering.
         struct
         {
@@ -244,16 +301,33 @@ namespace MWWorld
         float transitionDelta() const;
         float cloudBlendFactor(const float transitionRatio) const;
 
-        float calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused);
+        MWRender::Lightning calculateThunder(
+            float transitionRatio, float elapsedSeconds, bool isPaused, std::vector<ESM::RefId>& sounds);
+
+        /// The current record's thunder, including live Lua changes.
+        Thunder thunder() const;
+
+        /// Clear-air visibility for the renderer, with the stock weather fallback.
+        float visibility() const;
+
+        /// Whether the flash takes the storm air's hue.
+        bool tintsFlash() const;
 
         void blank();
 
     private:
         float mFlashBrightness;
+        /// Vanilla's flash just after the latest strike.
+        float mFlashPeak = 0.f;
+        /// Flash decays until the pulse hands the sun back.
+        float mPulseLeft = 0.f;
+        osg::Vec3f mLightningDirection{ 0.f, 0.f, 1.f };
+        /// The latest strike's channel seed and age.
+        std::uint32_t mStrikeSeed = 0;
+        float mStrikeSeconds = 0.f;
 
-        void flashDecrement(const float elapsedSeconds);
-        float thunderChance(const float transitionRatio, const float elapsedSeconds) const;
-        void lightningAndThunder(void);
+        void flashDecrement(float decrement, float elapsedSeconds);
+        ESM::RefId lightningAndThunder(const Thunder& thunder);
 
     public:
         // Is this an ash storm / blight storm? If so, the following will happen:
@@ -284,13 +358,17 @@ namespace MWWorld
 
         void setWeather(ESM::RefId weatherID);
 
-        ESM::RefId getWeather(const WeatherStore& store);
+        /// Rolls a weather from the chances when none is chosen.
+        ESM::RefId getWeather(const WeatherStore& store, Misc::Rng::Generator& prng);
+
+        /// The chosen weather, or none until the game rolls one.
+        const Weather* findWeather(const WeatherStore& store) const;
 
     private:
         ESM::RefId mWeather;
         std::map<ESM::RefId, uint8_t> mChances;
 
-        void chooseNewWeather(const WeatherStore& store);
+        void chooseNewWeather(const WeatherStore& store, Misc::Rng::Generator& prng);
     };
 
     /// A class that acts as a model for the moons.
@@ -422,6 +500,9 @@ namespace MWWorld
 
         void advanceTime(double hours, bool incremental);
 
+        /// The region's chosen weather; reading never rolls one.
+        const Weather* getRegionWeather(ESM::RefId region) const;
+
         const Weather* getWeather() { return mWeatherStore->search(mCurrentWeather); }
 
         const Weather* getNextWeather() { return mWeatherStore->search(mNextWeather); }
@@ -487,6 +568,13 @@ namespace MWWorld
         MWBase::Sound* mRainSound{ nullptr };
         ESM::RefId mPlayingRainSoundID;
 
+        struct ThunderSound
+        {
+            ESM::RefId mId;
+            float mDelay;
+        };
+        std::vector<ThunderSound> mThunderSounds;
+
         void importRegions();
 
         void regionalWeatherChanged(const ESM::RefId& regionID, RegionWeather& region);
@@ -499,7 +587,7 @@ namespace MWWorld
         void addWeatherTransition(ESM::RefId weatherID);
 
         MWRender::WeatherResult calculateWeatherResult(
-            const float gameHour, const float elapsedSeconds, const bool isPaused) const;
+            float gameHour, float elapsedSeconds, bool isPaused, std::vector<ESM::RefId>& sounds) const;
         MWRender::WeatherResult calculateResult(const Weather& weather, const float gameHour) const;
         MWRender::WeatherResult calculateTransitionResult(
             const Weather& currentWeather, const Weather& nextWeather, const float factor, const float gameHour) const;

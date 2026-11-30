@@ -31,6 +31,26 @@ namespace Settings
         SettingValue<float> mSkyBlendingStart{ mIndex, "Fog", "sky blending start",
             makeClampStrictMaxSanitizerFloat(0, 1) };
         SettingValue<osg::Vec2f> mSkyRttResolution{ mIndex, "Fog", "sky rtt resolution" };
+        SettingValue<bool> mAerialPerspective{ mIndex, "Fog", "aerial perspective" };
+        SettingValue<float> mAerialPerspectiveStrength{ mIndex, "Fog", "aerial perspective strength",
+            makeClampSanitizerFloat(0, 1) };
+        SettingValue<bool> mMeshlessLightShadows{ mIndex, "Fog", "meshless light shadows" };
+        SettingValue<bool> mVolumetricFog{ mIndex, "Fog", "volumetric fog" };
+        SettingValue<std::string> mVolumetricFogQuality{ mIndex, "Fog", "volumetric fog quality",
+            makeEnumSanitizerString({ "low", "medium", "high" }) };
+        SettingValue<float> mVolumetricFogGlowRadius{ mIndex, "Fog", "volumetric fog glow radius",
+            makeClampSanitizerFloat(0, 4) };
+        SettingValue<float> mVolumetricFogInteriorGlow{ mIndex, "Fog", "volumetric fog interior glow",
+            makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mFirstPersonCarriedGlow{ mIndex, "Fog", "first person carried glow",
+            makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mVolumetricFogHeight{ mIndex, "Fog", "volumetric fog height",
+            makeClampSanitizerFloat(0, 4) };
+        SettingValue<float> mVolumetricFogWisps{ mIndex, "Fog", "volumetric fog wisps", makeClampSanitizerFloat(0, 4) };
+        SettingValue<float> mVolumetricFogSkyLight{ mIndex, "Fog", "volumetric fog sky light",
+            makeClampSanitizerFloat(0, 4) };
+        SettingValue<float> mVolumetricFogStorms{ mIndex, "Fog", "volumetric fog storms",
+            makeClampSanitizerFloat(0, 2) };
     };
 }
 

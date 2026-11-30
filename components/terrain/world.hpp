@@ -3,11 +3,14 @@
 
 #include <atomic>
 #include <osg/Referenced>
+#include <osg/StateSet>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
+#include <atomic>
 #include <memory>
 #include <set>
+#include <vector>
 
 #include <components/esm/refid.hpp>
 
@@ -37,13 +40,14 @@ namespace Terrain
 
     class TextureManager;
     class ChunkManager;
+    class GpuChunkFactory;
     class CompositeMapRenderer;
     class View;
     class HeightCullCallback;
 
     /**
-     * @brief The basic interface for a terrain world. How the terrain chunks are paged and displayed
-     *  is up to the implementation.
+     * @brief The basic interface for a terrain world. How the terrain chunks are
+     * paged and displayed is up to the implementation.
      */
     class World
     {
@@ -112,6 +116,10 @@ namespace Terrain
         }
         virtual void rebuildViews() {}
 
+        void setGpuChunkFactory(GpuChunkFactory* factory, unsigned int proxyMask);
+
+        std::vector<osg::ref_ptr<osg::StateSet>> getMaterialStates() const;
+
         virtual void reportStats(unsigned int frameNumber, osg::Stats* stats) {}
 
         virtual void setViewDistance(float distance) {}
@@ -138,6 +146,8 @@ namespace Terrain
 
         std::unique_ptr<TextureManager> mTextureManager;
         std::unique_ptr<ChunkManager> mChunkManager;
+        /// The GPU scene draws the chunks.
+        std::atomic<bool> mGpuChunks = false;
 
         std::unique_ptr<CellBorder> mCellBorder;
 

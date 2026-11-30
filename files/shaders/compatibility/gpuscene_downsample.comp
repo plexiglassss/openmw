@@ -1,0 +1,156 @@
+#version 450
+#extension GL_EXT_samplerless_texture_functions : require
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "lib/core/passinputs.glsl"
+
+#if @multisample
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2DMS sourceDepth;
+#else
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2D sourceDepth;
+#endif
+layout(set = 3, binding = 0) uniform texture2D hizSource[@hizLevels];
+layout(set = 3, binding = 1, r32f) uniform writeonly image2D hizTarget[@hizLevels];
+layout(push_constant) uniform DownsampleParams
+{
+    int firstLevel;
+    int levelCount;
+#if @multisample
+    int sourceSamples;
+#endif
+};
+#if !@multisample
+const int sourceSamples = 1;
+#endif
+
+shared float sTile[256];
+
+float mergeDepth(float left, float right)
+{
+#if @reverseZ
+    return min(left, right);
+#else
+    return max(left, right);
+#endif
+}
+
+// The value no footprint can beat.
+float nearestDepth()
+{
+#if @reverseZ
+    return 1.0;
+#else
+    return 0.0;
+#endif
+}
+
+// Never negative: the load may run before the guard.
+int sourceLevel()
+{
+    return max(firstLevel - 1, 0);
+}
+
+ivec2 sourceSize()
+{
+    if (firstLevel != 0)
+        return textureSize(hizSource[sourceLevel()], 0);
+#if @multisample
+    return textureSize(sourceDepth);
+#else
+    return textureSize(sourceDepth, 0);
+#endif
+}
+
+float sourceDepthAt(ivec2 coord)
+{
+    if (firstLevel != 0)
+        return texelFetch(hizSource[sourceLevel()], coord, 0).r;
+    float depth = nearestDepth();
+    for (int sampleIndex = 0; sampleIndex < sourceSamples; ++sampleIndex)
+        depth = mergeDepth(depth, texelFetch(sourceDepth, coord, sampleIndex).r);
+    return depth;
+}
+
+// A two by two footprint, its four reads issued together.
+float reduceQuad(ivec2 low, ivec2 source)
+{
+    vec4 depths;
+#if !@multisample
+    if (firstLevel == 0)
+        depths = textureGather(sourceDepth, vec2(low + 1) / vec2(source));
+    else
+#endif
+    {
+        depths.x = texelFetch(hizSource[sourceLevel()], low, 0).r;
+        depths.y = texelFetch(hizSource[sourceLevel()], low + ivec2(1, 0), 0).r;
+        depths.z = texelFetch(hizSource[sourceLevel()], low + ivec2(0, 1), 0).r;
+        depths.w = texelFetch(hizSource[sourceLevel()], low + 1, 0).r;
+    }
+    return mergeDepth(nearestDepth(), mergeDepth(mergeDepth(depths.x, depths.y), mergeDepth(depths.z, depths.w)));
+}
+
+// One texel of this dispatch's first level.
+float reduceSource(ivec2 coord, ivec2 size, ivec2 source)
+{
+    ivec2 low = min(coord * 2, source - 1);
+    ivec2 high = min(low + 1, source - 1);
+    // An odd size widens the final texel.
+    if (coord.x == size.x - 1)
+        high.x = source.x - 1;
+    if (coord.y == size.y - 1)
+        high.y = source.y - 1;
+    bool plain = all(equal(high - low, ivec2(1)));
+#if @multisample
+    // Samples take the loop below.
+    plain = plain && firstLevel != 0;
+#endif
+    if (plain)
+        return reduceQuad(low, source);
+    float depth = nearestDepth();
+    for (int y = low.y; y <= high.y; ++y)
+        for (int x = low.x; x <= high.x; ++x)
+            depth = mergeDepth(depth, sourceDepthAt(ivec2(x, y)));
+    return depth;
+}
+
+void main()
+{
+    ivec2 source = sourceSize();
+    ivec2 firstSize = max(source / 2, ivec2(1));
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    ivec2 local = ivec2(gl_LocalInvocationID.xy);
+    float value = nearestDepth();
+    if (all(lessThan(coord, firstSize)))
+    {
+        value = reduceSource(coord, firstSize, source);
+        imageStore(hizTarget[firstLevel], coord, vec4(value));
+    }
+    sTile[local.y * 16 + local.x] = value;
+    barrier();
+    if (levelCount < 2 || local.x >= 8 || local.y >= 8)
+        return;
+
+    ivec2 size = max(firstSize / 2, ivec2(1));
+    ivec2 target = ivec2(gl_WorkGroupID.xy) * 8 + local;
+    if (any(greaterThanEqual(target, size)))
+        return;
+    int parent = local.y * 32 + local.x * 2;
+    value = mergeDepth(
+        mergeDepth(sTile[parent], sTile[parent + 1]), mergeDepth(sTile[parent + 16], sTile[parent + 17]));
+    // The wider texel reaches past the tile.
+    bool wideX = target.x == size.x - 1 && (firstSize.x & 1) != 0;
+    bool wideY = target.y == size.y - 1 && (firstSize.y & 1) != 0;
+    ivec2 high = target * 2 + 1;
+    if (wideX)
+        high.x = firstSize.x - 1;
+    if (wideY)
+        high.y = firstSize.y - 1;
+    if (wideX)
+        for (int y = target.y * 2; y <= high.y; ++y)
+            value = mergeDepth(value, reduceSource(ivec2(high.x, y), firstSize, source));
+    if (wideY)
+        for (int x = target.x * 2; x <= high.x; ++x)
+            value = mergeDepth(value, reduceSource(ivec2(x, high.y), firstSize, source));
+    imageStore(hizTarget[firstLevel + 1], target, vec4(value));
+}

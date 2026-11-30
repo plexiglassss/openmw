@@ -37,6 +37,10 @@ float alphaTest(float alpha, float ref)
 {
     #if @alphaToCoverage 
         float coverageAlpha = (alpha - clamp(ref, 0.0001, 0.9999)) / max(fwidth(alpha), 0.0001) + 0.5;
+#if __VERSION__ >= 450
+        // Coverage reads it clamped; float targets store it raw.
+        coverageAlpha = clamp(coverageAlpha, 0.0, 1.0);
+#endif
 
         // Some functions don't make sense with A2C or are a pain to think about and no meshes use them anyway
         // Use regular alpha testing in such cases until someone complains.
@@ -83,5 +87,94 @@ float alphaTest(float alpha, float ref)
 
     return alpha;
 }
+
+#if __VERSION__ >= 450 && defined(OPENMW_VULKAN12)
+#if @layerDemote
+#extension GL_EXT_demote_to_helper_invocation : require
+
+// A helper still feeds its quad's derivatives.
+void deferDiscard(bool condition)
+{
+    if (condition)
+        demote;
+}
+
+void finishAlpha()
+{
+}
+#else
+bool openmwDiscard = false;
+
+void deferDiscard(bool condition)
+{
+    openmwDiscard = openmwDiscard || condition;
+}
+
+void finishAlpha()
+{
+    if (openmwDiscard)
+        discard;
+}
+#endif
+
+bool alphaDiscards(float alpha, float ref)
+{
+    #if @alphaToCoverage
+        #if @alphaFunc == FUNC_NEVER
+            return true;
+        #elif @alphaFunc == FUNC_EQUAL
+            return alpha != ref;
+        #elif @alphaFunc == FUNC_NOTEQUAL
+            return alpha == ref;
+        #else
+            return false;
+        #endif
+    #else
+        #if @alphaFunc == FUNC_NEVER
+            return true;
+        #elif @alphaFunc == FUNC_LESS
+            return alpha >= ref;
+        #elif @alphaFunc == FUNC_EQUAL
+            return alpha != ref;
+        #elif @alphaFunc == FUNC_LEQUAL
+            return alpha > ref;
+        #elif @alphaFunc == FUNC_GREATER
+            return alpha <= ref;
+        #elif @alphaFunc == FUNC_NOTEQUAL
+            return alpha == ref;
+        #elif @alphaFunc == FUNC_GEQUAL
+            return alpha < ref;
+        #else
+            return false;
+        #endif
+    #endif
+}
+
+float alphaTest12(float alpha, float ref)
+{
+    deferDiscard(alphaDiscards(alpha, ref));
+    #if @alphaToCoverage
+        float coverageAlpha
+            = clamp((alpha - clamp(ref, 0.0001, 0.9999)) / max(fwidth(alpha), 0.0001) + 0.5, 0.0, 1.0);
+        #if @alphaFunc == FUNC_LESS || @alphaFunc == FUNC_LEQUAL
+            return 1.0 - coverageAlpha;
+        #elif @alphaFunc == FUNC_GREATER || @alphaFunc == FUNC_GEQUAL
+            return coverageAlpha;
+        #endif
+    #endif
+    return alpha;
+}
+
+#define alphaTest alphaTest12
+#endif
+
+// Vulkan 1.2 defers discards until the alpha test ends.
+#ifdef OPENMW_VULKAN12
+#define discardIf(condition) deferDiscard(condition)
+#define OPENMW_FINISH_ALPHA finishAlpha();
+#else
+#define discardIf(condition) if (condition) discard
+#define OPENMW_FINISH_ALPHA
+#endif
 
 #endif

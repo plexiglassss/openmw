@@ -60,6 +60,32 @@ namespace Resource
             EXPECT_THAT(cache.getRefFromObjectCacheOrNone(42), Optional(nullptr));
         }
 
+        struct ReleaseCounter : osg::Object
+        {
+            ReleaseCounter() = default;
+
+            ReleaseCounter(const ReleaseCounter& other, const osg::CopyOp& copyOp = osg::CopyOp())
+                : osg::Object(other, copyOp)
+            {
+            }
+
+            META_Object(ResourceTest, ReleaseCounter)
+
+            void releaseGLObjects(osg::State* /*state*/) const override { ++mReleased; }
+
+            mutable int mReleased = 0;
+        };
+
+        TEST(ResourceGenericObjectCacheTest, releaseGLObjectsShouldSkipNullValues)
+        {
+            GenericObjectCache<int, osg::ref_ptr<const ReleaseCounter>> cache;
+            const osg::ref_ptr<const ReleaseCounter> value(new ReleaseCounter);
+            cache.addEntryToObjectCache(1, nullptr);
+            cache.addEntryToObjectCache(2, value);
+            cache.releaseGLObjects(nullptr);
+            EXPECT_EQ(value->mReleased, 1);
+        }
+
         TEST(ResourceGenericObjectCacheTest, updateShouldKeepSharedPtrValuesHeldElsewhere)
         {
             SharedCache cache;

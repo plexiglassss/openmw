@@ -1,5 +1,7 @@
 #include "glextensions.hpp"
 
+#include <optional>
+
 #include <osg/GraphicsContext>
 
 #include <atomic>
@@ -13,6 +15,7 @@ namespace SceneUtil
         std::atomic_bool sGpuSkinning{ false };
         bool sCapabilitiesInitialized = false;
         std::mutex sCapabilitiesMutex;
+        osg::GLExtensions* sActiveExtensions = nullptr;
 
         class GLExtensionsObserver : public osg::Observer
         {
@@ -32,6 +35,8 @@ namespace SceneUtil
             void objectDeleted(void* referenced) override
             {
                 sGLExtensions.erase(static_cast<osg::GLExtensions*>(referenced));
+                if (sActiveExtensions == referenced)
+                    sActiveExtensions = sGLExtensions.empty() ? nullptr : sGLExtensions.begin()->get();
             }
         };
 
@@ -41,7 +46,7 @@ namespace SceneUtil
 
     bool glExtensionsReady()
     {
-        return !sGLExtensions.empty();
+        return sActiveExtensions != nullptr;
     }
 
     bool supportsGpuSkinning()
@@ -51,11 +56,31 @@ namespace SceneUtil
 
     osg::GLExtensions& getGLExtensions()
     {
-        if (sGLExtensions.empty())
+        if (sActiveExtensions == nullptr)
             throw std::runtime_error(
                 "GetGLExtensionsOperation was not used when the current context was created or there is no current "
                 "context");
-        return **sGLExtensions.begin();
+        return *sActiveExtensions;
+    }
+
+    void setGLExtensions(osg::GLExtensions* extensions)
+    {
+        if (extensions != nullptr)
+        {
+            auto [itr, _] = sGLExtensions.emplace(extensions);
+            (*itr)->addObserver(&GLExtensionsObserver::sInstance);
+        }
+        sActiveExtensions = extensions;
+    }
+
+    void closeContext(osg::GraphicsContext& context)
+    {
+        const osg::State* const state = context.getState();
+        const std::optional<unsigned int> id = state != nullptr ? std::optional(state->getContextID()) : std::nullopt;
+        context.close(true);
+        // Objects hold GL names and programs for this id.
+        if (id.has_value())
+            osg::GraphicsContext::incrementContextIDUsageCount(*id);
     }
 
     GetGLExtensionsOperation::GetGLExtensionsOperation()
@@ -66,18 +91,18 @@ namespace SceneUtil
     void GetGLExtensionsOperation::operator()(osg::GraphicsContext* graphicsContext)
     {
         const std::lock_guard lock(sCapabilitiesMutex);
-        auto [itr, _] = sGLExtensions.emplace(graphicsContext->getState()->get<osg::GLExtensions>());
-        (*itr)->addObserver(&GLExtensionsObserver::sInstance);
+        auto* extensions = graphicsContext->getState()->get<osg::GLExtensions>();
+        setGLExtensions(extensions);
         // Query with a current GL context, before background model loaders are started.
         // Leave ample room beyond the 64-matrix palette for lighting, stereo and material uniforms.
         GLint uniforms = 0;
         GLint attributes = 0;
-        if ((*itr)->isGlslSupported)
+        if (extensions->isGlslSupported)
         {
             glGetIntegerv(GL_MAX_VERTEX_UNIFORM_COMPONENTS, &uniforms);
             glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &attributes);
         }
-        const bool supported = (*itr)->glslLanguageVersion >= 1.2f && uniforms >= 4096 && attributes >= 16;
+        const bool supported = extensions->glslLanguageVersion >= 1.2f && uniforms >= 4096 && attributes >= 16;
         sGpuSkinning.store(supported && (!sCapabilitiesInitialized || sGpuSkinning.load()), std::memory_order_release);
         sCapabilitiesInitialized = true;
     }

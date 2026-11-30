@@ -122,6 +122,11 @@ namespace MWPhysics
 
     void Actor::enableCollisionMode(bool collision)
     {
+        if (mInternalCollisionMode != collision)
+        {
+            mGroundPlane = {};
+            ++mGroundRevision;
+        }
         mInternalCollisionMode = collision;
     }
 
@@ -163,6 +168,8 @@ namespace MWPhysics
         mSimulationPosition = worldPosition;
         mPositionOffset = osg::Vec3f();
         mStandingOnPtr = nullptr;
+        mGroundPlane = {};
+        ++mGroundRevision;
         mSkipSimulation = true;
     }
 
@@ -216,6 +223,8 @@ namespace MWPhysics
     {
         std::scoped_lock lock(mPositionMutex);
         mPositionOffset += offset;
+        mGroundPlane = {};
+        ++mGroundRevision;
     }
 
     osg::Vec3f Actor::applyOffsetChange()
@@ -284,6 +293,8 @@ namespace MWPhysics
     void Actor::setOnGround(bool grounded)
     {
         mOnGround = grounded;
+        if (!grounded)
+            mGroundPlane = {};
     }
 
     void Actor::setOnSlope(bool slope)
@@ -319,6 +330,8 @@ namespace MWPhysics
     void Actor::setStandingOnPtr(const MWWorld::Ptr& ptr)
     {
         std::scoped_lock lock(mPositionMutex);
+        if (mStandingOnPtr != ptr)
+            mGroundPlane = {};
         mStandingOnPtr = ptr;
     }
 

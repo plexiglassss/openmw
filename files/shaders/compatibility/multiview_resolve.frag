@@ -1,8 +1,9 @@
-#version 120
+#version @glslVersion
 #extension GL_EXT_texture_array : require
+#include "lib/core/profile_fragment.glsl"
 
-varying vec2 uv;
-uniform sampler2DArray lastShader;
+osg_Varying(vec2, uv)
+osg_Sampler2DArray(lastShader, @lastShaderUnit)
 
 void main()
 {
@@ -14,5 +15,5 @@ void main()
         uvz.z = 1;
     }
 
-    gl_FragColor = texture2DArray(lastShader, uvz);
+    osg_FragColor = texture2DArray(lastShader, uvz);
 }

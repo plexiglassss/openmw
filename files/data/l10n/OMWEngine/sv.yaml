@@ -266,3 +266,7 @@ JournalShowAll: "Visa Alla"
 LoadingSelectCharacter: "Välj rollperson"
 RechargeSelect: "Ladda"
 RepairTool: "Verktyg"
+
+# Clockwork renderer and diagnostics
+
+UploadingScene: "Uploading Scene"

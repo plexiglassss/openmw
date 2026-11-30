@@ -265,3 +265,7 @@ JournalShowAll: "Alle Anzeigen"
 LoadingSelectCharacter: "Charakter auswählen"
 RechargeSelect: "Aufladen"
 RepairTool: "Werkzeug"
+
+# Clockwork renderer and diagnostics
+
+UploadingScene: "Uploading Scene"

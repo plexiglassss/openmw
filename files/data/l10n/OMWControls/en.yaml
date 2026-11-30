@@ -128,3 +128,10 @@ QuickKey8_name: "QuickKey8"
 QuickKey8_description: "Fallback for input.ACTIONS.QuickKey8, binding does not do anything yet"
 QuickKey9_name: "QuickKey9"
 QuickKey9_description: "Fallback for input.ACTIONS.QuickKey9, binding does not do anything yet"
+
+# Clockwork renderer and diagnostics
+
+Snapshot_name: "Diagnostics Snapshot"
+Snapshot_description: "Write a diagnostics capture of this frame."
+Trace_name: "Diagnostics Trace"
+Trace_description: "Record a diagnostics trace. Press again to stop."

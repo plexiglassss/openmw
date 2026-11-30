@@ -1,0 +1,46 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+#include "lib/core/drawbuffers.glsl"
+
+layout(buffer_reference, std430, buffer_reference_align = 8) readonly buffer Samples
+{
+    uvec2 count;
+};
+
+layout(push_constant) uniform ReflectionParams
+{
+    Samples samples;
+    Commands commands;
+    Commands dynamicCommands;
+    uvec2 staticSpan;
+    uvec2 orderedSpan;
+    uvec2 dynamicSpan;
+    uvec2 gateSpan;
+    uvec2 fadeSpan;
+    uvec2 fadeGateSpan;
+    uvec2 slabGateSpan;
+};
+
+void main()
+{
+    if (any(notEqual(samples.count, uvec2(0))))
+        return;
+    uint index = gl_GlobalInvocationID.x;
+    if (index < staticSpan.y)
+        commands.values[staticSpan.x + index].instanceCount = 0;
+    if (index < orderedSpan.y)
+        commands.values[orderedSpan.x + index].instanceCount = 0;
+    if (index < dynamicSpan.y)
+        dynamicCommands.values[dynamicSpan.x + index].instanceCount = 0;
+    if (index < gateSpan.y)
+        commands.values[gateSpan.x + index].count = 0;
+    if (index < fadeSpan.y)
+        commands.values[fadeSpan.x + index].instanceCount = 0;
+    if (index < fadeGateSpan.y)
+        commands.values[fadeGateSpan.x + index].count = 0;
+    if (index < slabGateSpan.y)
+        commands.values[slabGateSpan.x + index].count = 0;
+}

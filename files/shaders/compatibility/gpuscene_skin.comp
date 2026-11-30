@@ -1,0 +1,150 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(std430, binding = 17) restrict readonly buffer SourceBuffer
+{
+    uint sourceVertices[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer VertexBuffer
+{
+    uint values[];
+};
+
+layout(push_constant) uniform SkinParams
+{
+    VertexBuffer outputVertices;
+};
+
+layout(std430, binding = 19) restrict readonly buffer GroupBuffer
+{
+    uint skinGroups[];
+};
+
+struct SkinTask
+{
+    uint source;
+    uint vertex;
+    uint count;
+    uint matrix;
+    uint flags;
+};
+
+layout(std430, binding = 20) restrict readonly buffer TaskBuffer
+{
+    SkinTask skinTasks[];
+};
+
+struct SkinMatrix
+{
+    vec4 col0;
+    vec4 col1;
+    vec4 col2;
+};
+
+layout(std430, binding = 21) restrict readonly buffer MatrixBuffer
+{
+    SkinMatrix skinMatrices[];
+};
+
+layout(std430, binding = 22) restrict readonly buffer RangeBuffer
+{
+    uvec2 skinRanges[];
+};
+
+struct SkinInfluence
+{
+    uint bone;
+    float weight;
+};
+
+layout(std430, binding = 23) restrict readonly buffer InfluenceBuffer
+{
+    SkinInfluence skinInfluences[];
+};
+
+SkinMatrix blendSkin(uint group, uint palette)
+{
+    SkinMatrix result = SkinMatrix(vec4(0.0), vec4(0.0), vec4(0.0));
+    uvec2 range = skinRanges[group];
+    for (uint i = 0u; i < range.y; ++i)
+    {
+        SkinInfluence influence = skinInfluences[range.x + i];
+        SkinMatrix bone = skinMatrices[palette + 1u + influence.bone];
+        result.col0 += bone.col0 * influence.weight;
+        result.col1 += bone.col1 * influence.weight;
+        result.col2 += bone.col2 * influence.weight;
+    }
+    return result;
+}
+
+vec3 transformPoint(vec4 value, SkinMatrix matrix)
+{
+    return vec3(dot(value, matrix.col0), dot(value, matrix.col1), dot(value, matrix.col2));
+}
+
+vec3 transformVector(vec3 value, SkinMatrix matrix)
+{
+    return vec3(
+        dot(value, matrix.col0.xyz), dot(value, matrix.col1.xyz), dot(value, matrix.col2.xyz));
+}
+
+void main()
+{
+    SkinTask task = skinTasks[gl_WorkGroupID.y];
+    uint localVertex = gl_GlobalInvocationID.x;
+    if (localVertex >= task.count)
+        return;
+
+    uint vertex = task.source + localVertex;
+    uint flags = task.flags;
+    // A wide vertex is a record pair.
+    uint step = (flags & 4u) != 0u ? 2u : 1u;
+    uint base = (task.source + localVertex * step) * 16u;
+    uint outputBase = (task.vertex + localVertex * step) * 16u;
+    uint palette = task.matrix;
+    uint group = skinGroups[vertex];
+    if (group == 0xffffffffu)
+        return;
+    SkinMatrix transform = skinMatrices[palette];
+    SkinMatrix skin = SkinMatrix(vec4(1.0, 0.0, 0.0, 0.0),
+        vec4(0.0, 1.0, 0.0, 0.0), vec4(0.0, 0.0, 1.0, 0.0));
+    if (group != 0xffffffffu)
+        skin = blendSkin(group, palette);
+    vec4 position = vec4(uintBitsToFloat(uvec3(sourceVertices[base], sourceVertices[base + 1u],
+                                  sourceVertices[base + 2u])),
+        1.0);
+    vec3 transformed = transformPoint(position, skin);
+    transformed = transformPoint(vec4(transformed, 1.0), transform);
+    uvec3 bits = floatBitsToUint(transformed);
+    outputVertices.values[outputBase] = bits.x;
+    outputVertices.values[outputBase + 1u] = bits.y;
+    outputVertices.values[outputBase + 2u] = bits.z;
+
+    if ((flags & 1u) != 0u)
+    {
+        vec3 normal = uintBitsToFloat(
+            uvec3(sourceVertices[base + 3u], sourceVertices[base + 4u], sourceVertices[base + 5u]));
+        transformed = transformVector(normal, skin);
+        transformed = transformVector(transformed, transform);
+        bits = floatBitsToUint(transformed);
+        outputVertices.values[outputBase + 3u] = bits.x;
+        outputVertices.values[outputBase + 4u] = bits.y;
+        outputVertices.values[outputBase + 5u] = bits.z;
+    }
+
+    if ((flags & 2u) != 0u)
+    {
+        vec3 tangent = uintBitsToFloat(
+            uvec3(sourceVertices[base + 9u], sourceVertices[base + 10u], sourceVertices[base + 11u]));
+        transformed = transformVector(tangent, skin);
+        transformed = transformVector(transformed, transform);
+        bits = floatBitsToUint(transformed);
+        outputVertices.values[outputBase + 9u] = bits.x;
+        outputVertices.values[outputBase + 10u] = bits.y;
+        outputVertices.values[outputBase + 11u] = bits.z;
+    }
+}

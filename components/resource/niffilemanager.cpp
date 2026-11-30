@@ -21,11 +21,26 @@ namespace Resource
 
     Nif::NIFFilePtr NifFileManager::get(VFS::Path::NormalizedView name, Nif::NIFFilePtr prepared)
     {
+        mVFS->recordDependency(name.value());
         if (Nif::NIFFilePtr cached = mCache->getRefFromObjectCache(name))
             return cached;
 
         auto file = prepared ? std::move(prepared) : read(name);
         mCache->addEntryToObjectCache(name.value(), file);
+        return file;
+    }
+
+    Nif::NIFFilePtr NifFileManager::read(VFS::Path::NormalizedView name) const
+    {
+        mVFS->recordDependency(name.value());
+        return parse(name);
+    }
+
+    Nif::NIFFilePtr NifFileManager::parse(VFS::Path::NormalizedView name) const
+    {
+        auto file = std::make_shared<Nif::NIFFile>(name);
+        Nif::Reader reader(*file, mEncoder);
+        reader.parse(mVFS->get(name));
         return file;
     }
 
@@ -36,11 +51,9 @@ namespace Resource
 
     Nif::NIFFilePtr NifFileManager::read(VFS::Path::NormalizedView name)
     {
+        mVFS->recordDependency(name.value());
         return mPendingReads.get(std::string(name.value()), [this, name] {
-            auto file = std::make_shared<Nif::NIFFile>(name);
-            Nif::Reader reader(*file, mEncoder);
-            reader.parse(mVFS->get(name));
-            return file;
+            return parse(name);
         }, [](const auto& ready) { return ready.get(); });
     }
 

@@ -14,6 +14,7 @@ namespace Resource
 
     Bgsm::MaterialFilePtr BgsmFileManager::get(VFS::Path::NormalizedView name)
     {
+        mVFS->recordDependency(name.value());
         if (Bgsm::MaterialFilePtr cached = mCache->getRefFromObjectCache(name))
             return cached;
 

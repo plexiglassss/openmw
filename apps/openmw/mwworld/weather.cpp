@@ -4,6 +4,7 @@
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
+#include <components/settings/weather.hpp>
 
 #include <components/misc/rng.hpp>
 
@@ -35,6 +36,13 @@ namespace MWWorld
 {
     namespace
     {
+        /// A weather's air by day, whatever the hour.
+        osg::Vec3f stormAir(const Weather& weather)
+        {
+            const osg::Vec4f& fog = weather.mFogColor.getDayValue();
+            return osg::Vec3f(fog.r(), fog.g(), fog.b());
+        }
+
         // linear interpolate between x and y based on factor.
         float lerp(float x, float y, float factor)
         {
@@ -55,6 +63,39 @@ namespace MWWorld
             float magnitude = numerator != 0.0f ? std::numeric_limits<float>::max() : 0.0f;
             return std::signbit(numerator) != std::signbit(divisor) ? -magnitude : magnitude;
         }
+
+        // In flash decays: the flash outlasts the drawn bolt.
+        constexpr float sFlashHeld = 3.f;
+        /// The direct light fades out, stays dark, fades back.
+        constexpr float sDarkFade = 0.5f;
+        constexpr float sDarkHeld = 0.5f;
+        constexpr float sDarkReturn = 2.f;
+        static_assert(sFlashHeld + sDarkFade + sDarkHeld + sDarkReturn == sLightningPulse);
+        /// The tail keeps a third of the strike's flash.
+        constexpr float sTailShare = 1.f / 3.f;
+
+        /// Return strokes: how many, their gaps and decay in seconds.
+        constexpr int sStrokesFewest = 3;
+        constexpr int sStrokesMost = 5;
+        constexpr float sStrokeGapShortest = 0.03f;
+        constexpr float sStrokeGapLongest = 0.07f;
+        constexpr float sStrokeDecay = 0.02f;
+        /// Later strokes against the first, and the dark level.
+        constexpr float sStrokeWeakest = 0.55f;
+        constexpr float sStrokeStrongest = 0.9f;
+        constexpr float sStrokeDark = 0.01f;
+        /// The trunk's afterglow after each stroke, and its decay.
+        constexpr float sAfterglow = 0.3f;
+        constexpr float sAfterglowDecay = 0.1f;
+        /// Branches outlast a stroke so the eye catches them.
+        constexpr float sBranchDecay = 0.06f;
+
+        float smoothStep(float edge0, float edge1, float value)
+        {
+            const float t = std::clamp((value - edge0) / (edge1 - edge0), 0.f, 1.f);
+            return t * t * (3.f - 2.f * t);
+        }
+
     }
 
     template <typename T>
@@ -138,6 +179,71 @@ namespace MWWorld
         return direction;
     }
 
+    float decayFlash(float brightness, float decrement, float seconds)
+    {
+        return std::max(brightness - decrement * seconds, 0.f);
+    }
+
+    osg::Vec3f lightningDirection(Misc::Rng::Generator prng)
+    {
+        constexpr float circle = 6.28318530717958647692f;
+        const float azimuth = circle * Misc::Rng::rollProbability(prng);
+        const float rise = std::lerp(0.35f, 0.8f, Misc::Rng::rollProbability(prng));
+        const float level = std::sqrt(1.f - rise * rise);
+        return { std::cos(azimuth) * level, std::sin(azimuth) * level, rise };
+    }
+
+    std::uint32_t lightningSeed(Misc::Rng::Generator prng)
+    {
+        // Past the direction's two rolls.
+        prng.discard(2);
+        return static_cast<std::uint32_t>(prng());
+    }
+
+    LightningStrokes lightningStrokes(std::uint32_t seed, float seconds)
+    {
+        Misc::Rng::Generator prng(seed);
+        const int strokes = sStrokesFewest + Misc::Rng::rollDice(sStrokesMost - sStrokesFewest + 1, prng);
+        float start = 0.f;
+        float latest = 0.f;
+        float level = 0.f;
+        for (int stroke = 0; stroke < strokes && start <= seconds; ++stroke)
+        {
+            const float height
+                = stroke == 0 ? 1.f : std::lerp(sStrokeWeakest, sStrokeStrongest, Misc::Rng::rollProbability(prng));
+            level = std::max(level, height * std::exp((start - seconds) / sStrokeDecay));
+            latest = start;
+            start += std::lerp(sStrokeGapShortest, sStrokeGapLongest, Misc::Rng::rollProbability(prng));
+        }
+        // The channel glows on briefly after its latest stroke.
+        level = std::max(level, sAfterglow * std::exp((latest - seconds) / sAfterglowDecay));
+        // Branches carry the first stroke alone.
+        const float branches = std::exp(-seconds / sBranchDecay);
+        return { level >= sStrokeDark ? level : 0.f, branches >= sStrokeDark ? branches : 0.f };
+    }
+
+    MWRender::Lightning lightningPulse(
+        const osg::Vec3f& direction, float brightness, float peak, float left, const LightningStrokes& strokes)
+    {
+        // The light turns back halfway through the dark.
+        const float turn = left > sDarkReturn + sDarkHeld / 2.f ? 1.f : 0.f;
+        const float direct = std::max(smoothStep(sDarkReturn + sDarkHeld, sDarkReturn + sDarkHeld + sDarkFade, left),
+            1.f - smoothStep(0.f, sDarkReturn, left));
+        // The channel's glow on a log scale, zero once dark.
+        const float glow
+            = strokes.mTrunk > sStrokeDark ? std::log(strokes.mTrunk / sStrokeDark) / std::log(1.f / sStrokeDark) : 0.f;
+        // The channel and tail fade together.
+        const float bright = turn * peak * glow;
+        const float tail = sTailShare * smoothStep(0.f, sLightningPulse, left);
+        const float held = tail * turn * peak * (1.f - glow);
+        // One bolt shows, however many flashes add up.
+        const float channel = std::min(peak, 1.f);
+        // Clouds keep glowing through the light's return.
+        const float cloud = channel * std::max(strokes.mTrunk, tail);
+        return { direction, brightness, bright + held, turn, turn, held, direct, channel * strokes.mTrunk,
+            channel * strokes.mBranches, cloud, 0, {} };
+    }
+
     float Weather::transitionDelta() const
     {
         // Transition Delta describes how quickly transitioning to the weather in question will take, in Hz. Note that
@@ -151,50 +257,101 @@ namespace MWWorld
         return transitionRatio / mCloudsMaximumPercent;
     }
 
-    float Weather::calculateThunder(const float transitionRatio, const float elapsedSeconds, const bool isPaused)
+    MWRender::Lightning Weather::calculateThunder(
+        float transitionRatio, float elapsedSeconds, bool isPaused, std::vector<ESM::RefId>& sounds)
     {
         // When paused, the flash brightness remains the same and no new strikes can occur.
         if (!isPaused)
         {
+            const Thunder active = thunder();
+            // Keep the visual pulse in step with the current weather record.
+            mPulseLeft = decayFlash(mPulseLeft, active.mFlashDecrement, elapsedSeconds);
+            mStrikeSeconds += elapsedSeconds;
             // Morrowind doesn't appear to do any calculations unless the transition ratio is higher than the Thunder
             // Threshold.
-            if (transitionRatio >= mThunderThreshold && mThunderFrequency > 0.0f)
+            if (transitionRatio >= active.mThreshold && active.mFrequency > 0.0f)
             {
-                flashDecrement(elapsedSeconds);
+                flashDecrement(active.mFlashDecrement, elapsedSeconds);
                 auto& prng = MWBase::Environment::get().getWorld()->getPrng();
-                if (Misc::Rng::rollProbability(prng) <= thunderChance(transitionRatio, elapsedSeconds))
+                if (Misc::Rng::rollProbability(prng) <= thunderChance(active, transitionRatio, elapsedSeconds))
                 {
-                    lightningAndThunder();
+                    sounds.push_back(lightningAndThunder(active));
                 }
             }
             else
             {
                 mFlashBrightness = 0.0f;
+                mFlashPeak = 0.f;
+                mPulseLeft = 0.f;
             }
         }
-
-        return mFlashBrightness;
+        const LightningStrokes strokes
+            = mPulseLeft > 0.f ? lightningStrokes(mStrikeSeed, mStrikeSeconds) : LightningStrokes{};
+        MWRender::Lightning pulse
+            = lightningPulse(mLightningDirection, mFlashBrightness, mFlashPeak, mPulseLeft, strokes);
+        pulse.mSeed = mStrikeSeed;
+        return pulse;
     }
 
-    inline void Weather::flashDecrement(const float elapsedSeconds)
+    Thunder Weather::thunder() const
+    {
+        // These fields are live records in 0.52: Lua may change any of them after
+        // creation. Do not cache fallback values or replace an explicit zero with
+        // extra thunder when the renderer changes.
+        return { mThunderFrequency, mThunderThreshold, mFlashDecrement, mThunderSoundID };
+    }
+
+    float Weather::visibility() const
+    {
+        if (mVisibility > 0.f)
+            return mVisibility;
+        if (mScriptId >= 0 && static_cast<std::size_t>(mScriptId) < sWeatherVisibility.size())
+            return sWeatherVisibility[mScriptId];
+        return sWeatherVisibility.front();
+    }
+
+    bool Weather::tintsFlash() const
+    {
+        return (mName == "Ashstorm" || mName == "Blight") && Settings::effectiveWeather().mLightningStrength > 0.f;
+    }
+
+    osg::Vec4f flashColour(float brightness, const osg::Vec3f& air, bool tinted)
+    {
+        const float peak = std::max({ air.x(), air.y(), air.z() });
+        if (!tinted || peak <= 0.f)
+            return osg::Vec4f(brightness, brightness, brightness, 0.f);
+        // The air's hue, no channel above the white flash.
+        return osg::Vec4f(air * (brightness / peak), 0.f);
+    }
+
+    void addFlash(MWRender::WeatherResult& result, const osg::Vec4f& flash)
+    {
+        result.mFogColor += flash;
+        result.mAmbientColor += flash;
+        result.mSunColor += flash;
+        // Fogged terrain meets the sky, so both flash equally.
+        if (Settings::effectiveWeather().mLightningStrength > 0.f)
+            result.mSkyColor += flash;
+    }
+
+    inline void Weather::flashDecrement(float decrement, float elapsedSeconds)
     {
         // The Flash Decrement is measured in whole units per second. This means that if the flash brightness was
         // currently 1.0, then it should take approximately 0.25 seconds to decay to 0.0 (the minimum).
-        float decrement = mFlashDecrement * elapsedSeconds;
-        mFlashBrightness = decrement > mFlashBrightness ? 0.0f : mFlashBrightness - decrement;
+        mFlashBrightness = decayFlash(mFlashBrightness, decrement, elapsedSeconds);
     }
 
-    inline float Weather::thunderChance(const float transitionRatio, const float elapsedSeconds) const
+    float thunderChance(const Thunder& thunder, float transitionRatio, float elapsedSeconds)
     {
         // This formula is reversed from the observation that with Thunder Frequency set to 1, there are roughly 10
         // strikes per minute. It doesn't appear to be tied to in game time as Timescale doesn't affect it. Various
         // values of Thunder Frequency seem to change the average number of strikes in a linear fashion.. During a
         // transition, it appears to scaled based on how far past it is past the Thunder Threshold.
-        float scaleFactor = (transitionRatio - mThunderThreshold) / (1.0f - mThunderThreshold);
-        return ((mThunderFrequency * 10.0f) / 60.0f) * elapsedSeconds * scaleFactor;
+        float scaleFactor = (transitionRatio - thunder.mThreshold) / (1.0f - thunder.mThreshold);
+        return ((thunder.mFrequency * 10.0f) / 60.0f) * elapsedSeconds * scaleFactor;
     }
 
-    inline void Weather::lightningAndThunder(void)
+    inline ESM::RefId Weather::lightningAndThunder(const Thunder& thunder)
     {
         // Morrowind seems to vary the intensity of the brightness based on which of the four sound IDs it selects.
         // They appear to go from 0 (brightest, closest) to 3 (faintest, farthest). The value of 0.25 per distance
@@ -202,9 +359,14 @@ namespace MWWorld
         // TODO: Determine the distribution of each distance to see if it's evenly weighted.
         auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         unsigned int distance = Misc::Rng::rollDice(4, prng);
+        mLightningDirection = lightningDirection(prng);
+        mStrikeSeed = lightningSeed(prng);
+        mStrikeSeconds = 0.f;
         // Flash brightness appears additive, since if multiple strikes occur, it takes longer for it to decay to 0.
         mFlashBrightness += 1 - (distance * 0.25f);
-        MWBase::Environment::get().getSoundManager()->playSound(mThunderSoundID[distance], 1.0, 1.0);
+        mFlashPeak = mFlashBrightness;
+        mPulseLeft = sLightningPulse;
+        return thunder.mSounds[distance];
     }
 
     void Weather::blank()
@@ -228,6 +390,7 @@ namespace MWWorld
         mWindSpeed = {};
         mCloudSpeed = {};
         mGlareView = {};
+        mVisibility = {};
         mDL.FogFactor = {};
         mDL.FogOffset = {};
         mRainSpeed = {};
@@ -243,6 +406,11 @@ namespace MWWorld
         mThunderThreshold = {};
         mFlashDecrement = {};
         mFlashBrightness = {};
+        mFlashPeak = {};
+        mPulseLeft = {};
+        mLightningDirection = { 0.f, 0.f, 1.f };
+        mStrikeSeed = {};
+        mStrikeSeconds = {};
         mIsStorm = {};
         mRipplesEnabled = {};
         mUseTorches = true;
@@ -274,7 +442,7 @@ namespace MWWorld
         // Regional weather no longer supports the current type, select a new weather pattern.
         if (getChance(mWeather) == 0)
         {
-            chooseNewWeather(store);
+            chooseNewWeather(store, MWBase::Environment::get().getWorld()->getPrng());
         }
     }
 
@@ -291,24 +459,28 @@ namespace MWWorld
         mWeather = weatherID;
     }
 
-    ESM::RefId RegionWeather::getWeather(const WeatherStore& store)
+    ESM::RefId RegionWeather::getWeather(const WeatherStore& store, Misc::Rng::Generator& prng)
     {
         // If the region weather was already set (by ChangeWeather, or by a previous call) then just return that value.
         // Note that the region weather will be expired periodically when the weather update timer expires.
         if (mWeather.empty())
         {
-            chooseNewWeather(store);
+            chooseNewWeather(store, prng);
         }
 
         return mWeather;
     }
 
-    void RegionWeather::chooseNewWeather(const WeatherStore& store)
+    const Weather* RegionWeather::findWeather(const WeatherStore& store) const
+    {
+        return store.search(mWeather);
+    }
+
+    void RegionWeather::chooseNewWeather(const WeatherStore& store, Misc::Rng::Generator& prng)
     {
         // All probabilities must add to 100 (responsibility of the user).
         // If chances A and B has values 30 and 70 then by generating 100 numbers 1..100, 30% will be lesser or equal 30
         // and 70% will be greater than 30 (in theory).
-        auto& prng = MWBase::Environment::get().getWorld()->getPrng();
         unsigned int chance = Misc::Rng::rollDice(100u, prng) + 1u; // 1..100
         unsigned int sum = 0;
         for (const Weather* weather : store)
@@ -786,6 +958,12 @@ namespace MWWorld
         return mRegions.at(regionID).getChances();
     }
 
+    const Weather* WeatherManager::getRegionWeather(ESM::RefId region) const
+    {
+        const auto found = mRegions.find(region);
+        return found == mRegions.end() ? nullptr : found->second.findWeather(*mWeatherStore);
+    }
+
     void WeatherManager::playerTeleported(const ESM::RefId& playerRegion, bool isExterior)
     {
         // If the player teleports to an outdoors cell in a new region (for instance, by travelling), the weather needs
@@ -795,7 +973,9 @@ namespace MWWorld
             if (it != mRegions.end() && playerRegion != mCurrentRegion)
             {
                 mCurrentRegion = playerRegion;
-                forceWeather(it->second.getWeather(*mWeatherStore));
+                forceWeather(it->second.getWeather(*mWeatherStore, MWBase::Environment::get().getWorld()->getPrng()));
+                // Waiting surfaces there catch up behind the loading screen.
+                mRendering.notifyRegionArrival();
             }
         }
     }
@@ -828,7 +1008,8 @@ namespace MWWorld
                 auto it = mRegions.find(mCurrentRegion);
                 if (it != mRegions.end())
                 {
-                    addWeatherTransition(it->second.getWeather(*mWeatherStore));
+                    addWeatherTransition(
+                        it->second.getWeather(*mWeatherStore, MWBase::Environment::get().getWorld()->getPrng()));
                 }
             }
 
@@ -859,7 +1040,8 @@ namespace MWWorld
             return;
         }
 
-        const MWRender::WeatherResult result = calculateWeatherResult(time.getHour(), duration, paused);
+        std::vector<ESM::RefId> thunderSounds;
+        const MWRender::WeatherResult result = calculateWeatherResult(time.getHour(), duration, paused, thunderSounds);
 
         if (!paused)
         {
@@ -931,8 +1113,29 @@ namespace MWWorld
             result.mFogDepth, underwaterFog, result.mDLFogFactor, result.mDLFogOffset / 100.0f, result.mFogColor);
         mRendering.setAmbientColour(result.mAmbientColor);
         mRendering.setSunColour(result.mSunColor, result.mSunColor, result.mGlareView * glareFade);
+        mRendering.setLightning(result.mLightning);
 
         mRendering.getSkyManager()->setWeather(result);
+
+        if (!paused)
+        {
+            for (ThunderSound& sound : mThunderSounds)
+                sound.mDelay -= duration;
+            // Matches aerial.glsl's perceived metres per game unit.
+            constexpr float metresPerUnit = 0.1f;
+            constexpr float soundSpeed = 343.f;
+            const float delay = Settings::effectiveWeather().mLightningStrength > 0.f
+                ? mRendering.getBoltDistance() * metresPerUnit / soundSpeed
+                : 0.f;
+            for (const ESM::RefId& sound : thunderSounds)
+                mThunderSounds.push_back({ sound, delay });
+            std::erase_if(mThunderSounds, [](const ThunderSound& sound) {
+                if (sound.mDelay > 0.f)
+                    return false;
+                MWBase::Environment::get().getSoundManager()->playSound(sound.mId, 1.f, 1.f);
+                return true;
+            });
+        }
 
         // Play sounds
         if (mPlayingAmbientSoundID != result.getAmbientLoopSoundID())
@@ -968,6 +1171,7 @@ namespace MWWorld
 
     void WeatherManager::stopSounds()
     {
+        mThunderSounds.clear();
         MWBase::SoundManager* sndMgr = MWBase::Environment::get().getSoundManager();
         if (mAmbientSound)
         {
@@ -988,7 +1192,7 @@ namespace MWWorld
             if (!weather)
                 return;
             const ConstPtr target;
-            for (const ESM::RefId& soundId : weather->mThunderSoundID)
+            for (const ESM::RefId& soundId : weather->thunder().mSounds)
                 if (!soundId.empty() && sndMgr->getSoundPlaying(target, soundId))
                     sndMgr->stopSound3D(target, soundId);
         };
@@ -1013,6 +1217,8 @@ namespace MWWorld
         // immediately applied, regardless of whatever transition time might have been remaining.
         mTimePassed += static_cast<float>(hours);
         mFastForward = !incremental ? true : mFastForward;
+        if (!incremental)
+            mThunderSounds.clear();
     }
 
     NightDayMode WeatherManager::getNightDayMode() const
@@ -1149,7 +1355,8 @@ namespace MWWorld
         {
             if (regionID == mCurrentRegion)
             {
-                addWeatherTransition(region.getWeather(*mWeatherStore));
+                addWeatherTransition(
+                    region.getWeather(*mWeatherStore, MWBase::Environment::get().getWorld()->getPrng()));
             }
         }
     }
@@ -1236,6 +1443,7 @@ namespace MWWorld
 
     inline void WeatherManager::forceWeather(ESM::RefId weatherID)
     {
+        mThunderSounds.clear();
         mTransitionFactor = 0.0f;
         mCurrentWeather = weatherID;
         mNextWeather = {};
@@ -1266,30 +1474,43 @@ namespace MWWorld
     }
 
     MWRender::WeatherResult WeatherManager::calculateWeatherResult(
-        const float gameHour, const float elapsedSeconds, const bool isPaused) const
+        float gameHour, float elapsedSeconds, bool isPaused, std::vector<ESM::RefId>& sounds) const
     {
         MWRender::WeatherResult result;
-        float flash = 0.0f;
+        MWRender::Lightning lightning;
+        osg::Vec4f flashColor;
         Weather* current = mWeatherStore->search(mCurrentWeather);
         if (current == nullptr)
             return result;
         if (Weather* next = mWeatherStore->search(mNextWeather))
         {
             result = calculateTransitionResult(*current, *next, 1 - mTransitionFactor, gameHour);
-            float currentFlash = current->calculateThunder(mTransitionFactor, elapsedSeconds, isPaused);
-            float nextFlash = next->calculateThunder(1 - mTransitionFactor, elapsedSeconds, isPaused);
-            flash = currentFlash + nextFlash;
+            const MWRender::Lightning currentFlash
+                = current->calculateThunder(mTransitionFactor, elapsedSeconds, isPaused, sounds);
+            const MWRender::Lightning nextFlash
+                = next->calculateThunder(1 - mTransitionFactor, elapsedSeconds, isPaused, sounds);
+            // One pulse sets the direction and the dark; flashes add.
+            const bool nextLeads = nextFlash.mTurn != currentFlash.mTurn ? nextFlash.mTurn > currentFlash.mTurn
+                                                                         : nextFlash.mDirect < currentFlash.mDirect;
+            lightning = nextLeads ? nextFlash : currentFlash;
+            lightning.mBrightness = currentFlash.mBrightness + nextFlash.mBrightness;
+            lightning.mBolt = currentFlash.mBolt + nextFlash.mBolt;
+            lightning.mTail = currentFlash.mTail + nextFlash.mTail;
+            lightning.mTint = stormAir(*current) * mTransitionFactor + stormAir(*next) * (1.f - mTransitionFactor);
+            flashColor = flashColour(currentFlash.mBrightness, stormAir(*current), current->tintsFlash())
+                + flashColour(nextFlash.mBrightness, stormAir(*next), next->tintsFlash());
         }
         else
         {
             result = calculateResult(*current, gameHour);
-            flash = current->calculateThunder(1.0f, elapsedSeconds, isPaused);
+            lightning = current->calculateThunder(1.0f, elapsedSeconds, isPaused, sounds);
+            lightning.mTint = stormAir(*current);
+            flashColor = flashColour(lightning.mBrightness, lightning.mTint, current->tintsFlash());
         }
-        osg::Vec4f flashColor(flash, flash, flash, 0.0f);
-
-        result.mFogColor += flashColor;
-        result.mAmbientColor += flashColor;
-        result.mSunColor += flashColor;
+        if (lightning.mBrightness > 0.f)
+            lightning.mFlashHue = osg::Vec3f(flashColor.r(), flashColor.g(), flashColor.b()) / lightning.mBrightness;
+        result.mLightning = lightning;
+        addFlash(result, flashColor);
         return result;
     }
 
@@ -1306,6 +1527,7 @@ namespace MWWorld
         result.mCloudSpeed = current.mCloudSpeed;
         result.mGlareView = current.mGlareView;
         result.mWeather = &current;
+        result.mVisibility = current.visibility();
         result.mAmbientSoundVolume = 1.f;
         result.mPrecipitationAlpha = 1.f;
 
@@ -1398,6 +1620,8 @@ namespace MWWorld
         result.mWindSpeed = lerp(result.mCurrentWindSpeed, result.mNextWindSpeed, factor);
         result.mCloudSpeed = lerp(current.mCloudSpeed, other.mCloudSpeed, factor);
         result.mGlareView = lerp(current.mGlareView, other.mGlareView, factor);
+        // Extinction blends, not visibility.
+        result.mVisibility = 1.f / lerp(1.f / current.mVisibility, 1.f / other.mVisibility, factor);
         result.mNightFade = lerp(current.mNightFade, other.mNightFade, factor);
 
         result.mNight = current.mNight;

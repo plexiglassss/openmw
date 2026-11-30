@@ -265,3 +265,7 @@ JournalShowAll: "Показать все"
 LoadingSelectCharacter: "Выбрать персонажа"
 RechargeSelect: "Перезарядить"
 RepairTool: "Инструмент"
+
+# Clockwork renderer and diagnostics
+
+UploadingScene: "Uploading Scene"

@@ -1,0 +1,106 @@
+#version @glslVersion
+
+layout(local_size_x = @workGroupSize, local_size_y = 1, local_size_z = 1) in;
+
+#include "lib/light/bindings.glsl"
+#include "lib/light/slotmask.glsl"
+#include "lib/light/capsules.glsl"
+
+layout(push_constant) uniform SlotMaskParams
+{
+    mat4 viewInverse;
+    /// Clusters, slots, floor margin, capsules.
+    vec4 shape;
+};
+
+// Capsules whose reach meets this cluster.
+void maskCapsules(uint cluster, vec3 boxMin, vec3 boxMax)
+{
+    uint capsules = min(uint(shape.w), sAmbientCapsules);
+    uvec2 skip = uvec2(~0u);
+    for (uint c = 0u; c < capsules; ++c)
+    {
+        vec4 from = ambientCapsules[c].from;
+        vec4 to = ambientCapsules[c].to;
+        float reach = from.w * sCapsuleReach;
+        vec3 low = min(from.xyz, to.xyz) - reach;
+        vec3 high = max(from.xyz, to.xyz) + reach;
+        if (to.w > 0.0 && all(greaterThanEqual(high, boxMin)) && all(lessThanEqual(low, boxMax)))
+            skip[c >> 5u] &= ~(1u << (c & 31u));
+    }
+    ambientCapsuleMask[cluster * 2u] = skip.x;
+    ambientCapsuleMask[cluster * 2u + 1u] = skip.y;
+}
+
+vec4 slotPlane(uint slot, uint side)
+{
+    uint at = (slot * sSlotPlanes + side) * 4u;
+    return vec4(uintBitsToFloat(slotGrid[at]), uintBitsToFloat(slotGrid[at + 1u]),
+        uintBitsToFloat(slotGrid[at + 2u]), uintBitsToFloat(slotGrid[at + 3u]));
+}
+
+void main()
+{
+    uint cluster = gl_GlobalInvocationID.x;
+    if (cluster >= uint(shape.x))
+        return;
+
+    vec3 boxMin = clusters[cluster].minPoint.xyz;
+    vec3 boxMax = clusters[cluster].maxPoint.xyz;
+    maskCapsules(cluster, boxMin, boxMax);
+    vec3 low = vec3(1e30);
+    vec3 high = vec3(-1e30);
+    for (int corner = 0; corner < 8; ++corner)
+    {
+        vec3 at = vec3((corner & 1) != 0 ? boxMax.x : boxMin.x, (corner & 2) != 0 ? boxMax.y : boxMin.y,
+            (corner & 4) != 0 ? boxMax.z : boxMin.z);
+        vec3 world = (viewInverse * vec4(at, 1.0)).xyz;
+        low = min(low, world);
+        high = max(high, world);
+    }
+
+    uint slots = min(uint(shape.y), uint(sLocalSlots));
+    float margin = shape.z;
+    uint skip = 0u;
+    for (uint i = 0u; i < slots; ++i)
+    {
+        vec4 anchor = localShadowSlots[i].anchor;
+        if (localShadowSlots[i].weight.x == 0.0)
+        {
+            skip |= 1u << i;
+            continue;
+        }
+        // Reach is a cylinder around the anchor.
+        vec2 away = max(vec2(0.0), max(anchor.xy - high.xy, low.xy - anchor.xy));
+        if (dot(away, away) > anchor.w * anchor.w)
+        {
+            skip |= 1u << i;
+            continue;
+        }
+        // A rug snaps to the feet plane.
+        bool snaps = high.z >= anchor.z && low.z < anchor.z + margin * 0.375;
+        // A descent drapes up onto it.
+        bool drapes = low.z < anchor.z && high.z > anchor.z - margin * 1.5 - anchor.w * 0.5;
+        vec3 from = vec3(low.xy, snaps ? min(low.z, anchor.z) : low.z);
+        vec3 to = vec3(high.xy, drapes ? max(high.z, anchor.z) : high.z);
+        vec4 volume = localShadowSlots[i].volume;
+        vec3 closest = clamp(volume.xyz, from, to) - volume.xyz;
+        if (dot(closest, closest) > volume.w * volume.w)
+        {
+            skip |= 1u << i;
+            continue;
+        }
+        for (uint side = 0u; side < sSlotPlanes; ++side)
+        {
+            vec4 plane = slotPlane(i, side);
+            // The far corner decides the whole box.
+            vec3 corner = mix(from, to, step(0.0, plane.xyz));
+            if (dot(plane.xyz, corner) + plane.w < 0.0)
+            {
+                skip |= 1u << i;
+                break;
+            }
+        }
+    }
+    slotGrid[sSlotHead + cluster] = skip;
+}

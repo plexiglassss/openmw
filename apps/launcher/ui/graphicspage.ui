@@ -16,21 +16,38 @@
      <layout class="QHBoxLayout" name="horizontalLayout">
       <item>
        <layout class="QGridLayout" name="gridLayout_4" columnstretch="1,1">
-        <item row="5" column="0">
+        <item row="0" column="0">
+         <widget class="QLabel" name="rendererLabel">
+          <property name="text"><string>Renderer</string></property>
+         </widget>
+        </item>
+        <item row="0" column="1"><widget class="QComboBox" name="rendererComboBox"/></item>
+        <item row="1" column="0">
+         <widget class="QLabel" name="rendererDeviceLabel">
+          <property name="text"><string>Device</string></property>
+         </widget>
+        </item>
+        <item row="1" column="1"><widget class="QComboBox" name="rendererDeviceComboBox"/></item>
+        <item row="2" column="0" colspan="2">
+         <widget class="QLabel" name="rendererNotice">
+          <property name="wordWrap"><bool>true</bool></property>
+         </widget>
+        </item>
+        <item row="8" column="0">
          <widget class="QLabel" name="screenLabel">
           <property name="text">
            <string>Screen</string>
           </property>
          </widget>
         </item>
-        <item row="3" column="0">
+        <item row="6" column="0">
          <widget class="QLabel" name="windowModeLabel">
           <property name="text">
            <string>Window Mode</string>
           </property>
          </widget>
         </item>
-        <item row="6" column="1">
+        <item row="9" column="1">
          <layout class="QGridLayout" name="resolutionLayout">
           <item row="1" column="2">
            <layout class="QHBoxLayout" name="customResolutionLayout" stretch="1,0,1">
@@ -79,7 +96,7 @@
           </item>
          </layout>
         </item>
-        <item row="4" column="1">
+        <item row="7" column="1">
          <widget class="QComboBox" name="antiAliasingComboBox">
           <item>
            <property name="text">
@@ -108,24 +125,24 @@
           </item>
          </widget>
         </item>
-        <item row="1" column="0">
+        <item row="4" column="0">
          <widget class="QCheckBox" name="framerateLimitCheckBox">
           <property name="text">
            <string>Framerate Limit</string>
           </property>
          </widget>
         </item>
-        <item row="0" column="0">
+        <item row="3" column="0">
          <widget class="QCheckBox" name="windowBorderCheckBox">
           <property name="text">
            <string>Window Border</string>
           </property>
          </widget>
         </item>
-        <item row="5" column="1">
+        <item row="8" column="1">
          <widget class="QComboBox" name="screenComboBox"/>
         </item>
-        <item row="2" column="1">
+        <item row="5" column="1">
          <widget class="QComboBox" name="vSyncComboBox">
           <property name="currentIndex">
            <number>0</number>
@@ -147,7 +164,7 @@
           </item>
          </widget>
         </item>
-        <item row="3" column="1">
+        <item row="6" column="1">
          <widget class="QComboBox" name="windowModeComboBox">
           <property name="currentIndex">
            <number>0</number>
@@ -169,7 +186,7 @@
           </item>
          </widget>
         </item>
-        <item row="6" column="0">
+        <item row="9" column="0">
          <widget class="QLabel" name="resolutionLabel">
           <property name="text">
            <string>Resolution</string>
@@ -179,7 +196,7 @@
           </property>
          </widget>
         </item>
-        <item row="1" column="1">
+        <item row="4" column="1">
          <widget class="QDoubleSpinBox" name="framerateLimitSpinBox">
           <property name="enabled">
            <bool>false</bool>
@@ -204,21 +221,21 @@
           </property>
          </widget>
         </item>
-        <item row="4" column="0">
+        <item row="7" column="0">
          <widget class="QLabel" name="antiAliasingLabel">
           <property name="text">
            <string>Anti-Aliasing</string>
           </property>
          </widget>
         </item>
-        <item row="2" column="0">
+        <item row="5" column="0">
          <widget class="QLabel" name="vSyncLabel">
           <property name="text">
            <string>Vertical Synchronization</string>
           </property>
          </widget>
         </item>
-        <item row="7" column="0">
+        <item row="10" column="0">
          <spacer name="verticalSpacer">
           <property name="orientation">
            <enum>Qt::Vertical</enum>

@@ -1,0 +1,34 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+
+#include "lib/core/layerpack.glsl"
+
+// One group per block of sixteen pixels a side.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+// layers.frag's block, as far as the reset needs.
+layout(push_constant) uniform LayerParams
+{
+    LayerSlots slots;
+    uint width;
+    uint pixels;
+    layout(offset = 20) uint count;
+}
+params;
+
+// Empties the kept slots; only flagged blocks hold any.
+void main()
+{
+    u32vec2 at = u32vec2(gl_GlobalInvocationID.xy);
+    LayerBlocks blocks = layerBlocks(params.slots, params.count, params.pixels);
+    uint32_t flag = layerBlockFlag(at, params.width, 0u);
+    if ((blocks.flags[flag] | blocks.flags[flag + 1u]) == 0u)
+        return;
+    if (at.x >= params.width || at.y >= params.pixels / params.width)
+        return;
+    uint32_t pixel = at.y * params.width + at.x;
+    for (uint32_t i = 0u; i < params.count; ++i)
+        params.slots.slots[i * params.pixels + pixel] = LAYER_EMPTY;
+}

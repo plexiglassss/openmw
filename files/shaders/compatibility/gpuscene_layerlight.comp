@@ -1,0 +1,183 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "lib/core/profile.glsl"
+#include "lib/core/scene.glsl"
+#include "lib/core/passinputs.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/sun.glsl"
+#include "lib/light/shadowparams.glsl"
+#include "lib/light/fogblock.glsl"
+#include "lib/light/aerial.glsl"
+#include "lib/light/fogvolume.glsl"
+#include "lib/light/fogdepth.glsl"
+#include "lib/light/sunblockers.glsl"
+#include "lib/light/distantshadows.glsl"
+#include "lib/light/weather.glsl"
+
+layout(set = 2, binding = OSG_PASS_SHADOW0) uniform sampler2DShadow shadowTexture0;
+layout(set = 2, binding = OSG_PASS_SHADOW1) uniform sampler2DShadow shadowTexture1;
+layout(set = 2, binding = OSG_PASS_SHADOW2) uniform sampler2DShadow shadowTexture2;
+// Sun share, sky share, the fog's cascade share, then filled.
+layout(set = 3, binding = 15, rgba16f) uniform writeonly image3D layerLight;
+
+// layerlight.glsl's slices up to the fog volume's reach.
+const int LAYER_NEAR_SLICES = 64;
+// Sun taps across one cell, in cells.
+const int LAYER_TAPS = 4;
+const vec2 LAYER_TAP[LAYER_TAPS]
+    = vec2[LAYER_TAPS](vec2(-0.125, -0.375), vec2(0.375, -0.125), vec2(0.125, 0.375), vec2(-0.375, 0.125));
+
+/// One filtered compare in a cascade.
+float layerCompare(int cascade, vec3 at)
+{
+    if (cascade == 0)
+        return texture(shadowTexture0, at);
+    if (cascade == 1)
+        return texture(shadowTexture1, at);
+    return texture(shadowTexture2, at);
+}
+
+/// The cascades' share over one cell, before any fade.
+float layerCascades(ivec3 cell, ivec3 size, float depth)
+{
+#if @shadows_enabled
+    vec3 centre = viewRay((vec2(cell.xy) + 0.5) / vec2(size.xy)) * depth;
+    // viewRay is affine: one cell's step across and down.
+    vec2 cellStep = vec2(2.0, -2.0) * depth / (vec2(projectionMatrix[0][0], projectionMatrix[1][1]) * vec2(size.xy));
+    float shadowing[LAYER_TAPS];
+    bool done[LAYER_TAPS];
+    for (int tap = 0; tap < LAYER_TAPS; ++tap)
+    {
+        shadowing[tap] = 1.0;
+        done[tap] = false;
+    }
+    int open = LAYER_TAPS;
+    // Each tap visits cascades as unshadowedLightRatio does.
+    for (int cascade = 0; cascade < 3 && open > 0; ++cascade)
+    {
+        mat4 space = shadowSpaceMatrices[cascade];
+        vec4 middle = space * vec4(centre, 1.0);
+        vec4 across = space[0] * cellStep.x;
+        vec4 down = space[1] * cellStep.y;
+#if @perspectiveShadowMaps
+        mat4 valid = validRegionMatrices[cascade];
+        vec4 validMiddle = valid * vec4(centre, 1.0);
+        vec4 validAcross = valid[0] * cellStep.x;
+        vec4 validDown = valid[1] * cellStep.y;
+#endif
+        vec4 coords[LAYER_TAPS];
+        bool inside[LAYER_TAPS];
+        bool sampled = false;
+        for (int tap = 0; tap < LAYER_TAPS; ++tap)
+        {
+            coords[tap] = middle + LAYER_TAP[tap].x * across + LAYER_TAP[tap].y * down;
+            vec2 xy = coords[tap].xy / coords[tap].w;
+            inside[tap] = !done[tap] && all(lessThan(xy, vec2(1.0))) && all(greaterThan(xy, vec2(0.0)));
+            sampled = sampled || inside[tap];
+        }
+        if (!sampled)
+            continue;
+        // Every compare issues before any result is used.
+        float term[LAYER_TAPS];
+        for (int tap = 0; tap < LAYER_TAPS; ++tap)
+        {
+            vec3 xyz = coords[tap].xyz / coords[tap].w;
+            term[tap] = layerCompare(cascade, vec3(xyz.xy, min(xyz.z, 1.0)));
+        }
+        for (int tap = 0; tap < LAYER_TAPS; ++tap)
+        {
+            if (!inside[tap])
+                continue;
+            vec3 xyz = coords[tap].xyz / coords[tap].w;
+            bool clipped = false;
+            // Indoor casters need complete blocker coverage.
+            if (sunBlockerMargin > 0.0 && term[tap] < 1.0)
+            {
+                clipped = xyz.z >= 1.0 || layerCompare(cascade, vec3(xyz.xy, 0.00002)) < 1.0;
+                vec3 axis = vec3(space[0].w, space[1].w, space[2].w);
+                float perZ = length(vec3(space[0].z, space[1].z, space[2].z) - xyz.z * axis) / coords[tap].w;
+                term[tap] = clipped
+                    ? 1.0
+                    : mix(term[tap], 1.0, sunBlockedShare(sunCascadeBlockers[cascade], xyz.xy, xyz.z, perZ));
+            }
+            shadowing[tap] = min(term[tap], shadowing[tap]);
+            bool settled = !clipped && all(lessThan(xyz, vec3(0.95, 0.95, 1.0)))
+                && all(greaterThan(xyz, vec3(0.05, 0.05, 0.0)));
+#if @perspectiveShadowMaps
+            vec4 region = validMiddle + LAYER_TAP[tap].x * validAcross + LAYER_TAP[tap].y * validDown;
+            vec3 regionXYZ = region.xyz / region.w;
+            settled = settled && all(lessThan(regionXYZ, vec3(1.0))) && all(greaterThan(regionXYZ.xy, vec2(-1.0)));
+#endif
+            if (settled)
+            {
+                done[tap] = true;
+                --open;
+            }
+        }
+    }
+    float lit = 0.0;
+    for (int tap = 0; tap < LAYER_TAPS; ++tap)
+        lit += shadowing[tap];
+    return lit / float(LAYER_TAPS);
+#else
+    return 1.0;
+#endif
+}
+
+/// The cascades' share faded as fragments fade.
+float layerFaded(float shadowing, float fade)
+{
+#if @shadows_enabled
+#if @sunShadowSoftness
+    shadowing = mix(shadowing, 1.0, weather.sunSoft.z);
+#endif
+#if @limitShadowMapDistance
+    shadowing = mix(shadowing, 1.0, fade);
+#endif
+#endif
+    return shadowing;
+}
+
+void main()
+{
+    ivec3 size = imageSize(layerLight);
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+    if (!all(lessThan(cell, size)))
+        return;
+    // The fog volume's slices, then the rest out to far.
+    float start = fogVolumeNear(near);
+    float reach = fogVolumeFar(fog.end, start);
+    float depth = cell.z < LAYER_NEAR_SLICES
+        ? fogSliceDepth(float(cell.z) + 0.5, float(LAYER_NEAR_SLICES), start, reach)
+        : fogSliceDepth(float(cell.z - LAYER_NEAR_SLICES) + 0.5, float(size.z - LAYER_NEAR_SLICES), reach,
+              max(far, 2.0 * reach));
+    vec3 ray = viewRay((vec2(cell.xy) + 0.5) / vec2(size.xy));
+    vec3 centre = ray * depth;
+
+    float fade = 0.0;
+#if @limitShadowMapDistance
+    fade = clamp((depth - shadowFadeStart) / (maximumShadowMapDistance - shadowFadeStart), 0.0, 1.0);
+#endif
+    // The fog reads it unsoftened: hidden suns sample too.
+    float cascades = fade < 1.0 ? layerCascades(cell, size, depth) : 1.0;
+    float sunLit = layerFaded(cascades, fade);
+#if @shadows_enabled && @distantShadows
+    // Far maps step toward the sun, like a lit face.
+    sunLit = min(sunLit, distantShadowRatio(centre, normalize(sun.position.xyz), depth, true));
+#endif
+#if @cloudShadows
+    sunLit *= cloudShadow(centre);
+#endif
+#if @waterCaustics
+    // The pattern filtered over the cell's width.
+    float width = depth * length(ray) * 2.0 / (projectionMatrix[0][0] * float(size.x));
+    sunLit *= causticLight(centre, vec3(width));
+#endif
+    float sky = 1.0;
+#if @skyVisibility && @distantShadows
+    sky = skyVisibility(centre, true);
+#endif
+    imageStore(layerLight, cell, vec4(sunLit, sky, cascades, 1.0));
+}

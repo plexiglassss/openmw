@@ -1,0 +1,85 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer StateBuffer
+{
+    vec4 values[];
+};
+
+struct Bounds
+{
+    vec4 minimum;
+    vec4 maximum;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer BoundsBuffer
+{
+    Bounds values[];
+};
+
+// One workgroup per system.
+struct BoundsTask
+{
+    StateBuffer states;
+    uint capacity;
+    uint padding;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TaskBuffer
+{
+    BoundsTask values[];
+};
+
+layout(push_constant) uniform ParticleParams
+{
+    TaskBuffer tasks;
+    BoundsBuffer bounds;
+    uint firstTask;
+    uint padding;
+} params;
+
+shared vec4 minimums[256];
+shared vec4 maximums[256];
+
+void main()
+{
+    uint index = params.firstTask + gl_WorkGroupID.x;
+    BoundsTask task = params.tasks.values[index];
+    uint lane = gl_LocalInvocationID.x;
+    vec3 lower = vec3(uintBitsToFloat(0x7f800000u));
+    vec3 upper = -lower;
+    float alive = 0.0;
+    for (uint particle = lane; particle < task.capacity; particle += gl_WorkGroupSize.x)
+    {
+        uint source = particle * 13u;
+        if (task.states.values[source + 2u].w <= 0.0)
+            continue;
+        vec3 position = task.states.values[source].xyz;
+        float size = task.states.values[source + 10u].x;
+        lower = min(lower, position - vec3(size));
+        upper = max(upper, position + vec3(size));
+        alive += 1.0;
+    }
+    minimums[lane] = vec4(lower, alive);
+    maximums[lane] = vec4(upper, 0.0);
+    barrier();
+    for (uint stride = gl_WorkGroupSize.x / 2u; stride > 0u; stride /= 2u)
+    {
+        if (lane < stride)
+        {
+            minimums[lane].xyz = min(minimums[lane].xyz, minimums[lane + stride].xyz);
+            minimums[lane].w += minimums[lane + stride].w;
+            maximums[lane].xyz = max(maximums[lane].xyz, maximums[lane + stride].xyz);
+        }
+        barrier();
+    }
+    if (lane == 0u)
+    {
+        params.bounds.values[index].minimum = minimums[0];
+        uvec2 slots = floatBitsToUint(task.states.values[task.capacity * 13u].xy);
+        params.bounds.values[index].maximum = vec4(maximums[0].xyz, float(slots.x - slots.y));
+    }
+}

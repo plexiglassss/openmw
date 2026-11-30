@@ -11,6 +11,10 @@ float scramble(float x, float z)
 
 vec2 randOffset(vec2 c, float time)
 {
+#if __VERSION__ >= 450
+  precise c;
+  precise time;
+#endif
   time = fract(time/1000.0);
   c = vec2(c.x * c.y /  8.0 + c.y * 0.3 + c.x * 0.2,
            c.x * c.y / 14.0 + c.y * 0.5 + c.x * 0.7);

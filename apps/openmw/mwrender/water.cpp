@@ -1,5 +1,6 @@
 #include "water.hpp"
 
+#include <iterator>
 #include <sstream>
 
 #include <osg/ClipNode>
@@ -37,9 +38,11 @@
 #include <components/fallback/fallback.hpp>
 
 #include <components/settings/values.hpp>
+#include <components/settings/weather.hpp>
 
 #include "../mwworld/cellstore.hpp"
 
+#include "gpuscene.hpp"
 #include "renderbin.hpp"
 #include "ripples.hpp"
 #include "ripplesimulation.hpp"
@@ -48,6 +51,7 @@
 
 namespace MWRender
 {
+    constexpr int sRippleMapUnit = 4;
 
     // --------------------------------------------------------------------------------------------------------------------------------
 
@@ -351,11 +355,12 @@ namespace MWRender
     };
 
     Water::Water(osg::Group* parent, osg::Group* sceneRoot, Resource::ResourceSystem* resourceSystem,
-        osgUtil::IncrementalCompileOperation* ico)
+        osgUtil::IncrementalCompileOperation* ico, GpuScene* gpuScene)
         : mRainSettingsUpdater(nullptr)
         , mParent(parent)
         , mSceneRoot(sceneRoot)
         , mResourceSystem(resourceSystem)
+        , mGpuScene(gpuScene)
         , mEnabled(true)
         , mToggled(true)
         , mTop(0)
@@ -365,9 +370,11 @@ namespace MWRender
         , mShaderWaterStateSetUpdater(nullptr)
     {
         mSimulation = std::make_unique<RippleSimulation>(mSceneRoot, resourceSystem);
+        mSimulation->setGpuScene(mGpuScene);
 
         mWaterGeom = SceneUtil::createWaterGeometry(Constants::CellSizeInUnits * 150, 40, 900);
-        mWaterGeom->setDrawCallback(new DepthClampCallback);
+        if (mGpuScene == nullptr || !mGpuScene->isEnabled())
+            mWaterGeom->setDrawCallback(new DepthClampCallback);
         mWaterGeom->setNodeMask(Mask_Water);
         mWaterGeom->setDataVariance(osg::Object::STATIC);
         mWaterGeom->setName("Water Geometry");
@@ -436,7 +443,7 @@ namespace MWRender
         mWaterGeom->setStateSet(nullptr);
         mWaterGeom->setUpdateCallback(nullptr);
 
-        if (Settings::water().mShader)
+        if (Settings::effectiveWeather().mShaderWater)
         {
             const unsigned int rttSize = Settings::water().mRttSize;
 
@@ -459,6 +466,11 @@ namespace MWRender
             createSimpleWaterStateSet(mWaterGeom, Fallback::Map::getFloat("Water_World_Alpha"));
 
         mResourceSystem->getSceneManager()->setUpNormalsRTForStateSet(mWaterGeom->getOrCreateStateSet(), true);
+        if (mGpuScene != nullptr && mGpuScene->isEnabled())
+        {
+            mWaterGeom->getOrCreateStateSet()->setMode(GL_DEPTH_CLAMP, osg::StateAttribute::ON);
+            mGpuScene->capture(*mWaterGeom, GpuProducer::Water);
+        }
 
         updateVisible();
     }
@@ -553,7 +565,7 @@ namespace MWRender
 
             if (mRipples)
             {
-                stateset->addUniform(new osg::Uniform("rippleMap", 4));
+                stateset->addUniform(new osg::Uniform("rippleMap", sRippleMapUnit));
             }
             stateset->addUniform(new osg::Uniform("nodePosition", osg::Vec3f(mWater->getPosition())));
         }
@@ -571,7 +583,7 @@ namespace MWRender
 
             if (mRipples)
             {
-                stateset->setTextureAttribute(4, mRipples->getColorTexture(), osg::StateAttribute::ON);
+                stateset->setTextureAttribute(sRippleMapUnit, mRipples->getColorTexture(), osg::StateAttribute::ON);
             }
             stateset->getUniform("nodePosition")->set(osg::Vec3f(mWater->getPosition()));
         }
@@ -591,18 +603,21 @@ namespace MWRender
     {
         // use a define map to conditionally compile the shader
         std::map<std::string, std::string> defineMap;
-        const int rippleDetail = Settings::water().mRainRippleDetail;
-        defineMap["waterRefraction"] = std::string(Settings::water().mRefraction ? "1" : "0");
+        const auto weather = Settings::effectiveWeather();
+        const int rippleDetail = weather.mRainRippleDetail;
+        defineMap["waterRefraction"] = std::string(weather.mRefraction ? "1" : "0");
         defineMap["rainRippleDetail"] = std::to_string(rippleDetail);
         defineMap["rippleMapWorldScale"] = std::to_string(RipplesSurface::sWorldScaleFactor);
         defineMap["rippleMapSize"] = std::to_string(RipplesSurface::sRTTSize) + ".0";
-        defineMap["sunlightScattering"] = Settings::water().mSunlightScattering ? "1" : "0";
-        defineMap["wobblyShores"] = Settings::water().mWobblyShores ? "1" : "0";
+        defineMap["rippleMapUnit"] = std::to_string(sRippleMapUnit);
+        defineMap["sunlightScattering"] = weather.mSunlightScattering ? "1" : "0";
+        defineMap["wobblyShores"] = weather.mWobblyShores ? "1" : "0";
 
         Stereo::shaderStereoDefines(defineMap);
 
         Shader::ShaderManager& shaderMgr = mResourceSystem->getSceneManager()->getShaderManager();
-        osg::ref_ptr<osg::Program> program = shaderMgr.getProgram("water", defineMap);
+        osg::ref_ptr<osg::Program> program
+            = shaderMgr.getProgram("water", defineMap, nullptr, {}, Shader::ProgramCapability::Instanced);
 
         constexpr VFS::Path::NormalizedView waterImage("textures/omw/water_nm.png");
         osg::ref_ptr<osg::Texture2D> normalMap(
@@ -653,6 +668,16 @@ namespace MWRender
         }
     }
 
+    std::vector<MaterialRecipe> Water::collectMaterials(
+        Shader::MaterialMode mode, const std::vector<const osg::StateSet*>& inherited) const
+    {
+        Shader::ShaderManager& shaders = mResourceSystem->getSceneManager()->getShaderManager();
+        auto result = MWRender::collectMaterials(*mWaterNode, shaders, mode, false, false, inherited, true);
+        auto ripples = mSimulation->collectMaterials(shaders, mode, inherited);
+        result.insert(result.end(), std::make_move_iterator(ripples.begin()), std::make_move_iterator(ripples.end()));
+        return result;
+    }
+
     void Water::setEnabled(bool enabled)
     {
         mEnabled = enabled;
@@ -690,6 +715,25 @@ namespace MWRender
 
         if (mReflection)
             mReflection->setWaterLevel(mTop);
+    }
+
+    void Water::setGpuScene(GpuScene* scene)
+    {
+        mGpuScene = scene;
+        mSimulation->setGpuScene(scene);
+        osg::StateSet* stateSet = mWaterGeom->getOrCreateStateSet();
+        if (scene != nullptr && scene->isEnabled())
+        {
+            mWaterGeom->setDrawCallback(nullptr);
+            stateSet->setMode(GL_DEPTH_CLAMP, osg::StateAttribute::ON);
+            scene->capture(*mWaterGeom, GpuProducer::Water);
+            scene->setWaterSurface(mWaterGeom.get());
+        }
+        else
+        {
+            mWaterGeom->setDrawCallback(new DepthClampCallback);
+            stateSet->removeMode(GL_DEPTH_CLAMP);
+        }
     }
 
     void Water::setRainIntensity(float rainIntensity)

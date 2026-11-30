@@ -1,14 +1,15 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
-uniform sampler2D diffuseMap;
-uniform sampler2D alphaMap;
+osg_Sampler2D(diffuseMap, @diffuseMapUnit)
+osg_Sampler2D(alphaMap, @alphaMapUnit)
 
-varying vec2 alphaMapUV;
-varying vec2 diffuseMapUV;
+osg_Varying(vec2, alphaMapUV)
+osg_Varying(vec2, diffuseMapUV)
 
 void main()
 {
     vec4 diffuseTex = texture2D(diffuseMap, diffuseMapUV);
     float alpha = texture2D(alphaMap, alphaMapUV).a;
-    gl_FragColor = vec4(diffuseTex.rgb, diffuseTex.a * alpha);
+    osg_FragColor = vec4(diffuseTex.rgb, diffuseTex.a * alpha);
 }

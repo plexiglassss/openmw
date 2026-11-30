@@ -8,6 +8,7 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/workqueue.hpp>
 #include <components/settings/values.hpp>
+#include <components/shader/shadermanager.hpp>
 #include <components/toutf8/toutf8.hpp>
 #include <components/vfs/filesystemarchive.hpp>
 #include <components/vfs/manager.hpp>
@@ -72,6 +73,8 @@ namespace
             mVfs.addArchive(std::make_unique<VFS::FileSystemArchive>(files / "data"));
             mVfs.buildIndex();
             mResources.getSceneManager()->setShaderPath(files / "shaders");
+            Shader::ShaderManager::DefineMap defines{ { "glslVersion", "120" }, { "disableNormals", "1" } };
+            mResources.getSceneManager()->getShaderManager().setGlobalDefines(defines);
             mMap.render();
             complete(mJobs->removeWorkItem());
             mMap.ensureLoaded();

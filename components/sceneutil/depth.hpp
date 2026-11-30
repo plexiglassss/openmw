@@ -95,10 +95,7 @@ namespace SceneUtil
 
         static void setReversed(bool reverseZ)
         {
-            [[maybe_unused]] static const bool init = [&] {
-                AutoDepth::sReversed = reverseZ;
-                return true;
-            }();
+            AutoDepth::sReversed = reverseZ;
         }
 
         static bool isReversed()

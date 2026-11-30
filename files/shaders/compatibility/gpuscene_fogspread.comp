@@ -1,0 +1,130 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/scene.glsl"
+#include "lib/light/fogblock.glsl"
+#include "lib/light/aerial.glsl"
+#include "lib/light/fogvolume.glsl"
+#include "lib/light/fogdepth.glsl"
+
+// Local light per cell.
+layout(set = 3, binding = 6, rgba16f) uniform readonly image3D fogAdded;
+layout(set = 3, binding = 7, rgba16f) uniform writeonly image3D fogSpread;
+
+layout(push_constant) uniform FogSpreadParams
+{
+    // The glow size setting.
+    float glowScale;
+};
+
+// Spread cells of the largest volume, 192 by 108.
+const int FOG_SPREAD_CELLS = 1296;
+// Cells one invocation takes at most.
+const int FOG_SPREAD_OWN = (FOG_SPREAD_CELLS + 255) / 256;
+// Angle per root optical depth: forward scattering, g 0.9.
+const float FOG_SPREAD_ANGLE = 0.26;
+// The narrowest and widest spread, in spread cells.
+const float FOG_SPREAD_NARROWEST = 1.0;
+const float FOG_SPREAD_WIDEST = 6.0;
+
+// One slice of spread cells, a channel per array.
+shared float sRed[FOG_SPREAD_CELLS];
+shared float sGreen[FOG_SPREAD_CELLS];
+shared float sBlue[FOG_SPREAD_CELLS];
+
+/// One Gaussian pass along an axis of the shared slice.
+vec3 fogBlur(ivec2 at, ivec2 step, int count, int stride, float sigma)
+{
+    int index = at.x + at.y * stride;
+    int from = int(dot(vec2(at), vec2(step)));
+    int reach = int(ceil(2.5 * sigma));
+    vec3 sum = vec3(0.0);
+    float weight = 0.0;
+    // Light spread past the view's edge is lost.
+    for (int offset = -reach; offset <= reach; ++offset)
+    {
+        float w = exp(-0.5 * float(offset * offset) / (sigma * sigma));
+        weight += w;
+        if (from + offset < 0 || from + offset >= count)
+            continue;
+        int tap = index + offset * (step.x + step.y * stride);
+        sum += w * vec3(sRed[tap], sGreen[tap], sBlue[tap]);
+    }
+    return sum / weight;
+}
+
+void main()
+{
+    ivec3 fine = imageSize(fogAdded);
+    ivec3 size = imageSize(fogSpread);
+    int slice = int(gl_WorkGroupID.z);
+    int cells = size.x * size.y;
+    float start = fogVolumeNear(near);
+    float middle = fogSliceDepth(float(slice) + 0.5, float(fine.z), start, fogVolumeFar(fog.end, start));
+    // Spread cells per radian at the view's centre.
+    vec2 perRadian = vec2(fine.xy) * abs(vec2(projectionMatrix[0][0], projectionMatrix[1][1]))
+        / (2.0 * float(FOG_SPREAD_STEP));
+
+    // Spread cells average their fine cells.
+    vec2 sigma[FOG_SPREAD_OWN];
+    for (int own = 0; own < FOG_SPREAD_OWN; ++own)
+    {
+        int index = int(gl_LocalInvocationIndex) + own * 256;
+        sigma[own] = vec2(0.0);
+        if (index >= cells)
+            continue;
+        ivec2 at = ivec2(index % size.x, index / size.x);
+        ivec2 low = at * FOG_SPREAD_STEP;
+        ivec2 high = min(low + FOG_SPREAD_STEP, fine.xy);
+        vec3 sum = vec3(0.0);
+        for (int y = low.y; y < high.y; ++y)
+            for (int x = low.x; x < high.x; ++x)
+                sum += imageLoad(fogAdded, ivec3(x, y, slice)).rgb;
+        sum /= float((high.x - low.x) * (high.y - low.y));
+        sRed[index] = sum.r;
+        sGreen[index] = sum.g;
+        sBlue[index] = sum.b;
+        // The fog's depth from the eye sets the width.
+        vec3 ray = viewRay(vec2(low + high) * 0.5 / vec2(fine.xy));
+#if @radialFog
+        float stretch = length(ray);
+#else
+        float stretch = 1.0;
+#endif
+        float depth = hazeAt(middle, ray, stretch, (mat3(osg_ViewMatrixInverse) * ray).z).x;
+        sigma[own] = clamp(FOG_SPREAD_ANGLE * glowScale * sqrt(depth) * perRadian, vec2(FOG_SPREAD_NARROWEST),
+            vec2(max(FOG_SPREAD_WIDEST * glowScale, FOG_SPREAD_NARROWEST)));
+    }
+    barrier();
+
+    vec3 across[FOG_SPREAD_OWN];
+    for (int own = 0; own < FOG_SPREAD_OWN; ++own)
+    {
+        int index = int(gl_LocalInvocationIndex) + own * 256;
+        across[own] = vec3(0.0);
+        if (index < cells)
+            across[own] = fogBlur(ivec2(index % size.x, index / size.x), ivec2(1, 0), size.x, size.x, sigma[own].x);
+    }
+    barrier();
+    for (int own = 0; own < FOG_SPREAD_OWN; ++own)
+    {
+        int index = int(gl_LocalInvocationIndex) + own * 256;
+        if (index >= cells)
+            continue;
+        sRed[index] = across[own].r;
+        sGreen[index] = across[own].g;
+        sBlue[index] = across[own].b;
+    }
+    barrier();
+
+    for (int own = 0; own < FOG_SPREAD_OWN; ++own)
+    {
+        int index = int(gl_LocalInvocationIndex) + own * 256;
+        if (index >= cells)
+            continue;
+        ivec2 at = ivec2(index % size.x, index / size.x);
+        vec3 spread = fogBlur(at, ivec2(0, 1), size.y, size.x, sigma[own].y);
+        imageStore(fogSpread, ivec3(at, slice), vec4(spread, 0.0));
+    }
+}

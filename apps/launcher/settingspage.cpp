@@ -257,6 +257,10 @@ bool Launcher::SettingsPage::loadSettings()
             antialiasAlphaTestCheckBox->setCheckState(Qt::Unchecked);
         loadSettingBool(Settings::shaders().mAdjustCoverageForAlphaTest, *adjustCoverageForAlphaTestCheckBox);
         loadSettingBool(Settings::shaders().mWeatherParticleOcclusion, *weatherParticleOcclusionCheckBox);
+        interiorFillSpinBox->setValue(Settings::shaders().mInteriorFill);
+        loadSettingBool(Settings::shaders().mPhysicalFalloff, *physicalFalloffCheckBox);
+        loadSettingBool(Settings::shaders().mFaceNormalCorrection, *faceNormalCorrectionCheckBox);
+        surfaceReliefSpinBox->setValue(Settings::shaders().mSurfaceRelief);
         loadSettingBool(Settings::game().mUseMagicItemAnimations, *magicItemAnimationsCheckBox);
         connect(animSourcesCheckBox, &QCheckBox::toggled, this, &SettingsPage::slotAnimSourcesToggled);
         loadSettingBool(Settings::game().mUseAdditionalAnimSources, *animSourcesCheckBox);
@@ -519,6 +523,10 @@ void Launcher::SettingsPage::saveSettings()
         saveSettingBool(*antialiasAlphaTestCheckBox, Settings::shaders().mAntialiasAlphaTest);
         saveSettingBool(*adjustCoverageForAlphaTestCheckBox, Settings::shaders().mAdjustCoverageForAlphaTest);
         saveSettingBool(*weatherParticleOcclusionCheckBox, Settings::shaders().mWeatherParticleOcclusion);
+        Settings::shaders().mInteriorFill.set(interiorFillSpinBox->value());
+        saveSettingBool(*physicalFalloffCheckBox, Settings::shaders().mPhysicalFalloff);
+        saveSettingBool(*faceNormalCorrectionCheckBox, Settings::shaders().mFaceNormalCorrection);
+        Settings::shaders().mSurfaceRelief.set(surfaceReliefSpinBox->value());
         saveSettingBool(*magicItemAnimationsCheckBox, Settings::game().mUseMagicItemAnimations);
         saveSettingBool(*animSourcesCheckBox, Settings::game().mUseAdditionalAnimSources);
         saveSettingBool(*weaponSheathingCheckBox, Settings::game().mWeaponSheathing);

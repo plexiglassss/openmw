@@ -70,7 +70,7 @@ namespace Terrain
 
         bool shadowcam = cv->getCurrentCamera()->getName() == "ShadowCamera";
 
-        if (cv->getCullingMode() & osg::CullStack::CLUSTER_CULLING
+        if (mClusterCullingCallback != nullptr && cv->getCullingMode() & osg::CullStack::CLUSTER_CULLING
             && clusterCull(mClusterCullingCallback, cv->getEyePoint(), shadowcam))
             return;
 
@@ -115,6 +115,27 @@ namespace Terrain
             cv->popStateSet();
         if (pushedLight)
             cv->popStateSet();
+    }
+
+    osg::BoundingBox TerrainDrawable::computeBoundingBox() const
+    {
+        const auto* vertices = dynamic_cast<const osg::Vec3Array*>(getVertexArray());
+        if (vertices == nullptr || vertices->empty())
+            return osg::Geometry::computeBoundingBox();
+        osg::BoundingBox box;
+        for (unsigned int i = 0; i < getNumPrimitiveSets(); ++i)
+        {
+            const osg::PrimitiveSet* primitives = getPrimitiveSet(i);
+            if (const auto* shorts = dynamic_cast<const osg::DrawElementsUShort*>(primitives))
+                for (const GLushort index : *shorts)
+                    box.expandBy((*vertices)[index]);
+            else if (const auto* ints = dynamic_cast<const osg::DrawElementsUInt*>(primitives))
+                for (const GLuint index : *ints)
+                    box.expandBy((*vertices)[index]);
+            else
+                return osg::Geometry::computeBoundingBox();
+        }
+        return box;
     }
 
     void TerrainDrawable::createClusterCullingCallback()

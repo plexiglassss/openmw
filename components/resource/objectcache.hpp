@@ -200,7 +200,8 @@ namespace Resource
         {
             std::lock_guard<std::mutex> lock(mMutex);
             for (const auto& [k, v] : mItems)
-                v.mValue->releaseGLObjects(state);
+                if (v.mValue != nullptr)
+                    v.mValue->releaseGLObjects(state);
         }
 
         /** call node->accept(nv); for all nodes in the objectCache. Constrained for

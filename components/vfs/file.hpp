@@ -18,6 +18,8 @@ namespace VFS
         virtual std::filesystem::file_time_type getLastModified() const = 0;
 
         virtual std::string getStem() const = 0;
+
+        virtual const std::filesystem::path& getSourcePath() const = 0;
     };
 }
 

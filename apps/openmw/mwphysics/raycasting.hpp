@@ -1,6 +1,9 @@
 #ifndef OPENMW_MWPHYSICS_RAYCASTING_H
 #define OPENMW_MWPHYSICS_RAYCASTING_H
 
+#include <initializer_list>
+#include <span>
+
 #include <osg/Vec3f>
 
 #include "../mwworld/ptr.hpp"

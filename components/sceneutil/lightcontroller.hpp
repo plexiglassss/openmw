@@ -4,6 +4,8 @@
 #include <components/sceneutil/nodecallback.hpp>
 #include <osg/Vec4f>
 
+#include <random>
+
 namespace SceneUtil
 {
 
@@ -27,6 +29,7 @@ namespace SceneUtil
         void setType(LightType type);
 
         void setDiffuse(const osg::Vec4f& color);
+        const osg::Vec4f& getDiffuse() const { return mDiffuseColor; }
         void setSpecular(const osg::Vec4f& color);
 
         void operator()(SceneUtil::LightSource* node, osg::NodeVisitor* nv);
@@ -40,6 +43,10 @@ namespace SceneUtil
         double mStartTime;
         double mLastTime;
         float mTicksToAdvance;
+        std::minstd_rand mFlickerRandom;
+        int mFlickerLight;
+        float mFlickerStart;
+        float mFlickerDuration;
     };
 
 }

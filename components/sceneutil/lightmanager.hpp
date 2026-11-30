@@ -1,10 +1,17 @@
 #ifndef OPENMW_COMPONENTS_SCENEUTIL_LIGHTMANAGER_H
 #define OPENMW_COMPONENTS_SCENEUTIL_LIGHTMANAGER_H
 
+#include <algorithm>
 #include <array>
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <set>
+#include <span>
 #include <unordered_map>
+#include <vector>
 
 #include <osg/BufferIndexBinding>
 #include <osg/BufferTemplate>
@@ -109,6 +116,20 @@ namespace SceneUtil
             mUniformCount[frameId]->set(mIndex[frameId]);
         }
 
+        /// The frame's lights, then their count, as std140.
+        void copyTo(size_t frame, std::span<std::byte> block) const
+        {
+            const size_t frameId = frame % 2;
+            const int count = mIndex[frameId];
+            for (unsigned element = 0; element < static_cast<unsigned>(count) * 3; ++element)
+            {
+                osg::Vec4f value;
+                mUniformBuffers[frameId]->getElement(element, value);
+                std::memcpy(block.data() + element * sizeof(value), value.ptr(), sizeof(value));
+            }
+            std::memcpy(block.data() + sMaxPPLightsArraySize * sizeof(osg::Vec4f), &count, sizeof(count));
+        }
+
     private:
         DoubleBuffer<int> mIndex;
         DoubleBuffer<osg::ref_ptr<osg::Uniform>> mUniformBuffers;
@@ -128,8 +149,11 @@ namespace SceneUtil
     /// position.
     class LightSource : public osg::Node
     {
+        friend class LightManager;
+
         // double buffered, since one of them may be in use by the draw thread at any given time
         DoubleBuffer<Light> mLight;
+        DoubleBuffer<unsigned int> mShadowMask{};
 
         // LightSource will affect objects within this radius
         float mRadius;
@@ -141,6 +165,20 @@ namespace SceneUtil
         size_t mLastAppliedFrame;
 
         bool mEmpty = false;
+        bool mCarried = false;
+        bool mProjectile = false;
+        bool mFirstPerson = false;
+        bool mNegative = false;
+        bool mDistant = false;
+        size_t mDistantFrame = 0;
+        int mDistantSlot = -1;
+        std::uint64_t mPagedId = 0;
+        osg::Vec4f mDistantDiffuse;
+        osg::Vec4f mDistantSpecular;
+        /// World axis, cosine; above one hides nothing.
+        osg::Vec4f mFixture{ 0.f, 0.f, -1.f, 2.f };
+        /// Where the hiding starts and ends.
+        osg::Vec2f mFixtureSpan;
 
     public:
         META_Node(SceneUtil, LightSource)
@@ -162,6 +200,35 @@ namespace SceneUtil
 
         bool getEmpty() const { return mEmpty; }
 
+        /// An actor holds it.
+        void setCarried(bool carried) { mCarried = carried; }
+
+        bool getCarried() const { return mCarried; }
+
+        void setProjectile(bool projectile) { mProjectile = projectile; }
+
+        bool getProjectile() const { return mProjectile; }
+
+        /// The player holds it in first person.
+        void setFirstPerson(bool firstPerson) { mFirstPerson = firstPerson; }
+
+        bool getFirstPerson() const { return mFirstPerson; }
+
+        /// It subtracts its colour.
+        void setNegative(bool negative) { mNegative = negative; }
+
+        bool getNegative() const { return mNegative; }
+
+        /// Paged light without flicker.
+        void setDistant(bool distant);
+
+        bool getDistant() const { return mDistant; }
+
+        /// Shared reference identity; zero means none.
+        void setPagedId(std::uint64_t id) { mPagedId = id; }
+
+        std::uint64_t getPagedId() const { return mPagedId; }
+
         /// Get the Light safe for modification in the given frame.
         /// @par May be used externally to animate the light's color/attenuation properties,
         /// and is used internally to synchronize the light's position with the position of the LightSource.
@@ -174,10 +241,31 @@ namespace SceneUtil
         /// Get the unique ID for this light source.
         int getId() const { return mId; }
 
+        /// The cone its own fixture hides.
+        void setFixture(const osg::Vec4f& cone, const osg::Vec2f& span)
+        {
+            mFixture = cone;
+            mFixtureSpan = span;
+        }
+
+        const osg::Vec4f& getFixture() const { return mFixture; }
+
+        const osg::Vec2f& getFixtureSpan() const { return mFixtureSpan; }
+
+        /// Local shadow slots this light feeds.
+        unsigned int getShadowMask(size_t frame) const { return mShadowMask[frame % 2]; }
+
+        void setShadowMask(size_t frame, unsigned int mask) { mShadowMask[frame % 2] = mask; }
+
         void setLastAppliedFrame(size_t lastAppliedFrame) { mLastAppliedFrame = lastAppliedFrame; }
 
         size_t getLastAppliedFrame() const { return mLastAppliedFrame; }
     };
+
+    /// The shipped light radius multiplier.
+    inline constexpr float sDefaultLightRadiusMultiplier = 1.75f;
+    /// Vulkan's reach at a radius multiplier of one.
+    inline constexpr float sVulkanLightReach = 1.f;
 
     struct LightSettings
     {
@@ -186,8 +274,16 @@ namespace SceneUtil
         float mMaximumLightDistance = Constants::CellSizeInUnits;
         float mLightFadeStart = 0;
         float mLightRadiusMultiplier = 1;
+        /// The reach a radius multiplier of one gives.
+        float mBaseRadiusMultiplier = 1;
+        /// Vulkan: held lights reach this much farther.
+        float mCarriedReachMultiplier = 1;
         osg::Vec3i mClusteredGridSize = { 16, 8, 24 };
         int mClusteredWorkGroupSize = 512;
+        /// The renderer entry answers for compute support.
+        bool mSupportsClustered = false;
+        /// The Vulkan entries light through clusters alone.
+        bool mRequiresClustered = false;
     };
 
     class LightManagerCullCallback;
@@ -197,20 +293,43 @@ namespace SceneUtil
     class LightManager : public osg::Group
     {
     public:
-        struct LightSourceTransform
+        struct LightSourceBound
         {
-            LightSource* mLightSource;
+            osg::ref_ptr<LightSource> mLightSource;
+            osg::BoundingSphere mWorldBound;
+            /// Classic lights keep the upstream transform.
             osg::Matrixf mWorldMatrix;
+            bool mDistant = false;
         };
 
         struct LightSourceViewBound
         {
-            LightSource* mLightSource;
+            osg::ref_ptr<LightSource> mLightSource;
             osg::BoundingSphere mViewBound;
             bool mCulled = false;
         };
 
         using LightList = std::vector<const LightSourceViewBound*>;
+
+        struct LightGrid
+        {
+            osg::Vec3f mOrigin;
+            float mCellSize = 1.f;
+            std::array<int, 3> mSize{ 0, 0, 0 };
+            std::vector<std::uint32_t> mCellStart;
+            std::vector<std::uint32_t> mEntries;
+            std::vector<std::uint32_t> mMark;
+            std::uint32_t mStamp = 0;
+            bool mBuilt = false;
+        };
+
+        struct ViewLights
+        {
+            std::vector<LightSourceViewBound> mBounds;
+            LightGrid mGrid;
+            size_t mFrame = ~size_t{ 0 };
+        };
+
         using SupportedMethods = std::array<bool, 3>;
 
         META_Node(SceneUtil, LightManager)
@@ -233,8 +352,25 @@ namespace SceneUtil
         /// Internal use only, called automatically by the LightSource's UpdateCallback
         void addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum);
 
+        void addDistantBound(LightSource* lightSource, const osg::BoundingSphere& worldBound, size_t frameNum);
+
+        /// Skips faded lights and distant lights outside the camera region.
+        void getShadowLights(size_t frameNum, const osg::BoundingSphere& region, std::vector<LightSourceBound>& lights);
+
         const std::vector<LightSourceViewBound>& getLightsInViewSpace(
             osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum);
+
+        /// Intersecting lights in collection order.
+        void getLightsIntersecting(osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum,
+            const osg::BoundingSphere& viewBound, LightList& out);
+
+        /// Drops ignored sources, then applies max lights.
+        void limitLightList(
+            const osg::BoundingSphere& viewBound, const std::set<LightSource*>* ignored, LightList& list) const;
+
+        /// The mat4 a light list entry holds.
+        osg::Matrixf makeLightData(
+            const LightSourceViewBound& bound, size_t frameNum, const osg::RefMatrix* viewMatrix) const;
 
         osg::ref_ptr<osg::StateSet> getLightListStateSet(
             const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix);
@@ -247,6 +383,42 @@ namespace SceneUtil
         int getMaxLights() const;
 
         bool isClusteredSupported() { return mSupportsClustered; }
+
+        /// What the clustered cull cached per camera.
+        struct ClusterView
+        {
+            const std::vector<PointLight>* mLights = nullptr;
+            /// Fixture cones, then a mask per light.
+            std::vector<unsigned int> mMasks;
+            /// The light source id behind each mask.
+            std::vector<int> mIds;
+            /// Why the masks are absent, or empty.
+            const char* mMaskReason = "";
+            osg::Matrixd mProjection;
+            osg::Matrixd mViewInverse;
+            float mClusterFar = 0.f;
+            osg::Vec3i mGridSize;
+            int mWorkGroupSize = 0;
+            int mMaxLightsPerCluster = 0;
+        };
+
+        /// Cones one view shades, nearest first.
+        static constexpr std::size_t sFixtureLights = 8;
+        /// Index, position, span, axis, cosine, weight.
+        static constexpr std::size_t sFixtureWords = 11;
+        /// View distance where fixture shade ends.
+        static constexpr float sFixtureDistance = 1536.f;
+
+        ClusterView clusterView(const osg::Camera* camera, size_t frameNum) const;
+
+        /// Only local actor shadows read slot masks.
+        void setShadowMasks(bool masks) { mShadowMasks = masks; }
+
+        /// Reserves world shadow records in the head.
+        void setWorldShadows(bool world) { mWorldShadows = world; }
+
+        /// The records the world shadow receiver reads.
+        void setWorldRecords(std::size_t frameNum, std::span<const unsigned int> words);
 
         std::map<std::string, std::string> getLightDefines() const;
 
@@ -264,13 +436,93 @@ namespace SceneUtil
 
         float getPointLightRadiusMultiplier() const { return mPointLightRadiusMultiplier; }
 
+        /// Vulkan: negative lights stop at the shipped reach; carried reach farther.
+        float getLightRadiusMultiplier(const LightSource& light) const
+        {
+            if (!mDistantLightsEnabled || !mVulkanReach)
+                return mPointLightRadiusMultiplier;
+            if (light.getNegative())
+                return std::min(mPointLightRadiusMultiplier, sDefaultLightRadiusMultiplier);
+            if (light.getCarried())
+                return mPointLightRadiusMultiplier * mCarriedReachMultiplier;
+            if (light.getProjectile())
+                return mPointLightRadiusMultiplier * 2.f;
+            return mPointLightRadiusMultiplier;
+        }
+
+        void setCarriedReachMultiplier(float multiplier) { mCarriedReachMultiplier = multiplier; }
+
+        /// Vulkan's reach rules, else OpenGL's; settings apply them.
+        void setVulkanReach(bool enabled);
+
+        bool getVulkanReach() const { return mVulkanReach; }
+
+        /// Vulkan: the record's fourth position word the fog reads.
+        float getFogWord(const LightSource& light) const
+        {
+            if (!mDistantLightsEnabled)
+                return 1.f;
+            // The fog glow keeps the placed reach.
+            const float share = light.getCarried() && !light.getNegative() ? 1.f / mCarriedReachMultiplier : 1.f;
+            // Negative marks the player's own light.
+            return light.getFirstPerson() ? -share : share;
+        }
+
         float getPointLightFadeEnd() const { return mPointLightFadeEnd; }
 
+        /// Depth the light clusters reach.
+        float getClusterFar() const;
+
+        /// Light strength left at a camera distance.
+        float getDistanceFade(float distance) const;
+
+        /// Minimum clustered light radius.
+        static constexpr float sDistantLightPixels = 4.f;
+
+        /// Projected pixels per world unit.
+        float getDistantPixelScale() const { return mDistantLightPixelScale.load(std::memory_order_relaxed); }
+
+        void setDistantPixelScale(float scale) { mDistantLightPixelScale.store(scale, std::memory_order_relaxed); }
+
+        /// Paged light cluster depth while the fade is off.
+        void setDistantLightRange(float range) { mDistantLightRange = range; }
+
+        /// Distant paging follows the GPU scene.
+        void setDistantLightsEnabled(bool enabled) { mDistantLightsEnabled = enabled; }
+
+        bool getDistantLightsEnabled() const { return mDistantLightsEnabled; }
+
         void enableClustered(bool enabled);
+
+        void configureBackend(bool vulkan, bool clustered);
 
         Resource::ResourceSystem* getResourceSystem() { return mResourceSystem; }
 
     private:
+        struct LightListSlot
+        {
+            const osg::RefMatrix* mViewMatrix;
+            std::uint32_t mIdsFirst;
+            std::uint32_t mIdsCount;
+            std::size_t mHash;
+            osg::ref_ptr<osg::StateSet> mStateSet;
+        };
+
+        struct LightListView
+        {
+            const osg::RefMatrix* mViewMatrix;
+            std::span<const LightSourceViewBound* const> mLights;
+        };
+
+        struct LightListHash
+        {
+            std::size_t operator()(const LightListView& key) const;
+        };
+
+        osg::ref_ptr<osg::StateSet>& getLightList(const LightList& lightList, const osg::RefMatrix* viewMatrix);
+
+        void collectDistant(size_t frameNum);
+
         void initPerObjectUniform(int targetLights);
         void initClustered();
 
@@ -280,26 +532,76 @@ namespace SceneUtil
 
         Resource::ResourceSystem* mResourceSystem;
 
-        std::vector<LightSourceTransform> mLights;
+        std::vector<LightSourceBound> mLights;
+        std::vector<std::uint64_t> mActiveLightIds;
+        bool mActiveLightIdsDirty = false;
+        std::vector<LightSourceBound> mPendingDistant;
+        struct DistantLight
+        {
+            osg::ref_ptr<LightSource> mLightSource;
+            osg::BoundingSphere mWorldBound;
+            size_t mLastSeen;
+        };
+        /// Retains lights across chunk swaps.
+        std::vector<DistantLight> mDistantLights;
+        /// Tracks slots by reference identity.
+        std::unordered_map<std::uint64_t, std::size_t> mDistantIds;
 
-        using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;
-        std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection> mLightsInViewSpace;
+        DistantLight* findDistantSlot(LightSource& light);
 
-        std::map<std::pair<const osg::RefMatrix*, std::vector<int>>, osg::ref_ptr<osg::StateSet>> mLightListStateSets;
+        ViewLights& getViewLights(osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum);
+
+        std::map<osg::observer_ptr<osg::Camera>, ViewLights> mLightsInViewSpace;
+
+        struct PooledStateSet
+        {
+            osg::ref_ptr<osg::StateSet> mStateSet;
+            osg::ref_ptr<osg::Uniform> mData;
+            osg::ref_ptr<osg::Uniform> mCount;
+        };
+
+        struct StateSetPool
+        {
+            std::vector<PooledStateSet> mStateSets;
+            std::size_t mUsed = 0;
+        };
+
+        DoubleBuffer<StateSetPool> mStateSetPools;
+
+        /// Rebuilt per frame; capacity persists.
+        std::vector<LightListSlot> mListSlots;
+        std::vector<int> mListIds;
+        std::vector<std::uint32_t> mListTable;
 
         size_t mLightingMask;
 
         std::shared_ptr<Light> mSun;
 
         bool mClusteredLighting;
+        bool mDistantLightsEnabled = false;
+        bool mVulkanReach = true;
 
         float mPointLightRadiusMultiplier;
+        float mBaseRadiusMultiplier = 1;
+        float mCarriedReachMultiplier;
         float mPointLightFadeEnd;
         float mPointLightFadeStart;
+        float mDistantLightRange = 0.f;
+        std::atomic<float> mDistantLightPixelScale{ 0.f };
 
         int mMaxLights;
 
         bool mSupportsClustered;
+
+        bool mRequiresClustered = false;
+
+        bool mShadowMasks = false;
+
+        bool mWorldShadows = false;
+
+        std::size_t mShadowMaskFrame = ~std::size_t{ 0 };
+
+        std::array<std::vector<unsigned int>, 2> mWorldRecords;
 
         std::shared_ptr<PPLightBuffer> mPPLightBuffer;
 
@@ -318,6 +620,14 @@ namespace SceneUtil
 
         struct ViewData
         {
+            bool updateCluster(size_t frameId, float clusterFar, const osg::Matrixd& projection)
+            {
+                const bool changed = mClusterFar[frameId] != clusterFar || mProjection[frameId] != projection;
+                mClusterFar[frameId] = clusterFar;
+                mProjection[frameId] = projection;
+                return changed;
+            }
+
             DoubleBuffer<osg::Matrixd> mProjection;
             DoubleBuffer<osg::ref_ptr<osg::BufferTemplate<std::vector<PointLight>>>> mGPULights;
             DoubleBuffer<osg::ref_ptr<osg::StateSet>> mStateSet;
@@ -329,7 +639,7 @@ namespace SceneUtil
             DoubleBuffer<osg::ref_ptr<osg::DispatchCompute>> mCullComputeNode;
             osg::ref_ptr<osg::ShaderStorageBufferBinding> mClusterSSBB;
 
-            float mClusterFar = 1.f;
+            DoubleBuffer<float> mClusterFar{ 1.f, 1.f };
             size_t mLastFrameNumber = 0;
         };
 

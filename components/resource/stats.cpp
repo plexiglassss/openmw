@@ -280,8 +280,9 @@ namespace Resource
         };
     }
 
-    Profiler::Profiler(bool offlineCollect, const VFS::Manager& vfs)
+    Profiler::Profiler(bool offlineCollect, const VFS::Manager& vfs, bool ownScene)
         : mOfflineCollect(offlineCollect)
+        , mOwnScene(ownScene)
         , mTextFont(getMonoFont(vfs))
     {
         _characterSize = characterSize;
@@ -304,7 +305,23 @@ namespace Resource
 
     bool Profiler::handle(const osgGA::GUIEventAdapter& ea, osgGA::GUIActionAdapter& aa)
     {
+        // Another renderer adds a detail level after the classic cycle.
+        if (!mOwnScene && !ea.getHandled() && ea.getEventType() == osgGA::GUIEventAdapter::KEYDOWN
+            && ea.getKey() == _keyEventTogglesOnScreenStats && _statsType == StatsType::LAST - 1)
+        {
+            mDetail = mDetail == 0 ? 1 : 0;
+            if (mDetail != 0)
+                return true;
+        }
+
         osgViewer::ViewerBase* viewer = nullptr;
+
+        // The cycle and collection run without the scene.
+        if (!mOwnScene && !_initialized)
+        {
+            _initialized = true;
+            _switch = new osg::Switch;
+        }
 
         bool handled = StatsHandler::handle(ea, aa);
         if (_initialized && !mInitFonts)
@@ -325,8 +342,42 @@ namespace Resource
         return handled;
     }
 
-    StatsHandler::StatsHandler(bool offlineCollect, const VFS::Manager& vfs)
+    ProfilerLayout Profiler::layout() const
+    {
+        return ProfilerLayout{ _statsWidth, _statsHeight, _leftPos, _characterSize, _lineHeight, _startBlocks,
+            _blockMultiplier, _numBlocks };
+    }
+
+    std::vector<StatsLine> Profiler::timeLines() const
+    {
+        std::vector<StatsLine> lines;
+        for (const UserStatsLine& line : _userStatsLines)
+            lines.push_back(StatsLine{ line.label, line.textColor, line.timeTakenName, false, line.barColor,
+                line.beginTimeName, line.endTimeName, line.textColor,
+                line.average && !line.timeTakenName.empty() ? line.maxValue : 0.f });
+        // osgViewer::StatsHandler::setUpScene's lines and colours, one camera.
+        const osg::Vec4f green(0.f, 1.f, 0.f, 1.f);
+        const osg::Vec4f cyan(0.f, 1.f, 1.f, 1.f);
+        const osg::Vec4f yellow(1.f, 1.f, 0.f, 1.f);
+        const osg::Vec4f orange(1.f, 0.5f, 0.f, 1.f);
+        const auto half = [](osg::Vec4f colour) { return osg::Vec4f(colour.r(), colour.g(), colour.b(), 0.5f); };
+        constexpr float traversalMax = 0.016f;
+        lines.push_back(StatsLine{ "Event", green, "Event traversal time taken", false, half(green),
+            "Event traversal begin time", "Event traversal end time", osg::Vec4f(0.f, 1.f, 0.5f, 1.f), traversalMax });
+        lines.push_back(StatsLine{ "Update", green, "Update traversal time taken", false, half(green),
+            "Update traversal begin time", "Update traversal end time", green, traversalMax });
+        lines.push_back(StatsLine{ "Cull", cyan, "Cull traversal time taken", true, half(cyan),
+            "Cull traversal begin time", "Cull traversal end time", cyan, traversalMax });
+        lines.push_back(StatsLine{ "Draw", yellow, "Draw traversal time taken", true, half(yellow),
+            "Draw traversal begin time", "Draw traversal end time", yellow, traversalMax });
+        lines.push_back(StatsLine{ "GPU", orange, "GPU draw time taken", true, half(orange), "GPU draw begin time",
+            "GPU draw end time", orange, traversalMax });
+        return lines;
+    }
+
+    StatsHandler::StatsHandler(bool offlineCollect, const VFS::Manager& vfs, bool ownScene)
         : mOfflineCollect(offlineCollect)
+        , mOwnScene(ownScene)
         , mSwitch(new osg::Switch)
         , mCamera(new osg::Camera)
         , mTextFont(getMonoFont(vfs))
@@ -409,14 +460,15 @@ namespace Resource
 
     void StatsHandler::toggle(osgViewer::ViewerBase& viewer)
     {
-        if (!mInitialized)
+        if (!mInitialized && mOwnScene)
         {
             setUpHUDCamera(viewer);
             setUpScene(viewer);
-            mInitialized = true;
         }
+        mInitialized = true;
 
-        if (mPage == mSwitch->getNumChildren())
+        const std::size_t pages = mOwnScene ? mSwitch->getNumChildren() : (mStatNames.size() + pageSize - 1) / pageSize;
+        if (mPage == pages)
         {
             mPage = 0;
 
@@ -424,6 +476,12 @@ namespace Resource
             mSwitch->setAllChildrenOff();
 
             viewer.getViewerStats()->collectStats("resource", false);
+        }
+        else if (!mOwnScene)
+        {
+            viewer.getViewerStats()->collectStats("resource", true);
+
+            ++mPage;
         }
         else
         {
@@ -608,6 +666,11 @@ namespace Resource
     void StatsHandler::getUsage(osg::ApplicationUsage& usage) const
     {
         usage.addKeyboardMouseBinding(statsHandlerKey, "On screen resource usage stats.");
+    }
+
+    ResourceLayout resourceLayout()
+    {
+        return ResourceLayout{ statsWidth, statsHeight, characterSize, backgroundMargin, backgroundSpacing, pageSize };
     }
 
     void collectStatistics(osgViewer::ViewerBase& viewer)

@@ -7,6 +7,7 @@
 #include <components/resource/resourcemanager.hpp>
 
 #include "buffercache.hpp"
+#include "material.hpp"
 #include "quadtreeworld.hpp"
 #include "vertexbuffercache.hpp"
 
@@ -29,6 +30,9 @@ namespace Terrain
     class Storage;
     class CompositeMap;
     class TerrainDrawable;
+
+    /// The drawable inside a classic chunk, GPU chunk or retry.
+    const TerrainDrawable* findTerrainDrawable(const osg::Node* node);
 
     struct TemplateKey
     {
@@ -75,6 +79,16 @@ namespace Terrain
         return TemplateKey{ .mCenter = l.mCenter, .mLod = l.mLod, .mSize = l.mSize } < r;
     }
 
+    /// Provides GPU-rendered terrain proxy geometry.
+    class GpuChunkFactory
+    {
+    public:
+        virtual ~GpuChunkFactory() = default;
+        virtual osg::ref_ptr<osg::Node> createTerrainChunk(
+            TerrainDrawable& drawable, const osg::Vec3d& worldOffset, bool lit)
+            = 0;
+    };
+
     /// @brief Handles loading and caching of terrain chunks
     class ChunkManager : public Resource::NodeResourceManager<ChunkKey>, public QuadTreeWorld::ChunkManager
     {
@@ -87,12 +101,21 @@ namespace Terrain
 
         void setCompositeMapSize(unsigned int size) { mCompositeMapSize = size; }
         void setCompositeMapLevel(float level) { mCompositeMapLevel = level; }
+        void setDetailFade(const DetailFade& fade) { mDetailFade = fade; }
         void setMaxCompositeGeometrySize(float maxCompGeometrySize) { mMaxCompGeometrySize = maxCompGeometrySize; }
+        void setLodFactor(float lodFactor) { mLodFactor = lodFactor; }
+        void setVertexLodMod(int vertexLodMod) { mVertexLodMod = vertexLodMod; }
 
         void updateTextureFiltering();
 
         void setNodeMask(unsigned int mask) { mNodeMask = mask; }
         unsigned int getNodeMask() override { return mNodeMask; }
+
+        void setGpuChunkFactory(GpuChunkFactory* factory, unsigned int proxyMask)
+        {
+            mGpuChunkFactory = factory;
+            mGpuProxyMask = proxyMask;
+        }
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
 
@@ -101,6 +124,8 @@ namespace Terrain
 
         void prepareVertices(std::span<const QuadTreeWorld::ChunkRequest> chunks,
             Misc::NativeJobPool& jobs, const std::atomic_bool& abort);
+
+        std::vector<osg::ref_ptr<osg::StateSet>> getMaterialStates() const;
 
         void releaseGLObjects(osg::State* state) override;
 
@@ -126,12 +151,17 @@ namespace Terrain
         Misc::SingleFlight<ChunkKey, osg::ref_ptr<osg::Node>> mPending;
 
         osg::ref_ptr<osg::StateSet> mMultiPassRoot;
+        GpuChunkFactory* mGpuChunkFactory = nullptr;
+        unsigned int mGpuProxyMask = 0;
+        float mLodFactor = 1.f;
+        int mVertexLodMod = 0;
 
         unsigned int mNodeMask;
 
         unsigned int mCompositeMapSize;
         float mCompositeMapLevel;
         float mMaxCompGeometrySize;
+        DetailFade mDetailFade;
     };
 
 }

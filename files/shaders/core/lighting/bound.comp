@@ -1,0 +1,247 @@
+#version @glslVersion
+
+layout(local_size_x = @workGroupSize, local_size_y = 1, local_size_z = 1) in;
+
+#include "lib/core/passinputs.glsl"
+#include "lib/light/bindings.glsl"
+
+// Every sample of a multisampled depth counts.
+#if @multisample
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2DMS sourceDepth;
+#define DEPTH_SAMPLE(coord, index) texelFetch(sourceDepth, coord, index).r
+#else
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2D sourceDepth;
+#define DEPTH_SAMPLE(coord, index) texelFetch(sourceDepth, coord, 0).r
+#endif
+
+layout(push_constant) uniform LightBoundParams
+{
+    /// Stored depth back to view space.
+    mat4 inverseProjection;
+    vec3 gridSize;
+    float near;
+    float clusterFar;
+    /// Longest list the pass leaves whole.
+    uint boundLights;
+    /// Uploaded lights, before the cull's faded copies.
+    uint lightCount;
+    /// First cluster whose list the cull caps.
+    uint capFirst;
+    /// Most lights a capped list keeps.
+    uint cap;
+};
+
+// The tiles the light cull queued.
+layout(std430, set = 0, binding = 47) restrict readonly buffer BoundWorkBuffer
+{
+    /// Indirect dispatch: listed tiles, one, one.
+    uint boundGroups[4];
+    /// Hits per tile, then the listed tiles.
+    uint boundTiles[];
+};
+
+/// Slices the shared boxes hold.
+const uint sSlices = 32u;
+/// Box margin per unit of depth.
+const float sMargin = 1.0 / 512.0;
+/// Pixels one invocation walks along a row.
+const int sRun = 8;
+
+shared uint g_Low[sSlices * 3u];
+shared uint g_High[sSlices * 3u];
+shared LightGrid g_Grid[sSlices];
+shared uint g_Reaches[@maxLightsPerCluster];
+// Every uploaded light reaching a capped cluster's box.
+shared uint g_Found;
+shared uint g_Near[@maxLightsPerCluster];
+
+// Floats as unsigned words in the same order.
+uint orderedBits(float value)
+{
+    uint bits = floatBitsToUint(value);
+    return (bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u;
+}
+
+float orderedFloat(uint bits)
+{
+    return uintBitsToFloat((bits & 0x80000000u) != 0u ? bits & 0x7fffffffu : ~bits);
+}
+
+void widen(int slice, vec3 low, vec3 high)
+{
+    if (slice < 0)
+        return;
+    for (uint axis = 0u; axis < 3u; ++axis)
+    {
+        atomicMin(g_Low[uint(slice) * 3u + axis], orderedBits(low[axis]));
+        atomicMax(g_High[uint(slice) * 3u + axis], orderedBits(high[axis]));
+    }
+}
+
+void main()
+{
+    uint slices = min(uint(gridSize.z), sSlices);
+    uint local = gl_LocalInvocationIndex;
+    uint layer = uint(gridSize.x) * uint(gridSize.y);
+    uint first = boundTiles[layer + gl_WorkGroupID.x];
+    for (uint i = local; i < slices * 3u; i += @workGroupSize)
+    {
+        g_Low[i] = ~0u;
+        g_High[i] = 0u;
+    }
+    // One load round for every slice's list.
+    if (local < slices)
+        g_Grid[local] = lightGrid[first + local * layer];
+    barrier();
+
+#if @multisample
+    ivec2 size = textureSize(sourceDepth);
+    int samples = textureSamples(sourceDepth);
+#else
+    ivec2 size = textureSize(sourceDepth, 0);
+    int samples = 1;
+#endif
+    // The depth target has the draws' screen size.
+    vec2 screenRes = vec2(size);
+    ivec2 tile = ivec2(first % uint(gridSize.x), first / uint(gridSize.x));
+    vec2 tileSize = screenRes / gridSize.xy;
+    // Fragments count tile rows from the bottom.
+    int x0 = max(int(floor(float(tile.x) * tileSize.x)) - 1, 0);
+    int x1 = min(int(ceil(float(tile.x + 1) * tileSize.x)) + 1, size.x);
+    int y0 = max(int(floor(screenRes.y - float(tile.y + 1) * tileSize.y)) - 1, 0);
+    int y1 = min(int(ceil(screenRes.y - float(tile.y) * tileSize.y)) + 1, size.y);
+    int runsPerRow = (x1 - x0 + sRun - 1) / sRun;
+    int runs = runsPerRow * max(y1 - y0, 0);
+    for (int run = int(gl_LocalInvocationIndex); run < runs; run += @workGroupSize)
+    {
+        int row = y0 + run / runsPerRow;
+        int start = x0 + (run % runsPerRow) * sRun;
+        int current = -1;
+        vec3 low = vec3(0.0);
+        vec3 high = vec3(0.0);
+        // A fixed count lets every load issue at once.
+        for (int step = 0; step < sRun; ++step)
+        {
+            int column = min(start + step, x1 - 1);
+            vec2 screenCoord = vec2(float(column) + 0.5, screenRes.y - (float(row) + 0.5));
+            bool mine = start + step < x1 && ivec2(screenCoord / tileSize) == tile;
+            ivec2 coord = ivec2(column, row);
+            vec2 ndc = vec2((float(column) + 0.5) / float(size.x) * 2.0 - 1.0,
+                1.0 - (float(row) + 0.5) / float(size.y) * 2.0);
+            for (int index = 0; index < samples; ++index)
+            {
+                float stored = DEPTH_SAMPLE(coord, index);
+                // Reversed depth clears to zero: nothing drawn there.
+                if (!mine || stored <= 0.0)
+                    continue;
+                vec4 clip = inverseProjection * vec4(ndc, stored, 1.0);
+                vec3 view = clip.xyz / clip.w;
+                int slice = int((log(abs(view.z) / near) * int(gridSize.z)) / log(clusterFar / near));
+                // Only long lists take a box.
+                if (slice < 0 || slice >= int(slices) || g_Grid[slice].count <= boundLights)
+                    continue;
+                if (slice != current)
+                {
+                    widen(current, low, high);
+                    current = slice;
+                    low = view;
+                    high = view;
+                }
+                low = min(low, view);
+                high = max(high, view);
+            }
+        }
+        widen(current, low, high);
+    }
+    barrier();
+
+    for (uint slice = 0u; slice < uint(gridSize.z); ++slice)
+    {
+        uint cluster = first + slice * layer;
+        LightGrid grid = slice < slices ? g_Grid[slice] : LightGrid(0u, 0u);
+        uint count = min(grid.count, uint(@maxLightsPerCluster));
+        // Uniform across the group, so the barriers below are safe.
+        if (count <= boundLights || g_Low[slice * 3u] > g_High[slice * 3u])
+        {
+            if (local == 0u)
+                clusterBounds[cluster] = ClusterBound(vec3(3e38), 0u, vec3(-3e38), 1u);
+            continue;
+        }
+        vec3 low = vec3(orderedFloat(g_Low[slice * 3u]), orderedFloat(g_Low[slice * 3u + 1u]),
+            orderedFloat(g_Low[slice * 3u + 2u]));
+        vec3 high = vec3(orderedFloat(g_High[slice * 3u]), orderedFloat(g_High[slice * 3u + 1u]),
+            orderedFloat(g_High[slice * 3u + 2u]));
+        // Positions interpolated beside a sample still land inside.
+        vec3 margin = vec3(max(abs(low.z), abs(high.z)) * sMargin);
+        low -= margin;
+        high += margin;
+
+        // The cap ranked the cluster box, not the drawn one.
+        bool capped = cluster >= capFirst && count >= cap;
+        if (capped)
+        {
+            if (local == 0u)
+                g_Found = 0u;
+            barrier();
+            for (uint i = local; i < lightCount; i += @workGroupSize)
+            {
+                PointLight light = pointLight[i];
+                vec3 away = clamp(light.position.xyz, low, high) - light.position.xyz;
+                // Negative lights shade from their own list.
+                if (dot(away, away) <= light.radius * light.radius && !negativeLight(light))
+                {
+                    uint at = atomicAdd(g_Found, 1u);
+                    if (at < count)
+                        g_Near[at] = i;
+                }
+            }
+        }
+
+        bool listed = local < count;
+        uint entry = listed ? lightIndexList[grid.offset + local] : 0u;
+        bool reaches = false;
+        if (listed)
+        {
+            PointLight light = pointLight[entry];
+            vec3 away = clamp(light.position.xyz, low, high) - light.position.xyz;
+            reaches = dot(away, away) <= light.radius * light.radius;
+            g_Reaches[local] = reaches ? 1u : 0u;
+        }
+        barrier();
+        // Lights reaching the box move first, both halves in order.
+        uint before = 0u;
+        uint total = 0u;
+        if (listed)
+            for (uint i = 0u; i < count; ++i)
+            {
+                total += g_Reaches[i];
+                before += i < local ? g_Reaches[i] : 0u;
+            }
+        // When every reaching light fits, all lead at full weight.
+        uint found = capped ? g_Found : ~0u;
+        if (found <= count)
+        {
+            // Index order keeps the list the same each frame.
+            if (local < found)
+            {
+                uint mine = g_Near[local];
+                uint rank = 0u;
+                for (uint i = 0u; i < found; ++i)
+                    rank += uint(g_Near[i] < mine);
+                lightIndexList[grid.offset + rank] = mine;
+            }
+            // The cull's unreached entries fill the rest.
+            uint rest = found + local - before;
+            if (listed && !reaches && rest < count)
+                lightIndexList[grid.offset + rest] = entry;
+        }
+        else if (listed)
+            lightIndexList[grid.offset + (reaches ? before : total + local - before)] = entry;
+        if (local == 0u)
+            clusterBounds[cluster] = ClusterBound(low, found <= count ? found : total, high, 1u);
+        barrier();
+    }
+    // Lookups read record zero's flag; the fill clears it.
+    if (gl_WorkGroupID.x == 0u && local == 0u)
+        clusterBounds[0].ran = 1u;
+}

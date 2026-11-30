@@ -300,6 +300,7 @@ namespace SceneUtil
                 "NifOsg::FlipController",
                 "NifOsg::KeyframeController",
                 "NifOsg::Emitter",
+                "NifOsg::ParticleProgram",
                 "NifOsg::ParticleColorAffector",
                 "NifOsg::ParticleSystem",
                 "NifOsg::GravityAffector",

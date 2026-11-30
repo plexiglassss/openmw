@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 
+#include <osg/Group>
 #include <osg/Node>
 
 #include "view.hpp"
@@ -15,6 +16,14 @@ namespace Terrain
 
     class QuadTreeNode;
     struct SceneryView;
+
+    /// Chunk that draws nothing until a cull builds it.
+    class PendingChunk : public osg::Group
+    {
+    public:
+        /// Tries the build during cull; true once it has content.
+        virtual bool ready(osg::NodeVisitor& nv) = 0;
+    };
 
     struct ViewDataEntry
     {
@@ -38,6 +47,13 @@ namespace Terrain
             return !mRenderingNode || !mRenderingComplete || (cameraReadiness && !mRenderingReadyForCamera)
                 || mRenderingSeparateScenery != separateScenery;
         }
+        bool mPending;
+    };
+
+    struct DrawnChunk
+    {
+        const QuadTreeNode* mNode;
+        osg::ref_ptr<osg::Node> mRenderingNode;
     };
 
     class ViewData : public View
@@ -79,6 +95,7 @@ namespace Terrain
         {
             if (grid != mActiveGrid)
             {
+                keepDrawn();
                 mActiveGrid = grid;
                 mEntries.clear();
                 mNumEntries = 0;
@@ -99,8 +116,17 @@ namespace Terrain
         // Immutable coverage snapshot: owns selected object graphs between frames
         // and keeps a prepared arrival alive independently of the speculative cache.
         std::shared_ptr<SceneryView> mScenery;
+        /// Lists nodes to draw; kept chunks cover pending areas.
+        void selectDrawn(std::vector<osg::Node*>& out);
+
+        std::size_t getNumKept() const { return mDrawnIsEntries ? 0 : mDrawn.size(); }
 
     private:
+        void keepDrawn();
+
+        std::vector<DrawnChunk> mDrawn;
+        std::vector<DrawnChunk> mNextDrawn;
+        bool mDrawnIsEntries = true;
         std::vector<ViewDataEntry> mEntries;
         std::vector<const QuadTreeNode*> mNodes;
         unsigned int mNumEntries;

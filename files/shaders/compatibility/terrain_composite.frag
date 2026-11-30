@@ -1,14 +1,17 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
-varying vec2 uv;
+osg_Varying(vec2, uv)
 
-uniform sampler2D diffuseMap;
+osg_Sampler2D(diffuseMap, @diffuseMapUnit)
 
-uniform mat4 texMat0;
-uniform mat4 texMat1;
+osg_ParamsBegin(TerrainCompositeParams, 2, 24)
+osg_Param(mat4, texMat0)
+osg_Param(mat4, texMat1)
+osg_ParamsEnd
 
 #if @blendMap
-uniform sampler2D blendMap;
+osg_Sampler2D(blendMap, @blendMapUnit)
 #endif
 
 void main()
@@ -16,10 +19,10 @@ void main()
     vec2 adjustedUV = (texMat0 * vec4(uv, 0.0, 1.0)).xy;
 
     vec4 diffuseTex = texture2D(diffuseMap, adjustedUV);
-    gl_FragData[0] = vec4(diffuseTex.xyz, 1.0);
+    osg_FragColor = vec4(diffuseTex.xyz, 1.0);
 
 #if @blendMap
     vec2 blendMapUV = (texMat1 * vec4(uv, 0.0, 1.0)).xy;
-    gl_FragData[0].a *= texture2D(blendMap, blendMapUV).a;
+    osg_FragColor.a *= texture2D(blendMap, blendMapUV).a;
 #endif
 }

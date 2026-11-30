@@ -1,5 +1,33 @@
-#version 440 core
+#version @glslVersion
 
+#if __VERSION__ >= 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(set = 3, binding = 0) uniform texture2D imageIn;
+layout(set = 3, binding = 1, rgba16f) restrict writeonly uniform image2D imageOut;
+
+// Reads past the edge are zero, as on OpenGL.
+vec4 loadInside(ivec2 texel)
+{
+    return all(lessThan(uvec2(texel), uvec2(textureSize(imageIn, 0)))) ? texelFetch(imageIn, texel, 0) : vec4(0.0);
+}
+#define imageLoad(image, texel) loadInside(texel)
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#define MAX_POSITIONS 100
+// Emitters in texels, the size in z.
+layout(set = 2, binding = 24) uniform RipplePositions
+{
+    vec4 positions[MAX_POSITIONS];
+};
+
+layout(push_constant) uniform RippleStep
+{
+    vec2 offset;
+    int positionCount;
+    float osg_SimulationTime;
+};
+#else
 layout (binding = 0, rgba16f) restrict writeonly uniform image2D imageOut;
 layout (binding = 1, rgba16f) restrict readonly uniform image2D imageIn;
 
@@ -11,6 +39,7 @@ uniform int positionCount;
 
 uniform float osg_SimulationTime;
 uniform vec2 offset;
+#endif
 
 #include "lib/water/ripples.glsl"
 

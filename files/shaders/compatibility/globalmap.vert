@@ -1,12 +1,13 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_vertex.glsl"
 
-varying vec2 diffuseMapUV;
-varying vec2 alphaMapUV;
+osg_Varying(vec2, diffuseMapUV)
+osg_Varying(vec2, alphaMapUV)
 
 void main()
 {
-    gl_Position = gl_ModelViewProjectionMatrix * gl_Vertex;
+    gl_Position = osg_ModelViewProjectionMatrix * osg_Vertex;
 
-    diffuseMapUV = gl_MultiTexCoord0.xy;
-    alphaMapUV = gl_MultiTexCoord1.xy;
+    diffuseMapUV = osg_MultiTexCoord0.xy;
+    alphaMapUV = osg_MultiTexCoord1.xy;
 }

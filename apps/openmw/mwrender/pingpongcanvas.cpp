@@ -1,6 +1,7 @@
 #include "pingpongcanvas.hpp"
 
 #include <cassert>
+#include <string>
 
 #include <components/shader/shadermanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -35,15 +36,17 @@ namespace MWRender
         Shader::ShaderManager::DefineMap defines;
         Stereo::shaderStereoDefines(defines);
 
+        constexpr int lastShaderUnit = 0;
         mFallbackProgram = shaderManager.getProgram("fullscreen_tri");
 
         mFallbackStateSet->setAttributeAndModes(mFallbackProgram);
-        mFallbackStateSet->addUniform(new osg::Uniform("lastShader", 0));
+        mFallbackStateSet->addUniform(new osg::Uniform("lastShader", lastShaderUnit));
         mFallbackStateSet->addUniform(new osg::Uniform("scaling", osg::Vec2f(1, 1)));
 
-        mMultiviewResolveProgram = shaderManager.getProgram("multiview_resolve");
+        mMultiviewResolveProgram
+            = shaderManager.getProgram("multiview_resolve", { { "lastShaderUnit", std::to_string(lastShaderUnit) } });
         mMultiviewResolveStateSet->setAttributeAndModes(mMultiviewResolveProgram);
-        mMultiviewResolveStateSet->addUniform(new osg::Uniform("lastShader", 0));
+        mMultiviewResolveStateSet->addUniform(new osg::Uniform("lastShader", lastShaderUnit));
     }
 
     void PingPongCanvas::setPasses(Fx::DispatchArray&& passes)

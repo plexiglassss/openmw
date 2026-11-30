@@ -329,6 +329,7 @@ namespace MWWorld
         const MWWorld::Weather* getNextWeather() const override;
 
         float getWeatherTransition() const override;
+        const MWWorld::Weather* getRegionWeather(ESM::RefId region) const override;
 
         unsigned int getNightDayMode() const override;
 
@@ -410,6 +411,9 @@ namespace MWWorld
         bool castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
             bool ignorePlayer, bool ignoreActors, bool ignoreTerrain,
             std::span<const MWWorld::Ptr> ignoreList) override;
+        void asyncCastRenderingRay(MWBase::World::RenderingRayCallback callback, const osg::Vec3f& from,
+            const osg::Vec3f& to, bool ignorePlayer, bool ignoreActors, bool ignoreTerrain,
+            std::span<const MWWorld::Ptr> ignoreList) override;
 
         void castRenderingRays(std::span<MWPhysics::RayCastingResult> out, const osg::Vec3f& origin,
             std::span<const osg::Vec3f> ends, std::span<const MWWorld::Ptr> ignore) override;
@@ -462,6 +466,7 @@ namespace MWWorld
         bool isWading(const MWWorld::ConstPtr& object) const override;
         bool isWaterWalkingCastableOnTarget(const MWWorld::ConstPtr& target) const override;
         bool isOnGround(const MWWorld::Ptr& ptr) const override;
+        osg::Vec4f groundPlane(const MWWorld::Ptr& ptr) const override;
 
         osg::Matrixf getActorHeadTransform(const MWWorld::ConstPtr& actor) const override;
 

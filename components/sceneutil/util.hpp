@@ -1,6 +1,8 @@
 #ifndef OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
 #define OPENMW_COMPONENTS_SCENEUTIL_UTIL_H
 
+#include <cmath>
+
 #include <osg/Camera>
 #include <osg/Matrixf>
 #include <osg/Texture2D>
@@ -86,7 +88,7 @@ namespace SceneUtil
             bsphere._radius = sqrlenYdash;
         if (bsphere._radius < sqrlenZdash)
             bsphere._radius = sqrlenZdash;
-        bsphere._radius = sqrtf(bsphere._radius);
+        bsphere._radius = std::sqrt(bsphere._radius);
     }
 
     osg::Vec4f colourFromRGB(unsigned int clr);

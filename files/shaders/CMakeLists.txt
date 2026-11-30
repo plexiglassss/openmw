@@ -7,18 +7,38 @@ set(SDIR ${CMAKE_CURRENT_SOURCE_DIR})
 set(DDIRRELATIVE resources/shaders)
 
 set(SHADER_FILES
+    lib/water/caustics.glsl
     lib/water/fresnel.glsl
+    lib/water/reflection.glsl
     lib/water/rain_ripples.glsl
     lib/water/ripples.glsl
     lib/view/depth.glsl
+    lib/view/screendepth.glsl
     lib/luminance/constants.glsl
     lib/particle/soft.glsl
     lib/particle/occlusion.glsl
+    lib/particle/state.glsl
     lib/util/quickstep.glsl
     lib/util/coordinates.glsl
     lib/util/distortion.glsl
+    lib/util/dither.glsl
     lib/core/fragment.glsl
+    lib/core/profile.glsl
+    lib/core/profile_vertex.glsl
+    lib/core/pullvertex.glsl
+    lib/core/profile_fragment.glsl
+    lib/core/profile_varyings.glsl
+    lib/core/passinputs.glsl
+    lib/core/gamma.glsl
+    lib/core/tonemap.glsl
     lib/core/fragment.h.glsl
+    lib/core/fragment_extensions.glsl
+    lib/core/layerpack.glsl
+    lib/core/layers.glsl
+    lib/core/layerfront.glsl
+    lib/core/layerlight.glsl
+    lib/core/waterside.glsl
+    lib/core/scene.glsl
     lib/core/fragment_multiview.glsl
     lib/core/lighting_fragment.glsl
     lib/core/lighting_vertex.glsl
@@ -28,21 +48,70 @@ set(SHADER_FILES
     lib/core/lighting_vertex_impl.glsl
     lib/core/skinning.glsl
     lib/core/vertex.glsl
+    lib/core/instance.glsl
+    lib/core/instance_identity.glsl
+    lib/core/instance.h.glsl
+    lib/core/gpuscene_types.glsl
+    lib/core/gpuscene_occlusion.glsl
+    lib/core/gpuscene_material.glsl
+    lib/core/drawcommand.glsl
+    lib/core/drawbuffers.glsl
+    lib/core/material_vertex.h.glsl
+    lib/core/material_vertex_legacy.glsl
+    lib/core/texmat.glsl
+    lib/core/material_vertex_gpu.glsl
+    lib/core/material_fragment.h.glsl
+    lib/core/material_fragment_legacy.glsl
+    lib/core/material_fragment_bindless.glsl
     lib/core/vertex.h.glsl
+    lib/core/terrainmorph.glsl
     lib/core/vertex_multiview.glsl
     lib/light/bindings.glsl
     lib/light/bindings-legacy.glsl
+    lib/light/bindings-point.glsl
     lib/light/clamp.glsl
     lib/light/locationrenderingprofile.glsl
     lib/light/objectlighting.glsl
+    lib/light/lightmasks.glsl
+    lib/light/localshadows.glsl
+    lib/light/worldfilter.glsl
+    lib/light/worldshadows.glsl
+    lib/light/cubeface.glsl
+    lib/light/facedirection.glsl
+    lib/light/gialbedo.glsl
+    lib/light/sunsoft.glsl
+    lib/light/sunblockers.glsl
+    lib/light/distantshadows.glsl
+    lib/light/ambientocclusion.glsl
+    lib/light/occlusionblur.glsl
+    lib/light/specularaa.glsl
+    lib/light/aerial.glsl
+    lib/light/fogblock.glsl
+    lib/light/fogvolume.glsl
+    lib/light/fogdepth.glsl
+    lib/light/capsules.glsl
     lib/light/util.glsl
+    lib/light/voxelgrid.glsl
+    lib/light/bluenoise.glsl
+    lib/light/screengather.glsl
+    lib/light/actorbounce.glsl
+    lib/light/octnormal.glsl
+    lib/light/shadowparams.glsl
+    lib/light/slotmask.glsl
+    lib/light/slotsurface.glsl
     lib/light/struct.glsl
+    lib/light/sun.glsl
+    lib/light/surface.glsl
+    lib/light/weather.glsl
     lib/sky/passes.glsl
     lib/material/parallax.glsl
+    lib/material/relief.glsl
+    lib/material/facenormal.glsl
     lib/material/alpha.glsl
     lib/material/struct.glsl
     lib/material/vertexcolors.glsl
     lib/material/colormodes.glsl
+    lib/material/groundcoversway.glsl
     compatibility/ripples_blobber.frag
     compatibility/ripples_simulate.frag
     compatibility/fog.glsl
@@ -53,13 +122,47 @@ set(SHADER_FILES
     compatibility/water.vert
     compatibility/water.frag
     compatibility/objects.vert
+    compatibility/puddles.vert
+    compatibility/gpuscene_cull.comp
+    compatibility/gpuscene_commands.comp
+    compatibility/gpuscene_reflection.comp
+    compatibility/gpuscene_compact.comp
+    compatibility/gpuscene_orderedstream.comp
+    compatibility/gpuscene_worldroom.comp
+    compatibility/gpuscene_worldbounds.comp
+    compatibility/gpuscene_bounce.comp
+    compatibility/gpuscene_voxelinject.comp
+    compatibility/gpuscene_worldsoft.comp
+    compatibility/gpuscene_slotshade.comp
+    compatibility/gpuscene_slabs.comp
+    compatibility/gpuscene_slabpack.comp
+    compatibility/gpuscene_waterrect.comp
+    compatibility/gpuscene_layerreset.comp
+    compatibility/gpuscene_skin.comp
+    compatibility/gpuscene_particles.comp
+    compatibility/gpuscene_simulate.comp
+    compatibility/gpuscene_particleview.comp
+    compatibility/gpuscene_particlebounds.comp
+    compatibility/gpuscene_pose.comp
+    compatibility/gpuscene_raycast.comp
     compatibility/objects.frag
+    compatibility/puddles.frag
     compatibility/terrain.vert
     compatibility/terrain.frag
     compatibility/terrain_composite.vert
     compatibility/terrain_composite.frag
     compatibility/shadows_vertex.glsl
     compatibility/shadows_fragment.glsl
+    compatibility/gpuscene_downsample.comp
+    compatibility/gpuscene_ambient.comp
+    compatibility/gpuscene_ambientblur.comp
+    compatibility/gpuscene_fogfill.comp
+    compatibility/gpuscene_fogintegrate.comp
+    compatibility/gpuscene_fogspread.comp
+    compatibility/gpuscene_layerlight.comp
+    compatibility/gpuscene_sun.comp
+    compatibility/gpuscene_prepass.frag
+    compatibility/groundcover_instance.glsl
     compatibility/shadowcasting.vert
     compatibility/shadowcasting.frag
     compatibility/normals.glsl
@@ -83,12 +186,38 @@ set(SHADER_FILES
     compatibility/bs/nolighting.frag
     compatibility/luminance/resolve.frag
     compatibility/luminance/luminance.frag
+    clockwork/blit.frag
+    clockwork/blit.vert
+    clockwork/blockermark.frag
+    clockwork/debug.frag
+    clockwork/debug.vert
+    clockwork/heat.frag
+    clockwork/heat.vert
+    clockwork/waterstamp.frag
+    clockwork/waterstamp.vert
+    clockwork/layers.frag
+    clockwork/layers.vert
+    clockwork/postadapt.frag
+    clockwork/postbloom.frag
+    clockwork/postinput.frag
+    clockwork/postinput.vert
+    clockwork/postluminance.frag
+    clockwork/posttonemap.frag
+    clockwork/present.frag
+    clockwork/present.vert
+    clockwork/guiresolve.frag
+    clockwork/shadowhud.frag
+    clockwork/shadowhud.vert
+    clockwork/stats.frag
+    clockwork/stats.vert
     core/ripples_blobber.comp
     core/ripples_simulate.comp
     core/gui.frag
     core/gui.vert
     core/lighting/cluster.comp
     core/lighting/cull.comp
+    core/lighting/slots.comp
+    core/lighting/bound.comp
 )
 
 copy_all_resource_files(${CMAKE_CURRENT_SOURCE_DIR} ${OPENMW_RESOURCES_ROOT} ${DDIRRELATIVE} "${SHADER_FILES}")

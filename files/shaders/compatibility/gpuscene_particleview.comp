@@ -1,0 +1,216 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+#include "lib/particle/state.glsl"
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer StateBuffer
+{
+    ParticleState values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer ViewBuffer
+{
+    mat4 modelView;
+    vec4 xAxis;
+    vec4 yAxis;
+    vec4 normal;
+    vec4 options;
+    uint detail;
+    uint alignment;
+    uint sortMode;
+    uint nearFirst;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer SlotBuffer
+{
+    uint values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer QuadBuffer
+{
+    vec4 values[];
+};
+
+// One render's particles; groups follow firstGroup.
+struct ViewTask
+{
+    StateBuffer states;
+    ViewBuffer view;
+    SlotBuffer slots;
+    uint capacity;
+    uint quadBase;
+    uint firstGroup;
+    uint groups;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TaskBuffer
+{
+    ViewTask values[];
+};
+
+layout(push_constant) uniform ParticleParams
+{
+    TaskBuffer tasks;
+    QuadBuffer quads;
+    uint taskCount;
+    uint firstGroup;
+} params;
+
+// AMD 20.11 rejects private structs holding buffer pointers.
+StateBuffer taskStates;
+ViewBuffer taskView;
+SlotBuffer taskSlots;
+uint taskCapacity;
+uint taskQuadBase;
+
+float particleDepth(vec3 position)
+{
+    return -(taskView.modelView * vec4(position, 1.0)).z;
+}
+
+vec3 rotateAxis(vec3 axis, vec3 angle)
+{
+    vec3 cosine = cos(angle);
+    vec3 sine = sin(angle);
+    axis = vec3(axis.x, cosine.x * axis.y - sine.x * axis.z, sine.x * axis.y + cosine.x * axis.z);
+    axis = vec3(cosine.y * axis.x + sine.y * axis.z, axis.y, -sine.y * axis.x + cosine.y * axis.z);
+    return vec3(cosine.z * axis.x - sine.z * axis.y, sine.z * axis.x + cosine.z * axis.y, axis.z);
+}
+
+void clearQuad(uint outputBase)
+{
+    for (uint chunk = 0u; chunk < 5u; ++chunk)
+        params.quads.values[outputBase + chunk] = vec4(0.0);
+}
+
+void writeQuad(uint rank, uint sourceRank)
+{
+    uint logical = sourceRank * taskView.detail;
+    // An 80-byte quad is five 16-byte stores.
+    uint outputBase = (taskQuadBase + rank) * 5u;
+    if (logical >= taskSlots.values[0])
+    {
+        clearQuad(outputBase);
+        return;
+    }
+    uint orderBase = 4u + ((taskCapacity + 1u) & ~1u);
+    uint source = taskSlots.values[orderBase + logical * 2u + 1u];
+    ParticleState particle = taskStates.values[source];
+    bool visible = taskView.sortMode == 0u || taskView.options.y <= 0.0
+        || (particle.current.w >= 0.0 && particle.current.w <= taskView.options.y);
+    if (particle.angleAlive.w <= 0.0 || !visible)
+    {
+        clearQuad(outputBase);
+        return;
+    }
+
+    vec3 xAxis = rotateAxis(taskView.xAxis.xyz * taskView.xAxis.w, particle.angleAlive.xyz);
+    vec3 yAxis = rotateAxis(taskView.yAxis.xyz * taskView.yAxis.w, particle.angleAlive.xyz);
+    if (taskView.alignment == 0u)
+    {
+        xAxis = xAxis * mat3(taskView.modelView);
+        yAxis = yAxis * mat3(taskView.modelView);
+    }
+    xAxis *= particle.current.x * taskView.options.x;
+    yAxis *= particle.current.x * taskView.options.x;
+    vec4 color = particle.color;
+    color.a *= particle.current.y;
+    if (taskView.options.z != 0.0)
+    {
+        float reach = 0.5 * particle.current.x * taskView.options.x * taskView.options.w;
+        float depth = particleDepth(particle.positionAge.xyz);
+        float near = reach > 0.0 ? clamp(depth / reach, 0.0, 1.0) : 1.0;
+        float born = clamp(particle.positionAge.w / 0.3, 0.0, 1.0);
+        color.a *= near * near * (3.0 - 2.0 * near) * born * born * (3.0 - 2.0 * born);
+    }
+    params.quads.values[outputBase] = vec4(particle.positionAge.xyz, xAxis.x);
+    params.quads.values[outputBase + 1u] = vec4(xAxis.yz, yAxis.xy);
+    params.quads.values[outputBase + 2u] = vec4(yAxis.z, taskView.normal.xyz);
+    params.quads.values[outputBase + 3u] = color;
+    params.quads.values[outputBase + 4u] = particle.texCoords;
+}
+
+shared uvec2 particleOrder[512];
+
+bool beforeParticle(uvec2 a, uvec2 b)
+{
+    return a.x < b.x || (a.x == b.x && a.y < b.y);
+}
+
+void main()
+{
+    // The last task starting at or before this group.
+    uint group = params.firstGroup + gl_WorkGroupID.x;
+    uint low = 0u;
+    uint high = params.taskCount - 1u;
+    while (low < high)
+    {
+        uint middle = (low + high + 1u) / 2u;
+        if (params.tasks.values[middle].firstGroup <= group)
+            low = middle;
+        else
+            high = middle - 1u;
+    }
+    uint local = group - params.tasks.values[low].firstGroup;
+    uint groups = params.tasks.values[low].groups;
+    taskStates = params.tasks.values[low].states;
+    taskView = params.tasks.values[low].view;
+    taskSlots = params.tasks.values[low].slots;
+    taskCapacity = params.tasks.values[low].capacity;
+    taskQuadBase = params.tasks.values[low].quadBase;
+    uint count = (taskCapacity + taskView.detail - 1u) / taskView.detail;
+    if (taskView.nearFirst == 0u || count > 512u)
+    {
+        uint stride = groups * gl_WorkGroupSize.x;
+        for (uint rank = local * gl_WorkGroupSize.x + gl_LocalInvocationID.x; rank < count; rank += stride)
+            writeQuad(rank, rank);
+        return;
+    }
+    if (local != 0u)
+        return;
+    uint size = 1u;
+    while (size < count)
+        size *= 2u;
+    uint orderBase = 4u + ((taskCapacity + 1u) & ~1u);
+    for (uint rank = gl_LocalInvocationID.x; rank < size; rank += gl_WorkGroupSize.x)
+    {
+        uint key = 0xffffffffu;
+        uint logical = rank * taskView.detail;
+        if (rank < count && logical < taskSlots.values[0])
+        {
+            uint source = taskSlots.values[orderBase + logical * 2u + 1u];
+            ParticleState particle = taskStates.values[source];
+            float depth = particleDepth(particle.positionAge.xyz);
+            if (particle.angleAlive.w > 0.0 && !isnan(depth))
+                key = floatBitsToUint(max(depth, 0.0));
+        }
+        particleOrder[rank] = uvec2(key, rank);
+    }
+    barrier();
+    for (uint width = 2u; width <= size; width *= 2u)
+    {
+        for (uint stride = width / 2u; stride > 0u; stride /= 2u)
+        {
+            for (uint rank = gl_LocalInvocationID.x; rank < size; rank += gl_WorkGroupSize.x)
+            {
+                uint other = rank ^ stride;
+                if (other <= rank)
+                    continue;
+                uvec2 a = particleOrder[rank];
+                uvec2 b = particleOrder[other];
+                bool ascending = (rank & width) == 0u;
+                if (ascending ? beforeParticle(b, a) : beforeParticle(a, b))
+                {
+                    particleOrder[rank] = b;
+                    particleOrder[other] = a;
+                }
+            }
+            barrier();
+        }
+    }
+    for (uint rank = gl_LocalInvocationID.x; rank < count; rank += gl_WorkGroupSize.x)
+        writeQuad(rank, particleOrder[rank].y);
+}

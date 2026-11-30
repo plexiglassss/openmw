@@ -21,6 +21,8 @@ namespace Resource
         const ToUTF8::StatelessUtf8Encoder* mEncoder;
         Misc::SingleFlight<std::string, Nif::NIFFilePtr> mPendingReads;
 
+        Nif::NIFFilePtr parse(VFS::Path::NormalizedView name) const;
+
     public:
         NifFileManager(const VFS::Manager* vfs, const ToUTF8::StatelessUtf8Encoder* encoder);
         ~NifFileManager();
@@ -31,6 +33,11 @@ namespace Resource
         Nif::NIFFilePtr get(VFS::Path::NormalizedView name, Nif::NIFFilePtr prepared = {});
         Nif::NIFFilePtr read(VFS::Path::NormalizedView name);
         bool isCached(VFS::Path::NormalizedView name) const;
+
+        /// Parses without caching; the caller frees the file.
+        Nif::NIFFilePtr read(VFS::Path::NormalizedView name) const;
+
+        const ToUTF8::StatelessUtf8Encoder* getEncoder() const { return mEncoder; }
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
     };

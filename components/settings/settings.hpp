@@ -5,6 +5,7 @@
 #include "gyroscopeaxis.hpp"
 #include "hrtfmode.hpp"
 #include "navmeshrendermode.hpp"
+#include "rendererentry.hpp"
 #include "windowmode.hpp"
 
 #include <components/detournavigator/collisionshapetype.hpp>
@@ -29,6 +30,8 @@ namespace Files
 
 namespace Settings
 {
+    void migrateSettings(CategorySettingValueMap& settings);
+
     ///
     /// \brief Settings management (can change during runtime)
     ///
@@ -118,6 +121,7 @@ namespace Settings
         static void set(std::string_view setting, std::string_view category, const MyGUI::Colour& value);
         static void set(std::string_view setting, std::string_view category, HrtfMode value);
         static void set(std::string_view setting, std::string_view category, WindowMode value);
+        static void set(std::string_view setting, std::string_view category, RendererEntry value);
         static void set(std::string_view setting, std::string_view category, SDLUtil::VSyncMode value);
 
     private:
@@ -223,6 +227,19 @@ namespace Settings
     inline NavMeshRenderMode Manager::getImpl<NavMeshRenderMode>(std::string_view setting, std::string_view category)
     {
         return parseNavMeshRenderMode(getString(setting, category));
+    }
+
+    RendererEntry parseRendererEntry(std::string_view value);
+
+    /// Reads unknown values as opengl with a warning.
+    RendererEntry readRendererEntry(std::string_view value);
+
+    std::string_view rendererEntryName(RendererEntry value);
+
+    template <>
+    inline RendererEntry Manager::getImpl<RendererEntry>(std::string_view setting, std::string_view category)
+    {
+        return readRendererEntry(getString(setting, category));
     }
 
     template <>

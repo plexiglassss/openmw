@@ -13,6 +13,8 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
+#include <components/files/hash.hpp>
+#include <components/files/memorystream.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/stereo/multiview.hpp>
@@ -192,6 +194,15 @@ namespace Fx
     std::string Technique::getName() const
     {
         return mName;
+    }
+
+    std::string Technique::getSourceHash() const
+    {
+        if (!mValid)
+            return {};
+        Files::IMemStream stream(mBuffer.data(), mBuffer.size());
+        const auto hash = Files::getHash(mFilePath.value(), stream);
+        return std::format("murmur3-128-4k-lf:{:016x}{:016x}", hash[0], hash[1]);
     }
 
     bool Technique::setLastModificationTime(std::filesystem::file_time_type timeStamp)

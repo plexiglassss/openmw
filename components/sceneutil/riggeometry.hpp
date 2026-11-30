@@ -5,9 +5,12 @@
 #include <osg/Matrixf>
 #include <osg/Uniform>
 
-#include <memory>
+#include <atomic>
 #include <cstdint>
+#include <memory>
+#include <mutex>
 #include <string_view>
+#include <vector>
 
 namespace SceneUtil
 {
@@ -51,8 +54,19 @@ namespace SceneUtil
         using BoneWeight = std::pair<size_t, float>;
         using BoneWeights = std::vector<BoneWeight>;
 
+        struct SkinRange
+        {
+            std::uint32_t mFirst;
+            std::uint32_t mCount;
+        };
+
+        struct SkinWeight
+        {
+            std::uint32_t mBone;
+            float mWeight;
+        };
+
         void setBoneInfo(std::vector<BoneInfo>&& bones);
-        // Convert influences in bone and weight list per vertex format
         void setInfluences(const std::vector<BoneWeights>& influences);
 
         /// Initialize this geometry from the source geometry.
@@ -64,6 +78,28 @@ namespace SceneUtil
         void setRootBone(std::string_view name);
 
         osg::ref_ptr<osg::Geometry> getSourceGeometry() const;
+        osg::Geometry* getGpuGeometry() const;
+        /// Skeleton-space palette; the update pass writes its inputs.
+        bool getLatestPalette(unsigned int& frame, std::vector<osg::Matrixf>& out, osg::Matrixf* local = nullptr) const;
+        /// Palettes and these bounds use skeleton space.
+        bool getLatestBound(unsigned int& frame, osg::BoundingBox& out) const;
+        /// The palette's first entry; generation steps on change.
+        bool getSkinTransform(unsigned int& frame, osg::Matrixf& out, unsigned int& generation) const;
+        const std::vector<std::uint32_t>& getSkinGroups() const;
+        std::size_t getSkinData(std::vector<SkinRange>& ranges, std::vector<SkinWeight>& weights) const;
+        const std::vector<BoneInfo>& getBoneInfo() const;
+        /// Zero until the skeleton resolves the bones.
+        std::size_t getBoneCount() const { return mNodes.size(); }
+        /// Null where the skeleton lacks the bone.
+        const osg::Node* getBoneNode(std::size_t index) const;
+        /// The bone's flat skeleton index, or ~0u.
+        unsigned int getBoneIndex(std::size_t index) const;
+        const Skeleton* getSkeleton() const { return mSkeleton; }
+        /// Enables Clockwork palette extraction without changing the OpenGL draw path.
+        void setGpuSceneSkinning(bool enabled) { mGpuSceneSkinning.store(enabled, std::memory_order_relaxed); }
+        void setCpuSkinning(bool enabled);
+        void setOuterCull(osg::DrawableCullCallback* callback) { mOuterCull = callback; }
+        osg::DrawableCullCallback* getOuterCull() { return mOuterCull; }
 
         // Called after shader selection/geometry adjustment. Unsupported source layouts retain CPU skinning.
         bool setGpuSkinning(bool enabled);
@@ -72,6 +108,7 @@ namespace SceneUtil
         void accept(osg::NodeVisitor& nv) override;
         bool supports(const osg::PrimitiveFunctor&) const override { return true; }
         void accept(osg::PrimitiveFunctor&) const override;
+        osg::BoundingBox computeBoundingBox() const override;
 
         struct CopyBoundingBoxCallback : osg::Drawable::ComputeBoundingBoxCallback
         {
@@ -102,6 +139,14 @@ namespace SceneUtil
         osg::ref_ptr<osg::Uniform> mTransformUniform[2];
         osg::Geometry* getGeometry() const;
         unsigned int mCurrentBuffer = 0;
+        mutable osg::ref_ptr<osg::Geometry> mGpuSceneGeometry;
+        osg::ref_ptr<osg::Geometry> makeGpuSceneGeometry() const;
+        bool acceptQuery(osg::PrimitiveFunctor& func) const;
+        bool queryPalette(unsigned int& frame, std::vector<osg::Matrixf>& palette, osg::Matrixf& local) const;
+        bool poseQuery(unsigned int frame, const std::vector<osg::Matrixf>& palette, const osg::Matrixf& local) const;
+        bool poseBound(osg::BoundingBox& box) const;
+        void sortDrawnVertices() const;
+        osg::ref_ptr<osg::DrawableCullCallback> mOuterCull;
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
         osg::ref_ptr<const osg::Vec4Array> mSourceTangents;
@@ -109,12 +154,39 @@ namespace SceneUtil
         Skeleton* mSkeleton{ nullptr };
 
         osg::ref_ptr<osg::RefMatrix> mSkinToSkelMatrix;
+        std::vector<osg::Matrixf> mCpuMatrices;
+        struct GpuSkinFrame
+        {
+            unsigned int mFrame{ 0 };
+            /// Skin transform in skeleton space.
+            osg::Matrixf mTransform;
+            /// Skin transform in the geometry frame.
+            osg::Matrixf mLocalTransform;
+            osg::BoundingBox mBounds;
+            unsigned int mGeneration{ 0 };
+            bool mValid{ false };
+        };
+        GpuSkinFrame mGpuFrame;
+        std::atomic<bool> mGpuSceneSkinning{ false };
+        bool mCpuSkinning{ true };
+        mutable std::mutex mQueryMutex;
+        mutable osg::ref_ptr<osg::Geometry> mQueryGeometry;
+        mutable unsigned int mQueryFrame{ 0 };
+        mutable bool mQueryValid{ false };
+        mutable osg::BoundingBox mQueryBox;
+        mutable unsigned int mQueryBoxFrame{ 0 };
+        mutable bool mQueryBoxValid{ false };
+        mutable std::vector<std::vector<unsigned short>> mDrawnGroups;
+        mutable osg::BoundingBox mStillBox;
+        mutable bool mDrawnKnown{ false };
+        mutable bool mDrawnValid{ false };
 
         using VertexList = std::vector<unsigned short>;
         struct InfluenceData
         {
             std::vector<BoneInfo> mBones;
             std::vector<std::pair<BoneWeights, VertexList>> mInfluences;
+            std::vector<std::uint32_t> mGroups;
             osg::Matrixf mTransform;
             std::string mRootBone;
         };
@@ -134,8 +206,10 @@ namespace SceneUtil
         bool mBoundsFirstFrame{ true };
 
         bool initFromParentSkeleton(osg::NodeVisitor* nv);
+        void buildSkinMatrices(std::vector<osg::Matrixf>& out) const;
+        void buildSkinPalette(std::vector<osg::Matrixf>& out, const osg::Matrixf& transform) const;
 
-        void updateSkinToSkelMatrix(const osg::NodePath& nodePath);
+        osg::Matrixf updateSkinToSkelMatrix(const osg::NodePath& nodePath);
     };
 
 }

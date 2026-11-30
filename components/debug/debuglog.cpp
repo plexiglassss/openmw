@@ -31,7 +31,8 @@ Log::~Log()
     if (!mShouldLog)
         return;
 
-    std::cout << std::endl;
+    // A line's number base ends with it.
+    std::cout << std::dec << std::endl;
     sLock.unlock();
 }
 

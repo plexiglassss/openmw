@@ -1,0 +1,139 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer VertexBuffer
+{
+    uint values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer IndexBuffer
+{
+    uint values[];
+};
+
+struct Ray
+{
+    vec4 origin;
+    vec4 delta;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer RayBuffer
+{
+    Ray values[];
+};
+
+struct Task
+{
+    uvec4 meta;
+    vec4 row0;
+    vec4 row1;
+    vec4 row2;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TaskBuffer
+{
+    Task values[];
+};
+
+struct Hit
+{
+    uvec4 meta;
+    uvec4 detail;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer HitBuffer
+{
+    Hit values[];
+};
+
+layout(push_constant) uniform RaycastParams
+{
+    VertexBuffer vertexBuffer;
+    IndexBuffer indexBuffer;
+    RayBuffer rayBuffer;
+    TaskBuffer taskBuffer;
+    HitBuffer hitBuffer;
+    uint rayPass;
+    uint taskBase;
+};
+
+const uint noHit = 0xffffffffu;
+const float ratioScale = 4294967040.0;
+
+vec3 worldVertex(Task task, uint corner, uint triangle)
+{
+    uint localIndex = indexBuffer.values[task.meta.y + triangle * 3u + corner];
+    uint vertex = task.meta.z + localIndex;
+    uint base = vertex * 16u;
+    vec4 local = vec4(uintBitsToFloat(
+                          uvec3(vertexBuffer.values[base], vertexBuffer.values[base + 1u], vertexBuffer.values[base + 2u])),
+        1.0);
+    return vec3(dot(task.row0, local), dot(task.row1, local), dot(task.row2, local));
+}
+
+bool intersectTriangle(Ray ray, vec3 a, vec3 b, vec3 c, out float ratio, out vec2 bary)
+{
+    vec3 first = b - a;
+    vec3 second = c - a;
+    vec3 crossDelta = cross(ray.delta.xyz, second);
+    float determinant = dot(first, crossDelta);
+    if (abs(determinant) < 1e-8)
+        return false;
+    float inverse = 1.0 / determinant;
+    vec3 offset = ray.origin.xyz - a;
+    float u = dot(offset, crossDelta) * inverse;
+    if (u < 0.0 || u > 1.0)
+        return false;
+    vec3 crossOffset = cross(offset, first);
+    float v = dot(ray.delta.xyz, crossOffset) * inverse;
+    if (v < 0.0 || u + v > 1.0)
+        return false;
+    ratio = dot(second, crossOffset) * inverse;
+    if (ratio < 0.0 || ratio > 1.0)
+        return false;
+    bary = vec2(u, v);
+    return true;
+}
+
+uint fixedRatio(float ratio)
+{
+    return min(uint(clamp(ratio, 0.0, 1.0) * ratioScale), 0xfffffffeu);
+}
+
+void main()
+{
+    uint taskIndex = taskBase + gl_WorkGroupID.y;
+    Task task = taskBuffer.values[taskIndex];
+    uint triangle = gl_GlobalInvocationID.x;
+    if (triangle >= task.meta.w)
+        return;
+
+    vec3 a = worldVertex(task, 0u, triangle);
+    vec3 b = worldVertex(task, 1u, triangle);
+    vec3 c = worldVertex(task, 2u, triangle);
+    Ray ray = rayBuffer.values[task.meta.x];
+    float ratio;
+    vec2 bary;
+    if (!intersectTriangle(ray, a, b, c, ratio, bary))
+        return;
+    uint encoded = fixedRatio(ratio);
+    if (rayPass == 0u)
+    {
+        atomicMin(hitBuffer.values[task.meta.x].meta.x, encoded);
+        return;
+    }
+    if (hitBuffer.values[task.meta.x].meta.x != encoded
+        || atomicCompSwap(hitBuffer.values[task.meta.x].meta.y, noHit, taskIndex) != noHit)
+        return;
+
+    vec3 normal = normalize(cross(b - a, c - a));
+    hitBuffer.values[task.meta.x].meta.z = triangle;
+    hitBuffer.values[task.meta.x].meta.w = floatBitsToUint(bary.x);
+    hitBuffer.values[task.meta.x].detail.x = floatBitsToUint(bary.y);
+    hitBuffer.values[task.meta.x].detail.y = floatBitsToUint(normal.x);
+    hitBuffer.values[task.meta.x].detail.z = floatBitsToUint(normal.y);
+    hitBuffer.values[task.meta.x].detail.w = floatBitsToUint(normal.z);
+}

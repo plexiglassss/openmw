@@ -9,6 +9,10 @@ namespace Misc
     {
         static const std::string sFileHash;
         static const std::string sXSoftEffect;
+        /// A flora mesh's alpha state: its leaves and fronds.
+        static const std::string sFoliage;
+        /// An environment map showing an enchantment's glow.
+        static const std::string sGlow;
     };
 }
 

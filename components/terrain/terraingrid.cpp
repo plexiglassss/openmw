@@ -136,4 +136,16 @@ namespace Terrain
         return std::make_unique<MyView>();
     }
 
+    void TerrainGrid::rebuildViews()
+    {
+        clearAssociatedCaches();
+        for (auto& [cell, node] : mGrid)
+        {
+            osg::ref_ptr<osg::Node> rebuilt
+                = buildTerrain(nullptr, 1.f, osg::Vec2f(cell.first + 0.5f, cell.second + 0.5f));
+            mTerrainRoot->replaceChild(node, rebuilt);
+            node = std::move(rebuilt);
+        }
+        updateWaterCulling();
+    }
 }

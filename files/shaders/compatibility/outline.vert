@@ -1,9 +1,10 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_vertex.glsl"
 
 #include "lib/core/vertex.h.glsl"
 
 void main(void)
 {
-    gl_Position = modelToClip(gl_Vertex);
-    gl_ClipVertex = modelToView(gl_Vertex);
+    gl_Position = modelToClip(osg_Vertex);
+    osg_ClipVertex(modelToView(osg_Vertex));
 }

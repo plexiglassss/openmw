@@ -56,7 +56,11 @@ namespace MWRender
         Mask_Lighting = (1 << 19),
 
         Mask_Groundcover = (1 << 20),
+        // Preserve GPU-drawn geometry for intersections.
+        Mask_GpuProxy = (1 << 21),
     };
+
+    constexpr inline unsigned int sFarShadowMask = Mask_Scene | Mask_Static | Mask_Terrain;
 
     // Defines masks to remove when using ToggleWorld command
     constexpr inline unsigned int sToggleWorldMask

@@ -10,6 +10,12 @@ namespace SceneUtil
     osg::GLExtensions& getGLExtensions();
     bool supportsGpuSkinning();
 
+    /// Selects a GL table, or none without a context.
+    void setGLExtensions(osg::GLExtensions* extensions);
+
+    /// Closes a context and keeps its id from reuse.
+    void closeContext(osg::GraphicsContext& context);
+
     class GetGLExtensionsOperation : public osg::GraphicsOperation
     {
     public:

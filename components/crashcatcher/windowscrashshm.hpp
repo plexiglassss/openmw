@@ -3,6 +3,8 @@
 
 #include <components/misc/windows.hpp>
 
+#include <cstdint>
+
 namespace Crash
 {
 
@@ -54,7 +56,17 @@ namespace Crash
             CONTEXT mContext;
             EXCEPTION_RECORD mExceptionRecord;
         } mCrashed;
+
+        /// The app's crash arena, which the monitor copies.
+        struct Arena
+        {
+            const char* mAddress;
+            std::uint64_t mSize;
+        } mArena;
     };
+
+    // The mapping size is passed as two 16-bit words.
+    static_assert(sizeof(CrashSHM) <= 0xffff);
 
 } // namespace Crash
 

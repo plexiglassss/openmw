@@ -34,6 +34,7 @@
 #include <components/sceneutil/positionattitudetransform.hpp>
 
 #include "../mwrender/animation.hpp"
+#include "../mwrender/renderingmanager.hpp"
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/luamanager.hpp"
@@ -1042,6 +1043,8 @@ namespace MWMechanics
                 }
             }
 
+            if (soundgen == "left" || soundgen == "right")
+                MWBase::Environment::get().getWorld()->getRenderingManager()->footstep(mPtr, soundgen == "left");
             const ESM::RefId sound = charClass.getSoundIdFromSndGen(mPtr, soundgen);
             if (!sound.empty())
             {
@@ -2455,6 +2458,7 @@ namespace MWMechanics
             }
         }
 
+        mAnimation->updateAlpha(duration);
         osg::Vec3f movementFromAnimation
             = mAnimation->runAnimation(mSkipAnim && !isScriptedAnimPlaying() ? 0.f : duration);
 
@@ -2898,6 +2902,7 @@ namespace MWMechanics
             return;
 
         float alpha = 1.f;
+        float chameleonAlpha = 1.f;
 
         // We should take actor's invisibility in account
         if (mPtr.getClass().isActor())
@@ -2920,12 +2925,12 @@ namespace MWMechanics
                                   .getMagnitude();
             if (chameleon)
             {
-                alpha *= std::clamp(1.f - chameleon / 100.f, 0.25f, 0.75f);
+                chameleonAlpha = std::clamp(1.f - chameleon / 100.f, 0.25f, 0.75f);
             }
         }
 
         // TODO: implement a dithering shader rather than just change object transparency.
-        mAnimation->setAlpha(visibility, alpha);
+        mAnimation->setAlpha(visibility, alpha, chameleonAlpha);
     }
 
     std::string_view CharacterController::getMovementBasedAttackType() const

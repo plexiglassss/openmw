@@ -3,6 +3,7 @@
 
 #include <format>
 #include <optional>
+#include <string_view>
 #include <variant>
 
 #include <osg/Texture2D>
@@ -224,6 +225,42 @@ namespace Fx
                     mData);
             }
 
+            /// True when the value is a uniform, not a constant.
+            bool isLoose() const
+            {
+                return std::visit(
+                    [&](auto&& arg) {
+                        return arg.isArray()
+                            || Settings::ShaderManager::get().getMode() == Settings::ShaderManager::Mode::Debug
+                            || !mStatic;
+                    },
+                    mData);
+            }
+
+            std::string_view getGLSLType() const
+            {
+                return std::visit(
+                    [](auto&& arg) -> std::string_view {
+                        using T = typename std::decay_t<decltype(arg)>::value_type;
+                        if constexpr (std::is_same_v<T, osg::Vec2f>)
+                            return "vec2";
+                        else if constexpr (std::is_same_v<T, osg::Vec3f>)
+                            return "vec3";
+                        else if constexpr (std::is_same_v<T, osg::Vec4f>)
+                            return "vec4";
+                        else if constexpr (std::is_same_v<T, float>)
+                            return "float";
+                        else if constexpr (std::is_same_v<T, int>)
+                            return "int";
+                        else
+                        {
+                            static_assert(std::is_same_v<T, bool>, "Non-exhaustive visitor");
+                            return "bool";
+                        }
+                    },
+                    mData);
+            }
+
             std::optional<std::string> getGLSL()
             {
                 if (mSamplerType)
@@ -245,9 +282,7 @@ namespace Fx
 
                         auto value = arg.getValue();
 
-                        const bool useUniform = arg.isArray()
-                            || (Settings::ShaderManager::get().getMode() == Settings::ShaderManager::Mode::Debug
-                                || mStatic == false);
+                        const bool useUniform = isLoose();
                         const std::string uname
                             = arg.isArray() ? std::format("{}[{}]", mName, arg.getArray().size()) : mName;
 

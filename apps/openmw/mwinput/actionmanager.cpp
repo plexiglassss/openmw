@@ -2,8 +2,12 @@
 
 #include <MyGUI_InputManager.h>
 
+#include <osg/Image>
+
 #include <SDL_keyboard.h>
 
+#include <components/diagnostics/identity.hpp>
+#include <components/l10n/manager.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -17,6 +21,9 @@
 #include "../mwworld/class.hpp"
 #include "../mwworld/globals.hpp"
 #include "../mwworld/player.hpp"
+
+#include "../mwrender/capture.hpp"
+#include "../mwrender/renderingmanager.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/npcstats.hpp"
@@ -36,6 +43,31 @@ namespace MWInput
 
     void ActionManager::update(float dt)
     {
+        if (!mCaptures.empty())
+        {
+            auto& environment = MWBase::Environment::get();
+            auto& manager = environment.getWorld()->getRenderingManager()->getCaptureManager();
+            std::erase_if(mCaptures, [&](const std::string& id) {
+                const auto status = manager.status(id);
+                if (status.mState == Diagnostics::CaptureState::Pending
+                    || status.mState == Diagnostics::CaptureState::Writing)
+                    return false;
+                if (Settings::general().mNotifyOnSavedScreenshot)
+                {
+                    std::string message = "#{OMWEngine:DiagnosticsFailed}";
+                    if (status.mState != Diagnostics::CaptureState::Failed)
+                    {
+                        const char* key = status.mState == Diagnostics::CaptureState::Complete ? "DiagnosticsSaved"
+                                                                                               : "DiagnosticsPartial";
+                        auto l10n = environment.getL10nManager()->getContext("OMWEngine");
+                        message = l10n->formatMessage(key, { "file" }, { L10n::toUnicode(status.mPath) });
+                    }
+                    environment.getWindowManager()->scheduleMessageBox(
+                        std::move(message), MWGui::ShowInDialogueMode_Never);
+                }
+                return true;
+            });
+        }
         if (mBindingsManager->actionIsActive(A_MoveForward) || mBindingsManager->actionIsActive(A_MoveBackward)
             || mBindingsManager->actionIsActive(A_MoveLeft) || mBindingsManager->actionIsActive(A_MoveRight)
             || mBindingsManager->actionIsActive(A_Jump) || mBindingsManager->actionIsActive(A_Sneak)
@@ -122,6 +154,12 @@ namespace MWInput
             case A_TogglePostProcessorHUD:
                 windowManager->togglePostProcessorHud();
                 break;
+            case A_Snapshot:
+                capture(false);
+                break;
+            case A_Trace:
+                capture(true);
+                break;
             case A_QuickSave:
                 quickSave();
                 break;
@@ -167,6 +205,24 @@ namespace MWInput
     void ActionManager::screenshot()
     {
         mTakeScreenshot();
+    }
+
+    void ActionManager::capture(bool trace)
+    {
+        MWRender::CaptureManager& manager
+            = MWBase::Environment::get().getWorld()->getRenderingManager()->getCaptureManager();
+        if (trace && manager.stopTrace())
+            return;
+        const std::string id = manager.allocateId();
+        if (trace)
+        {
+            MWRender::CaptureOptions options;
+            options.mDeltas = true;
+            manager.trace(id, Settings::diagnostics().mTraceSeconds, options);
+        }
+        else
+            manager.snapshot(id, MWRender::CaptureOptions{});
+        mCaptures.push_back(id);
     }
 
     void ActionManager::toggleMainMenu()

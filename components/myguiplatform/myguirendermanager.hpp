@@ -1,9 +1,13 @@
 #ifndef OPENMW_COMPONENTS_MYGUIPLATFORM_MYGUIRENDERMANAGER_H
 #define OPENMW_COMPONENTS_MYGUIPLATFORM_MYGUIRENDERMANAGER_H
 
+#include "guibatch.hpp"
+
 #include <MyGUI_RenderManager.h>
 
 #include <osg/ref_ptr>
+
+#include <vector>
 
 namespace Resource
 {
@@ -123,6 +127,12 @@ namespace MyGUIPlatform
         /*internal:*/
 
         void collectDrawCalls();
+
+        /// The last collected frame's batches, for a second consumer.
+        void collectBatches(std::vector<GuiBatch>& out) const;
+
+        /// The post-render camera the batches draw under.
+        osg::Camera* getGuiCamera() { return mGuiRoot; }
     };
 
 }

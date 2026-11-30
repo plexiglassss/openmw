@@ -1,0 +1,68 @@
+EXPERIMENTAL CLOCKWORK VULKAN BUILD
+
+This package is built from the custom OpenMW 0.52 RC1 source with selected
+Clockwork renderer changes. It keeps the current Lua/LuaJIT runtime, custom
+save logic and existing visual setting defaults. Vulkan is an explicit choice;
+launching openmw.exe normally still selects OpenGL unless settings.cfg says
+otherwise. A successful compilation does not prove this package is safe for
+your playthrough or that Vulkan rendered a frame.
+
+INSTALL INTO A SEPARATE FOLDER
+
+Extract the COMPLETE experimental engine archive into a new empty folder.
+Keep the executables, DLLs, resources, licenses and supplied bootstrap
+openmw.cfg together. Do not overlay this archive onto your working engine.
+This is an engine package. It does not replace or update author mod files.
+Do not add the optional OpenGL frame-generation proxy to this Vulkan folder.
+
+TEST WITH A COPY OF YOUR PROFILE AND SAVE
+
+1. Create a new directory for a copied configuration, for example
+   F:\Modding\OpenMW-Vulkan-Profile.
+2. Copy your active openmw.cfg and settings.cfg into that directory. Copy the
+   shared location-rendering.yaml there too if you use it. Keep your data and
+   content entries intact. Check that paths in the copy still resolve to the
+   intended existing mod files. The copied openmw.cfg must be self-contained:
+   resolve any config= includes into the copy, keeping their effective order,
+   rather than pointing at an active configuration directory. The wrapper
+   refuses a copied file that still contains config= directives.
+3. Create a userdata\saves subdirectory inside the copied profile. Copy only
+   the saves you want to test into it, preserving their character subfolders.
+   Keep the original saves untouched.
+4. From the experimental engine folder, run:
+
+     Run-Vulkan.cmd "F:\Modding\OpenMW-Vulkan-Profile"
+
+   The wrapper replaces the bootstrap config-directory list with the copied
+   directory, sets user-data to its userdata subdirectory and explicitly
+   requests the Vulkan 1.3 renderer.
+   Its first argument must be a COPY, not your active configuration directory.
+   Normal engine settings writes go to the selected configuration directory.
+
+CONFIRM THE ACTUAL RENDERER
+
+Read openmw.log and renderer.status in the selected log/config directory.
+Check that the actual running renderer is Vulkan. The launcher reports both
+the requested renderer and the last renderer used. A fallback to OpenGL is
+not a successful Vulkan test. The engine may refuse an entry that your GPU
+or driver does not support, or recover from a previous renderer startup
+failure. Keep the status and log with any screenshots or bug report.
+
+The new lighting, particle, weather and shadow upgrade groups start disabled
+so the first comparison uses the existing visual style. They can be enabled
+explicitly in the copied settings. The Water upgrade group remains enabled
+because disabling it also disables an existing shader-water selection; the
+existing shader and refraction settings still control those choices.
+
+Compare the same copied save and settings in both backends. Check loading,
+movement, menus, maps, negative-light interiors, post-processing, terrain,
+paging, groundcover, animation and a new save/load round trip. Do not replace
+your working engine until these checks and the preservation gates pass.
+
+The separate Windows CI artifacts include native test XML. GPU-dependent
+tests can be skipped when a hosted runner has no suitable Vulkan device.
+Those skips are recorded; they are not evidence that GPU rendering passed.
+The separate Linux Vulkan runtime job uses Lavapipe with an Xvfb window and
+requires the named frame-copy, profile, paging and swapchain tests to execute
+without skips. The inherited cumulative workflow also runs all its existing
+specialized execution modes. Neither job replaces copied-save gameplay checks.

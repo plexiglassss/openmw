@@ -38,6 +38,8 @@ namespace VFS
             return std::filesystem::last_write_time(mFile->getFile()->getPath());
         }
 
+        const std::filesystem::path& getSourcePath() const override { return mFile->getFile()->getPath(); }
+
         std::string getStem() const override
         {
             std::string_view name = mInfo->name();

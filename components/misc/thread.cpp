@@ -2,6 +2,7 @@
 
 #include <components/debug/debuglog.hpp>
 
+#include <algorithm>
 #include <cstring>
 #include <thread>
 
@@ -91,3 +92,44 @@ namespace Misc
 }
 
 #endif
+
+#ifdef _WIN32
+#include <components/misc/windows.hpp>
+#else
+#include <unistd.h>
+#endif
+
+#ifdef __linux__
+#include <sched.h>
+#endif
+
+namespace Misc
+{
+    unsigned getUsableThreadCount()
+    {
+#ifdef __linux__
+        // An affinity mask narrows what the machine offers.
+        cpu_set_t set;
+        CPU_ZERO(&set);
+        if (sched_getaffinity(0, sizeof(set), &set) == 0 && CPU_COUNT(&set) > 0)
+            return static_cast<unsigned>(CPU_COUNT(&set));
+#endif
+        return std::max(std::thread::hardware_concurrency(), 1u);
+    }
+
+    std::uint64_t getPhysicalMemoryBytes()
+    {
+#ifdef _WIN32
+        MEMORYSTATUSEX status{};
+        status.dwLength = sizeof(status);
+        if (GlobalMemoryStatusEx(&status))
+            return status.ullTotalPhys;
+#else
+        const long pages = sysconf(_SC_PHYS_PAGES);
+        const long pageSize = sysconf(_SC_PAGE_SIZE);
+        if (pages > 0 && pageSize > 0)
+            return static_cast<std::uint64_t>(pages) * static_cast<std::uint64_t>(pageSize);
+#endif
+        return 0;
+    }
+}

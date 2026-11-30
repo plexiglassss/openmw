@@ -1,0 +1,67 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/drawbuffers.glsl"
+
+layout(push_constant) uniform CompactParams
+{
+    Commands commands;
+    Spans spans;
+    uint commandCount;
+    uint compactCommand;
+    uint gateCommand;
+    uint bucketCount;
+    uint mainView;
+    uint sourceCommand;
+};
+
+shared uint sums[2][256];
+
+// One group packs a bucket's live commands for one view.
+void main()
+{
+    uint bucket = gl_WorkGroupID.x;
+    uint region = gl_WorkGroupID.y;
+    // The main view draws whole spans.
+    if (region == mainView)
+        return;
+    uint gate = gateCommand + region * bucketCount + bucket;
+    // An empty bucket keeps its zero count.
+    if (commands.values[gate].count == 0u)
+        return;
+    uvec2 span = spans.values[bucket];
+    uint start = region * commandCount + span.x;
+    uint source = sourceCommand + start;
+    // Each lane owns one run of neighbouring commands.
+    uint lane = gl_LocalInvocationID.x;
+    uint run = (span.y + 255u) / 256u;
+    uint first = min(lane * run, span.y);
+    uint last = min(first + run, span.y);
+    uint live = 0u;
+    for (uint index = first; index < last; ++index)
+        live += commands.values[source + index].instanceCount != 0u ? 1u : 0u;
+    uint total = live;
+    uint side = 0u;
+    sums[side][lane] = total;
+    barrier();
+    for (uint stride = 1u; stride < 256u; stride <<= 1u)
+    {
+        if (lane >= stride)
+            total += sums[side][lane - stride];
+        side ^= 1u;
+        sums[side][lane] = total;
+        barrier();
+    }
+    // Live commands keep their order.
+    uint target = compactCommand + start + total - live;
+    for (uint index = first; index < last; ++index)
+    {
+        Command command = commands.values[source + index];
+        if (command.instanceCount != 0u)
+            commands.values[target++] = command;
+    }
+    if (lane == 255u)
+        commands.values[gate].count = total;
+}

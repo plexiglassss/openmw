@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <vector>
 
@@ -80,6 +81,8 @@ namespace MWRender
          */
         void cleanupCameras();
 
+        void refreshRenderer();
+
         /**
          * Set the position & direction of the player, and returns the position in map space through the reference
          * parameters.
@@ -132,6 +135,15 @@ namespace MWRender
 
         struct MapSegment
         {
+            struct RenderRequest
+            {
+                float mLeft;
+                float mTop;
+                osg::Vec3d mUp;
+                float mZMin;
+                float mZMax;
+            };
+
             void initFogOfWar();
             void loadFogOfWar(const ESM::FogTexture& fog);
             void saveFogOfWar(ESM::FogTexture& fog) const;
@@ -142,6 +154,7 @@ namespace MWRender
             osg::ref_ptr<osg::Texture2D> mMapTexture;
             osg::ref_ptr<osg::Texture2D> mFogOfWarTexture;
             osg::ref_ptr<osg::Image> mFogOfWarImage;
+            std::optional<RenderRequest> mRender;
         };
 
         typedef std::map<std::pair<int, int>, MapSegment> SegmentMap;

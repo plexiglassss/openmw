@@ -42,6 +42,13 @@ namespace MWRender
 
         void setPaused(bool paused) { mPaused = paused; }
 
+        /// The step the frame's cull prepared; null when paused.
+        const osg::StateSet* getStep(unsigned int frameNumber) const
+        {
+            const State& state = mState[frameNumber % mState.size()];
+            return state.mPaused ? nullptr : state.mStateset.get();
+        }
+
         void traverse(osg::NodeVisitor& nv) override;
 
         void releaseGLObjects(osg::State* state) const override;

@@ -1,9 +1,13 @@
-#include "templateref.hpp"
 #include "riggeometry.hpp"
+#include "templateref.hpp"
 
 #include <osg/MatrixTransform>
 
 #include <osgUtil/CullVisitor>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
 
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
@@ -12,13 +16,64 @@
 #include "util.hpp"
 #include "vertexattributes.hpp"
 
-#include <cmath>
 #include <mutex>
 
 namespace SceneUtil
 {
     namespace
     {
+        bool isAffine(const osg::Matrixf& matrix)
+        {
+            return matrix(0, 3) == 0.f && matrix(1, 3) == 0.f && matrix(2, 3) == 0.f && matrix(3, 3) == 1.f;
+        }
+
+        // Rounds like osg::Matrixf::postMult; skips its zero terms
+        void multiplyAffine(osg::Matrixf& left, const osg::Matrixf& right)
+        {
+            const osg::Matrixf copy(left);
+            for (int row = 0; row < 4; ++row)
+                for (int column = 0; column < 3; ++column)
+                {
+                    float sum = copy(row, 0) * right(0, column) + copy(row, 1) * right(1, column)
+                        + copy(row, 2) * right(2, column);
+                    if (row == 3)
+                        sum += right(3, column);
+                    left(row, column) = sum;
+                }
+        }
+
+        // Affine poses skip preMult's divide by one
+        osg::Vec3f poseAffine(const osg::Matrixf& matrix, const osg::Vec3f& vertex)
+        {
+            return osg::Vec3f(
+                matrix(0, 0) * vertex.x() + matrix(1, 0) * vertex.y() + matrix(2, 0) * vertex.z() + matrix(3, 0),
+                matrix(0, 1) * vertex.x() + matrix(1, 1) * vertex.y() + matrix(2, 1) * vertex.z() + matrix(3, 1),
+                matrix(0, 2) * vertex.x() + matrix(1, 2) * vertex.y() + matrix(2, 2) * vertex.z() + matrix(3, 2));
+        }
+
+        // Weighted bone matrices in the geometry frame.
+        bool blendInfluence(const RigGeometry::BoneWeights& weights, const std::vector<osg::Matrixf>& palette,
+            const osg::Matrixf& local, osg::Matrixf& out)
+        {
+            osg::Matrixf result(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+            for (const auto& [bone, weight] : weights)
+            {
+                if (bone + 1 >= palette.size())
+                    return false;
+                const float* matrix = palette[bone + 1].ptr();
+                float* value = result.ptr();
+                for (int i = 0; i < 16; ++i, ++value, ++matrix)
+                    if (i % 4 != 3)
+                        *value += *matrix * weight;
+            }
+            if (isAffine(local))
+                multiplyAffine(result, local);
+            else
+                result *= local;
+            out = result;
+            return true;
+        }
+
         bool finiteAffine(const osg::Matrixf& matrix)
         {
             for (unsigned int i = 0; i < 16; ++i)
@@ -164,6 +219,13 @@ namespace SceneUtil
         for (unsigned int i = 0; i < 2; ++i)
             mGeometry[i] = nullptr;
 
+        mGpuSceneGeometry = nullptr;
+        mQueryGeometry = nullptr;
+        mQueryValid = false;
+        mQueryBoxValid = false;
+        mDrawnGroups.clear();
+        mDrawnKnown = false;
+        mGpuFrame.mValid = false;
         mSourceGeometry = sourceGeometry;
 
         mSourceTangents = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getTexCoordArray(7));
@@ -358,6 +420,227 @@ namespace SceneUtil
         return true;
     }
 
+    osg::ref_ptr<osg::Geometry> RigGeometry::makeGpuSceneGeometry() const
+    {
+        osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry(*mSourceGeometry, osg::CopyOp::SHALLOW_COPY);
+        geometry->setUserDataContainer(mSourceGeometry->getUserDataContainer()
+                ? static_cast<osg::UserDataContainer*>(
+                      mSourceGeometry->getUserDataContainer()->clone(osg::CopyOp::SHALLOW_COPY))
+                : new osg::DefaultUserDataContainer);
+        SceneUtil::addTemplateRef(*geometry, mSourceGeometry.get());
+        return geometry;
+    }
+
+    void RigGeometry::setCpuSkinning(bool enabled)
+    {
+        mCpuSkinning = enabled;
+        if (enabled)
+            return;
+        mGeometry[0] = nullptr;
+        mGeometry[1] = nullptr;
+        mCpuGeneration[0] = mCpuGeneration[1] = 0;
+        std::vector<osg::Matrixf>().swap(mCpuMatrices);
+    }
+
+    osg::Geometry* RigGeometry::getGpuGeometry() const
+    {
+        if (mGpuSceneGeometry == nullptr && mSourceGeometry != nullptr)
+            mGpuSceneGeometry = makeGpuSceneGeometry();
+        return mGpuSceneGeometry;
+    }
+
+    const std::vector<std::uint32_t>& RigGeometry::getSkinGroups() const
+    {
+        return mData->mGroups;
+    }
+
+    std::size_t RigGeometry::getSkinData(std::vector<SkinRange>& ranges, std::vector<SkinWeight>& weights) const
+    {
+        ranges.clear();
+        weights.clear();
+        ranges.reserve(mData->mInfluences.size());
+        for (const auto& influence : mData->mInfluences)
+        {
+            ranges.push_back(
+                { static_cast<std::uint32_t>(weights.size()), static_cast<std::uint32_t>(influence.first.size()) });
+            for (const auto& [bone, weight] : influence.first)
+                weights.push_back({ static_cast<std::uint32_t>(bone), weight });
+        }
+        return mData->mBones.size();
+    }
+
+    const osg::Node* RigGeometry::getBoneNode(std::size_t index) const
+    {
+        const Bone* bone = index < mNodes.size() ? mNodes[index] : nullptr;
+        return bone != nullptr ? bone->mNode : nullptr;
+    }
+
+    osg::BoundingBox RigGeometry::computeBoundingBox() const
+    {
+        osg::BoundingBox box;
+        if (!poseBound(box))
+            box = osg::Drawable::computeBoundingBox();
+        return box;
+    }
+
+    bool RigGeometry::queryPalette(unsigned int& frame, std::vector<osg::Matrixf>& palette, osg::Matrixf& local) const
+    {
+        if (!mGpuSceneSkinning.load(std::memory_order_relaxed) || mData == nullptr || mSourceGeometry == nullptr)
+            return false;
+        // Queries run in the geometry frame.
+        return getLatestPalette(frame, palette, &local) && palette.size() == mNodes.size() + 1;
+    }
+
+    bool RigGeometry::poseQuery(
+        unsigned int frame, const std::vector<osg::Matrixf>& palette, const osg::Matrixf& local) const
+    {
+        if (mQueryGeometry == nullptr)
+        {
+            mQueryGeometry = new osg::Geometry(*mSourceGeometry, osg::CopyOp::SHALLOW_COPY);
+            osg::ref_ptr<osg::Array> positions
+                = static_cast<osg::Array*>(mSourceGeometry->getVertexArray()->clone(osg::CopyOp::DEEP_COPY_ALL));
+            positions->setVertexBufferObject(new osg::VertexBufferObject);
+            mQueryGeometry->setVertexArray(positions);
+        }
+
+        if (!mQueryValid || mQueryFrame != frame)
+        {
+            const auto* source = static_cast<const osg::Vec3Array*>(mSourceGeometry->getVertexArray());
+            auto* target = static_cast<osg::Vec3Array*>(mQueryGeometry->getVertexArray());
+            for (const auto& influence : mData->mInfluences)
+            {
+                osg::Matrixf result;
+                if (!blendInfluence(influence.first, palette, local, result))
+                    return false;
+                const bool affine = isAffine(result);
+                for (const unsigned short vertex : influence.second)
+                {
+                    if (vertex >= source->size() || vertex >= target->size())
+                        return false;
+                    (*target)[vertex]
+                        = affine ? poseAffine(result, (*source)[vertex]) : result.preMult((*source)[vertex]);
+                }
+            }
+            mQueryFrame = frame;
+            mQueryValid = true;
+        }
+        return true;
+    }
+
+    bool RigGeometry::poseBound(osg::BoundingBox& box) const
+    {
+        if (!mGpuSceneSkinning.load(std::memory_order_relaxed))
+            return false;
+        {
+            std::lock_guard<std::mutex> lock(mQueryMutex);
+            if (mQueryBoxValid && mGpuFrame.mValid && mQueryBoxFrame == mGpuFrame.mFrame)
+            {
+                box = mQueryBox;
+                return true;
+            }
+        }
+        unsigned int frame = 0;
+        std::vector<osg::Matrixf> palette;
+        osg::Matrixf local;
+        if (!queryPalette(frame, palette, local))
+            return false;
+        std::lock_guard<std::mutex> lock(mQueryMutex);
+        if (!mDrawnKnown)
+            sortDrawnVertices();
+        if (!mDrawnValid)
+            return false;
+        const auto& source = *static_cast<const osg::Vec3Array*>(mSourceGeometry->getVertexArray());
+        float lowX = mStillBox.xMin();
+        float lowY = mStillBox.yMin();
+        float lowZ = mStillBox.zMin();
+        float highX = mStillBox.xMax();
+        float highY = mStillBox.yMax();
+        float highZ = mStillBox.zMax();
+        // Same comparisons as expandBy, kept in registers
+        const auto expand = [&](const osg::Vec3f& point) {
+            lowX = std::min(lowX, point.x());
+            lowY = std::min(lowY, point.y());
+            lowZ = std::min(lowZ, point.z());
+            highX = std::max(highX, point.x());
+            highY = std::max(highY, point.y());
+            highZ = std::max(highZ, point.z());
+        };
+        for (std::size_t group = 0; group < mDrawnGroups.size(); ++group)
+        {
+            if (mDrawnGroups[group].empty())
+                continue;
+            osg::Matrixf result;
+            if (!blendInfluence(mData->mInfluences[group].first, palette, local, result))
+                return false;
+            if (isAffine(result))
+            {
+                for (const unsigned short vertex : mDrawnGroups[group])
+                    expand(poseAffine(result, source[vertex]));
+            }
+            else
+            {
+                for (const unsigned short vertex : mDrawnGroups[group])
+                    expand(result.preMult(source[vertex]));
+            }
+        }
+        const osg::BoundingBox posed(lowX, lowY, lowZ, highX, highY, highZ);
+        mQueryBox = posed;
+        mQueryBoxFrame = frame;
+        mQueryBoxValid = true;
+        box = posed;
+        return true;
+    }
+
+    void RigGeometry::sortDrawnVertices() const
+    {
+        const auto& source = *static_cast<const osg::Vec3Array*>(mSourceGeometry->getVertexArray());
+        std::vector<bool> drawn(source.size(), false);
+        for (unsigned int i = 0; i < mSourceGeometry->getNumPrimitiveSets(); ++i)
+        {
+            const osg::PrimitiveSet& primitives = *mSourceGeometry->getPrimitiveSet(i);
+            for (unsigned int j = 0; j < primitives.getNumIndices(); ++j)
+                if (const unsigned int vertex = primitives.index(j); vertex < drawn.size())
+                    drawn[vertex] = true;
+        }
+        mDrawnValid = true;
+        mDrawnGroups.assign(mData->mInfluences.size(), {});
+        for (std::size_t group = 0; group < mData->mInfluences.size(); ++group)
+        {
+            for (const auto& weight : mData->mInfluences[group].first)
+                if (weight.first >= mData->mBones.size())
+                    mDrawnValid = false;
+            for (const unsigned short vertex : mData->mInfluences[group].second)
+            {
+                if (vertex >= drawn.size())
+                    mDrawnValid = false;
+                else if (drawn[vertex])
+                {
+                    mDrawnGroups[group].push_back(vertex);
+                    drawn[vertex] = false;
+                }
+            }
+        }
+        mStillBox.init();
+        for (std::size_t vertex = 0; vertex < drawn.size(); ++vertex)
+            if (drawn[vertex])
+                mStillBox.expandBy(source[vertex]);
+        mDrawnKnown = true;
+    }
+
+    bool RigGeometry::acceptQuery(osg::PrimitiveFunctor& func) const
+    {
+        unsigned int frame = 0;
+        std::vector<osg::Matrixf> palette;
+        osg::Matrixf local;
+        if (!queryPalette(frame, palette, local))
+            return false;
+        std::lock_guard<std::mutex> lock(mQueryMutex);
+        if (!poseQuery(frame, palette, local))
+            return false;
+        mQueryGeometry->accept(func);
+        return true;
+    }
+
     bool RigGeometry::initFromParentSkeleton(osg::NodeVisitor* nv)
     {
         const osg::NodePath& path = nv->getNodePath();
@@ -398,13 +681,16 @@ namespace SceneUtil
 
     void RigGeometry::cull(osg::NodeVisitor* nv)
     {
+        if (!mCpuSkinning)
+            return;
+        if (mOuterCull != nullptr && mOuterCull->cull(nv, this, static_cast<osg::RenderInfo*>(nullptr)))
+            return;
+
         if (!mSkeleton)
         {
-            Log(Debug::Error)
-                << "Error: RigGeometry rendering with no skeleton, should have been initialized by UpdateVisitor";
-            // try to recover anyway, though rendering is likely to be incorrect.
             if (!initFromParentSkeleton(nv))
                 return;
+            updateBounds(nv);
         }
 
         unsigned int traversalNumber = nv->getTraversalNumber();
@@ -528,6 +814,106 @@ namespace SceneUtil
         geom.osg::Drawable::dirtyGLObjects();
     }
 
+    bool RigGeometry::getLatestPalette(unsigned int& frame, std::vector<osg::Matrixf>& out, osg::Matrixf* local) const
+    {
+        if (!mGpuFrame.mValid || mData == nullptr || mNodes.size() != mData->mBones.size())
+            return false;
+        frame = mGpuFrame.mFrame;
+        buildSkinPalette(out, mGpuFrame.mTransform);
+        if (local != nullptr)
+            *local = mGpuFrame.mLocalTransform;
+        return true;
+    }
+
+    bool RigGeometry::getLatestBound(unsigned int& frame, osg::BoundingBox& out) const
+    {
+        if (!mGpuFrame.mValid || !mGpuFrame.mBounds.valid())
+            return false;
+        frame = mGpuFrame.mFrame;
+        out = mGpuFrame.mBounds;
+        return true;
+    }
+
+    bool RigGeometry::getSkinTransform(unsigned int& frame, osg::Matrixf& out, unsigned int& generation) const
+    {
+        if (!mGpuFrame.mValid)
+            return false;
+        frame = mGpuFrame.mFrame;
+        out = mGpuFrame.mTransform;
+        generation = mGpuFrame.mGeneration;
+        return true;
+    }
+
+    const std::vector<RigGeometry::BoneInfo>& RigGeometry::getBoneInfo() const
+    {
+        return mData->mBones;
+    }
+
+    unsigned int RigGeometry::getBoneIndex(std::size_t index) const
+    {
+        const Bone* bone = index < mNodes.size() ? mNodes[index] : nullptr;
+        return bone != nullptr ? bone->mIndex : ~0u;
+    }
+
+    void RigGeometry::buildSkinMatrices(std::vector<osg::Matrixf>& out) const
+    {
+        std::vector<osg::Matrixf> boneMatrices(mNodes.size());
+        for (std::size_t i = 0; i < boneMatrices.size(); ++i)
+            if (mNodes[i] != nullptr)
+                boneMatrices[i] = mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace;
+
+        osg::Matrixf transform;
+        if (mSkinToSkelMatrix)
+            transform = (*mSkinToSkelMatrix) * mData->mTransform;
+        else
+            transform = mData->mTransform;
+        out.clear();
+        out.reserve(mData->mInfluences.size());
+        for (const auto& influence : mData->mInfluences)
+        {
+            osg::Matrixf result(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1);
+            for (const auto& [index, weight] : influence.first)
+            {
+                if (mNodes[index] == nullptr)
+                    continue;
+                const float* bone = boneMatrices[index].ptr();
+                float* value = result.ptr();
+                for (int i = 0; i < 16; ++i, ++value, ++bone)
+                    if (i % 4 != 3)
+                        *value += *bone * weight;
+            }
+            result *= transform;
+            out.push_back(result);
+        }
+    }
+
+    namespace
+    {
+        /// Length of the longest row of the 3x3 part.
+        float radiusScale(const osg::Matrixf& matrix)
+        {
+            float longest = 0.f;
+            for (int row = 0; row < 3; ++row)
+                longest = std::max(longest, osg::Vec3f(matrix(row, 0), matrix(row, 1), matrix(row, 2)).length2());
+            return std::sqrt(longest);
+        }
+    }
+
+    void RigGeometry::buildSkinPalette(std::vector<osg::Matrixf>& out, const osg::Matrixf& transform) const
+    {
+        out.clear();
+        out.reserve(mNodes.size() + 1);
+        out.push_back(transform);
+        osg::Matrixf zero(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
+        for (std::size_t i = 0; i < mNodes.size(); ++i)
+        {
+            if (mNodes[i] != nullptr)
+                out.push_back(mData->mBones[i].mInvBindMatrix * mNodes[i]->mMatrixInSkeletonSpace);
+            else
+                out.push_back(zero);
+        }
+    }
+
     void RigGeometry::updateBounds(osg::NodeVisitor* nv)
     {
         if (!mSkeleton)
@@ -542,14 +928,18 @@ namespace SceneUtil
 
         mSkeleton->updateBoneMatrices(nv->getTraversalNumber());
 
-        updateSkinToSkelMatrix(nv->getNodePath());
-
-        osg::BoundingBox box;
+        const osg::Matrixf pathTransform = updateSkinToSkelMatrix(nv->getNodePath());
+        const bool gpuSkinning = mGpuSceneSkinning.load(std::memory_order_relaxed);
         osg::Matrixf transform;
         if (mSkinToSkelMatrix)
             transform = (*mSkinToSkelMatrix) * mData->mTransform;
         else
             transform = mData->mTransform;
+        // The path scales each radius by its longest row.
+        const float pathScale = gpuSkinning ? radiusScale(pathTransform) : 1.f;
+
+        osg::BoundingBox box;
+        osg::BoundingBox skeletonBox;
 
         size_t index = 0;
         for (const BoneInfo& info : mData->mBones)
@@ -561,6 +951,23 @@ namespace SceneUtil
             osg::BoundingSpheref bs = info.mBoundSphere;
             transformBoundingSphere(bone->mMatrixInSkeletonSpace * transform, bs);
             box.expandBy(bs);
+
+            if (gpuSkinning)
+                skeletonBox.expandBy(osg::BoundingSpheref(bs.center() * pathTransform, bs.radius() * pathScale));
+        }
+
+        if (gpuSkinning)
+        {
+            const osg::Matrixf skinTransform = transform * pathTransform;
+            if (!mGpuFrame.mValid || mGpuFrame.mTransform != skinTransform)
+            {
+                mGpuFrame.mTransform = skinTransform;
+                ++mGpuFrame.mGeneration;
+            }
+            mGpuFrame.mFrame = nv->getTraversalNumber();
+            mGpuFrame.mBounds = skeletonBox;
+            mGpuFrame.mLocalTransform = transform;
+            mGpuFrame.mValid = true;
         }
 
         if (box != _boundingBox)
@@ -595,13 +1002,13 @@ namespace SceneUtil
         }
     }
 
-    void RigGeometry::updateSkinToSkelMatrix(const osg::NodePath& nodePath)
+    osg::Matrixf RigGeometry::updateSkinToSkelMatrix(const osg::NodePath& nodePath)
     {
         if (mSkinToSkelMatrix)
             mSkinToSkelMatrix->makeIdentity();
         auto skeletonRoot = std::find(nodePath.begin(), nodePath.end(), mSkeleton);
         if (skeletonRoot == nodePath.end())
-            return;
+            return osg::Matrixf::identity();
         skeletonRoot++;
         auto skinRoot = nodePath.end();
         if (!mData->mRootBone.empty())
@@ -630,6 +1037,23 @@ namespace SceneUtil
                 trans->computeWorldToLocalMatrix(*mSkinToSkelMatrix, nullptr);
             }
         }
+        if (mCpuSkinning)
+            return osg::Matrixf::identity();
+        osg::Matrix path;
+        path.makeIdentity();
+        for (auto it = skeletonRoot; it != nodePath.end(); ++it)
+        {
+            const osg::Transform* transform = (*it)->asTransform();
+            if (transform == nullptr)
+                continue;
+            // Most path nodes are identity; skipping them is exact.
+            const osg::MatrixTransform* matrixTrans = transform->asMatrixTransform();
+            if (matrixTrans != nullptr && matrixTrans->getReferenceFrame() == osg::Transform::RELATIVE_RF
+                && matrixTrans->getMatrix().isIdentity())
+                continue;
+            transform->computeLocalToWorldMatrix(path, nullptr);
+        }
+        return osg::Matrixf(path);
     }
 
     void RigGeometry::setBoneInfo(std::vector<BoneInfo>&& bones)
@@ -639,6 +1063,7 @@ namespace SceneUtil
             mData = std::make_shared<InfluenceData>();
 
         mData->mBones = std::move(bones);
+        mDrawnKnown = false;
     }
 
     void RigGeometry::setInfluences(const std::vector<BoneWeights>& influences)
@@ -654,6 +1079,11 @@ namespace SceneUtil
 
         mData->mInfluences.reserve(influencesToVertices.size());
         mData->mInfluences.assign(influencesToVertices.begin(), influencesToVertices.end());
+        mData->mGroups.assign(influences.size(), std::numeric_limits<std::uint32_t>::max());
+        for (std::uint32_t group = 0; group < mData->mInfluences.size(); ++group)
+            for (const unsigned short vertex : mData->mInfluences[group].second)
+                mData->mGroups[vertex] = group;
+        mDrawnKnown = false;
     }
 
     void RigGeometry::setTransform(osg::Matrixf&& transform)
@@ -700,6 +1130,8 @@ namespace SceneUtil
 
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
+        if (acceptQuery(func))
+            return;
         getCpuGeometry()->accept(func);
     }
 

@@ -2,21 +2,36 @@
 
 #include "sdlinit.hpp"
 
+#include <components/files/configurationmanager.hpp>
 #include <components/misc/display.hpp>
 #include <components/settings/values.hpp>
 
 #include <QMessageBox>
 #include <QScreen>
+#include <QTimer>
+
+#include <chrono>
 
 #include <SDL_video.h>
 
 #include <array>
 
-Launcher::GraphicsPage::GraphicsPage(QWidget* parent)
+Launcher::GraphicsPage::GraphicsPage(const Files::ConfigurationManager& cfgMgr, QWidget* parent)
     : QWidget(parent)
+    , mRendererStatusPath(cfgMgr.getLogPath() / "renderer.status")
 {
     setObjectName("GraphicsPage");
     setupUi(this);
+    rendererComboBox->setEnabled(false);
+    rendererNotice->hide();
+    rendererDeviceLabel->hide();
+    rendererDeviceComboBox->hide();
+    connect(rendererComboBox, qOverload<int>(&QComboBox::activated), this, [this](int) {
+        mRendererChanged = true;
+        updateDevices();
+    });
+    connect(
+        rendererDeviceComboBox, qOverload<int>(&QComboBox::activated), this, [this](int) { mDeviceChanged = true; });
 
     // Set the maximum res we can set in windowed mode
     QRect res = getMaximumResolution();
@@ -28,6 +43,98 @@ Launcher::GraphicsPage::GraphicsPage(QWidget* parent)
     connect(standardRadioButton, &QRadioButton::toggled, this, &GraphicsPage::slotStandardToggled);
     connect(screenComboBox, qOverload<int>(&QComboBox::currentIndexChanged), this, &GraphicsPage::screenChanged);
     connect(framerateLimitCheckBox, &QCheckBox::toggled, this, &GraphicsPage::slotFramerateLimitToggled);
+}
+
+void Launcher::GraphicsPage::showEvent(QShowEvent* event)
+{
+    QWidget::showEvent(event);
+    if (!mRendererReady)
+    {
+        updateRenderers();
+    }
+}
+
+void Launcher::GraphicsPage::updateRenderers()
+{
+    if (mRendererReady)
+        return;
+    const auto requested = Settings::rendererForBuild(Settings::video().mRenderer);
+    const auto status = Settings::readRendererStatus(mRendererStatusPath);
+    const auto actual
+        = status.mActual.empty() ? Settings::RendererEntry::OpenGL : Settings::readRendererEntry(status.mActual);
+    const auto& future = Settings::entryProbe(requested, actual);
+    if (future.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+    {
+        QTimer::singleShot(25, this, &GraphicsPage::updateRenderers);
+        return;
+    }
+    mRendererReady = true;
+    int selection = 0;
+    bool requestedAvailable = false;
+    std::string reason = status.mReason;
+    if (reason.empty())
+        reason = Settings::refusalReason(future.get(), requested);
+    for (const auto& entry : future.get())
+    {
+        if (!entry.available())
+            continue;
+        const int index = rendererComboBox->count();
+        rendererComboBox->addItem(
+            QString::fromUtf8(Settings::rendererLabel(entry.mEntry).data()), static_cast<int>(entry.mEntry));
+        if (entry.mEntry == requested)
+        {
+            selection = index;
+            requestedAvailable = true;
+        }
+        else if (entry.mEntry == actual && !requestedAvailable)
+            selection = index;
+    }
+    rendererComboBox->setCurrentIndex(selection);
+    rendererComboBox->setEnabled(true);
+    QString notice;
+    if (!requestedAvailable || (!status.mActual.empty() && requested != actual))
+    {
+        const auto requestedLabel = QString::fromUtf8(Settings::rendererLabel(requested).data());
+        if (status.mActual.empty())
+            notice = tr("Requested: %1.").arg(requestedLabel);
+        else
+            notice = tr("Requested: %1. Last renderer: %2.")
+                         .arg(requestedLabel, QString::fromUtf8(Settings::rendererLabel(actual).data()));
+    }
+    if (Settings::skipRenderer(status, requested))
+        reason = tr("Previous renderer startup failed.").toStdString();
+    else if (!requestedAvailable && reason.empty())
+        reason = tr("Renderer unavailable.").toStdString();
+    if (!reason.empty())
+        notice += " " + QString::fromStdString(reason);
+    rendererNotice->setText(notice.trimmed());
+    rendererNotice->setVisible(!notice.trimmed().isEmpty());
+    updateDevices();
+}
+
+void Launcher::GraphicsPage::updateDevices()
+{
+    const auto entry = static_cast<Settings::RendererEntry>(rendererComboBox->currentData().toInt());
+    const int wanted
+        = mDeviceChanged ? rendererDeviceComboBox->currentData().toInt() : Settings::video().mVulkanDevice.get();
+    rendererDeviceComboBox->clear();
+    rendererDeviceComboBox->addItem(tr("Automatic"), -1);
+    for (const auto& support : Settings::entryProbe().get())
+    {
+        if (support.mEntry != entry)
+            continue;
+        for (const auto& device : support.mDevices)
+        {
+            if (!device.mMissing.empty())
+                continue;
+            rendererDeviceComboBox->addItem(QString::fromStdString(device.mName), device.mIndex);
+            if (device.mIndex == wanted)
+                rendererDeviceComboBox->setCurrentIndex(rendererDeviceComboBox->count() - 1);
+        }
+    }
+    const bool multiple = rendererDeviceComboBox->count() > 2;
+    rendererDeviceLabel->setVisible(multiple);
+    rendererDeviceComboBox->setVisible(multiple);
 }
 
 bool Launcher::GraphicsPage::setupSDL()
@@ -124,6 +231,10 @@ bool Launcher::GraphicsPage::loadSettings()
 
 void Launcher::GraphicsPage::saveSettings()
 {
+    if (mRendererChanged)
+        Settings::video().mRenderer.set(static_cast<Settings::RendererEntry>(rendererComboBox->currentData().toInt()));
+    if (mDeviceChanged)
+        Settings::video().mVulkanDevice.set(rendererDeviceComboBox->currentData().toInt());
     // Visuals
 
     Settings::video().mVsyncMode.set(static_cast<SDLUtil::VSyncMode>(vSyncComboBox->currentIndex()));

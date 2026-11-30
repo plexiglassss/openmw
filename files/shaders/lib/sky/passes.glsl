@@ -8,5 +8,9 @@
 #define PASS_SUN 4
 #define PASS_SUNFLASH_QUERY 5
 #define PASS_SUNGLARE 6
+#if __VERSION__ >= 450
+#define PASS_FLOOR 7
+#define PASS_BOLT 8
+#endif
 
 #endif

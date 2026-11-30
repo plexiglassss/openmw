@@ -198,26 +198,37 @@ namespace MWRender
         distortion->setLocked(true);
         mInternalTechniques.push_back(std::move(distortion));
 
+        // The Vulkan entry has no OSG context.
         osg::GraphicsContext* gc = viewer->getCamera()->getGraphicsContext();
-        osg::GLExtensions* ext = gc->getState()->get<osg::GLExtensions>();
+        const osg::Viewport* const viewport = viewer->getCamera()->getViewport();
+        mWidth = gc != nullptr ? gc->getTraits()->width : static_cast<int>(viewport->width());
+        mHeight = gc != nullptr ? gc->getTraits()->height : static_cast<int>(viewport->height());
 
-        mWidth = gc->getTraits()->width;
-        mHeight = gc->getTraits()->height;
-
-        if (!ext->glDisablei && ext->glDisableIndexedEXT)
-            ext->glDisablei = ext->glDisableIndexedEXT;
+        if (gc != nullptr)
+        {
+            osg::GLExtensions* ext = gc->getState()->get<osg::GLExtensions>();
+            if (!ext->glDisablei && ext->glDisableIndexedEXT)
+                ext->glDisablei = ext->glDisableIndexedEXT;
 
 #ifdef ANDROID
-        ext->glDisablei = nullptr;
+            ext->glDisablei = nullptr;
 #endif
 
-        if (ext->glDisablei)
-            mNormalsSupported = true;
-        else
-            Log(Debug::Error) << "'glDisablei' unsupported, pass normals will not be available to shaders.";
+            if (ext->glDisablei)
+                mNormalsSupported = true;
+            else
+                Log(Debug::Error) << "'glDisablei' unsupported, pass normals will not be available to shaders.";
 
-        mGLSLVersion = static_cast<int>(ext->glslLanguageVersion * 100);
-        mUBO = ext->isUniformBufferObjectSupported && mGLSLVersion >= 330;
+            mGLSLVersion = static_cast<int>(ext->glslLanguageVersion * 100);
+            mUBO = ext->isUniformBufferObjectSupported && mGLSLVersion >= 330;
+        }
+        // The Vulkan dialect takes every technique version.
+        else
+        {
+            mGLSLVersion = 460;
+            mUBO = true;
+            mNormalsSupported = true;
+        }
         mStateUpdater = new Fx::StateUpdater(mUBO);
 
         addChild(mHUDCamera);
@@ -225,7 +236,8 @@ namespace MWRender
 
         mViewer->setSceneData(this);
         mViewer->getCamera()->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
-        mViewer->getCamera()->getGraphicsContext()->setResizedCallback(new ResizedCallback(this));
+        if (gc != nullptr)
+            gc->setResizedCallback(new ResizedCallback(this));
         mViewer->getCamera()->setUserData(this);
 
         setCullCallback(mStateUpdater);
@@ -245,8 +257,8 @@ namespace MWRender
 
     PostProcessor::~PostProcessor()
     {
-        if (auto* bin = osgUtil::RenderBin::getRenderBinPrototype("DepthSortedBin"))
-            bin->setDrawCallback(nullptr);
+        for (const char* name : { "OpaqueResolve", "Distortion", "DepthSortedBin" })
+            osgUtil::RenderBin::removeRenderBinPrototype(osgUtil::RenderBin::getRenderBinPrototype(name));
     }
 
     void PostProcessor::resize()
@@ -434,7 +446,7 @@ namespace MWRender
 
             mViewer->stopThreading();
 
-            if (mNormalsSupported)
+            if (mNormalsSupported && mRendering.getClockwork() == nullptr)
             {
                 auto& shaderManager
                     = MWBase::Environment::get().getResourceSystem()->getSceneManager()->getShaderManager();
@@ -582,6 +594,7 @@ namespace MWRender
 
         mDirty = true;
         mDirtyFrameId = !frameId;
+        ++mGeneration;
 
         mTemplateData = {};
 

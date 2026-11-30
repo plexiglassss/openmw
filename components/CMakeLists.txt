@@ -93,7 +93,9 @@ add_component_dir (settings
     categories/terrain
     categories/video
     categories/water
+    categories/weather
     categories/windows
+    classic
     gyroscopeaxis
     hrtfmode
     navmeshrendermode
@@ -101,10 +103,13 @@ add_component_dir (settings
     sanitizer
     sanitizerimpl
     settings
+    renderers
     settingvalue
     shadermanager
+    shading
     values
     windowmode
+    weather
     )
 
 add_component_dir (bgsm
@@ -129,20 +134,37 @@ add_component_dir (vfs
 
 add_component_dir (resource
     scenemanager sceneinstancecache boundedcache keyframemanager imagemanager animblendrulesmanager bulletshapemanager bulletshape niffilemanager objectcache resourcesystem
-    resourcemanager stats animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager collisioninstancecache
+    resourcemanager stats statsoverlay animation foreachbulletobject errormarker selectionmarker cachestats bgsmfilemanager collisioninstancecache
     )
 
 add_component_dir (shader
-    shadermanager shadervisitor removedalphafunc
+    shadermanager shadervisitor removedalphafunc materialmode materialmap
     )
+
+if (OPENMW_USE_VULKAN)
+    add_component_dir (shader
+        spirvcompiler spirvcache
+        )
+
+    add_component_dir (vulkan
+        vmaimpl instance device devicetable deviceprofile frame pipelinecache bindings descriptors images swapchain
+        breadcrumbs addresstable commands renderpasses blockdecode buffers
+        )
+    set(DEVICE_TABLE ${CMAKE_CURRENT_BINARY_DIR}/devicetable.cpp)
+    add_custom_command(OUTPUT ${DEVICE_TABLE}
+        COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/vulkan/devicetable.py ${OPENMW_VULKAN_REGISTRY}
+            ${DEVICE_TABLE}
+        DEPENDS vulkan/devicetable.py ${OPENMW_VULKAN_REGISTRY})
+    list(APPEND COMPONENT_FILES ${DEVICE_TABLE})
+endif()
 
 add_component_dir (sceneutil
     visualraybatch
-    clone attach rigattachment visitor util statesetupdater stateupdater controller skeleton riggeometry morphgeometry lightcontroller
+    clone attach rigattachment visitor util statesetupdater stateupdater controller skeleton riggeometry geometrybatch morphgeometry lightcontroller
     lightmanager lightutil positionattitudetransform workqueue compilepriority gameplaycompile pathgridutil waterutil writescene serialize optimizer
-    detourdebugdraw navmesh agentpath animblendrules shadow mwshadowtechnique recastmesh shadowsbin osgacontroller rtt
+    detourdebugdraw navmesh agentpath animblendrules shadow mwshadowtechnique localshadows worldshadows farshadow recastmesh shadowsbin osgacontroller rtt
     screencapture depth color riggeometryosgaextension extradata unrefqueue lightcommon clearcolor
-    cullsafeboundsvisitor keyframe nodecallback templateref textkeymap userdata glextensions fog texmat material
+    cullsafeboundsvisitor keyframe nodecallback templateref textkeymap userdata glextensions fog texmat material particlesystem clusteredlighting
     )
 
 add_component_dir (nif
@@ -175,7 +197,7 @@ add_component_dir(esm attr common defs esmcommon records util luascripts format 
     exteriorcelllocation
     )
 
-add_component_dir(fx pass technique lexer lexertypes parseconstants widgets stateupdater)
+add_component_dir(fx pass technique lexer lexertypes parseconstants widgets stateupdater dialect)
 
 add_component_dir(std140 ubo)
 
@@ -300,7 +322,7 @@ add_component_dir (mapmarkers classification spatialindex icons)
 
 add_component_dir (misc
     barrier budgetmeasurement color compression constants convert coordinateconverter dialoguetext display endianness float16 frameratelimiter framestats
-    guarded math mathutil messageformatparser nativejobpool notnullptr objectpool osgpluginchecker osguservalues progressreporter resourcehelpers
+    guarded hotcold math mathutil messageformatparser nativejobpool notnullptr objectpool osgpluginchecker osguservalues progressreporter resourcehelpers
     rng strongtypedef thread timeconvert timer tuplehelpers tuplemeta utf8stream weakcache windows
     )
 
@@ -347,7 +369,7 @@ add_component_dir (translation
 
 add_component_dir (terrain
     storage world buffercache defs terraingrid material terraindrawable texturemanager chunkmanager compositemaprenderer
-    quadtreeworld quadtreenode viewdata cellborder view heightcull vertexbuffercache
+    quadtreeworld quadtreenode viewdata cellborder view heightcull vertexbuffercache horizon morph preloadpool
     )
 
 add_component_dir (loadinglistener
@@ -355,7 +377,7 @@ add_component_dir (loadinglistener
     )
 
 add_component_dir (myguiplatform
-    myguirendermanager myguidatamanager myguiplatform myguitexture myguiloglistener additivelayer scalinglayer
+    guibatch myguirendermanager myguidatamanager myguiplatform myguitexture myguiloglistener additivelayer scalinglayer
     )
 
 add_component_dir (widgets
@@ -368,6 +390,7 @@ add_component_dir (fontloader
 
 add_component_dir (sdlutil
     events
+    gammaramp
     gl4esinit
     imagetosurface
     sdlcursormanager
@@ -527,6 +550,21 @@ add_component_dir(testing
     util
 )
 
+add_component_dir(diagnostics
+    blackbox
+    capturewriter
+    crasharena
+    identity
+    inflight
+    json
+    messagelog
+    pngtext
+    scope
+    tracerecorder
+    tracevideo
+    watermark
+)
+
 if (USE_QT)
     add_component_qt_dir (contentselector
         model/modelitem model/esmfile
@@ -642,6 +680,28 @@ else()
 endif()
 
 target_link_libraries(components ${BULLET_LIBRARIES})
+
+if (DEFINED ENV{CI_COMMIT_REF_NAME} AND NOT "$ENV{CI_COMMIT_REF_NAME}" STREQUAL "")
+    set(OPENMW_DIAGNOSTICS_BRANCH "$ENV{CI_COMMIT_REF_NAME}")
+elseif (GIT_CHECKOUT)
+    execute_process(COMMAND ${GIT_EXECUTABLE} rev-parse --abbrev-ref HEAD
+        WORKING_DIRECTORY ${OpenMW_SOURCE_DIR}
+        OUTPUT_VARIABLE OPENMW_DIAGNOSTICS_BRANCH
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+endif()
+if (NOT OPENMW_DIAGNOSTICS_BRANCH)
+    set(OPENMW_DIAGNOSTICS_BRANCH "unknown")
+endif()
+set_property(SOURCE ${CMAKE_CURRENT_SOURCE_DIR}/diagnostics/identity.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+    OPENMW_DIAGNOSTICS_BRANCH="${OPENMW_DIAGNOSTICS_BRANCH}"
+    OPENMW_DIAGNOSTICS_BUILD_TYPE="${CMAKE_BUILD_TYPE}")
+
+if (OPENMW_USE_VULKAN)
+    target_link_libraries(components glslang::glslang glslang::SPIRV glslang::glslang-default-resource-limits)
+    target_link_libraries(components Vulkan::Vulkan vma)
+    target_compile_definitions(components PUBLIC OPENMW_USE_VULKAN)
+endif()
 
 if (USE_QT)
     add_library(components_qt STATIC ${COMPONENT_QT_FILES})

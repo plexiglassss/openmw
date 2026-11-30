@@ -34,6 +34,9 @@ namespace Loading
         /// Increase current progress, default by 1.
         virtual void increaseProgress(size_t increase = 1) {}
 
+        /// Draws one labelled frame outside a loading sequence.
+        virtual void drawLabel(const std::string& label, size_t progress, size_t range) {}
+
         virtual ~Listener() = default;
     };
 

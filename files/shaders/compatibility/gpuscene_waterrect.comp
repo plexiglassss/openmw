@@ -1,0 +1,75 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "lib/core/passinputs.glsl"
+
+layout(set = 2, binding = OSG_PASS_DEPTH_PYRAMID) uniform sampler2D depthPyramid;
+
+// Screen bounds in 1/65535 steps: low corner, high corner.
+layout(buffer_reference, std430, buffer_reference_align = 16) buffer WaterRect
+{
+    uvec4 bounds;
+};
+
+layout(push_constant) uniform WaterRectParams
+{
+    // The water plane in the main view's clip space.
+    vec4 plane;
+    WaterRect waterRect;
+    int level;
+};
+
+shared uint sLowX;
+shared uint sLowY;
+shared uint sHighX;
+shared uint sHighY;
+
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        sLowX = 0xffffffffu;
+        sLowY = 0xffffffffu;
+        sHighX = 0u;
+        sHighY = 0u;
+    }
+    barrier();
+    ivec2 size = textureSize(depthPyramid, level);
+    ivec2 texel = ivec2(gl_GlobalInvocationID.xy);
+    if (all(lessThan(texel, size)))
+    {
+        // The farthest depth the occluders left in this tile.
+        float farthest = texelFetch(depthPyramid, texel, level).r;
+        vec2 low = vec2(texel) / vec2(size);
+        vec2 high = vec2(texel + 1) / vec2(size);
+        // The plane's depth is affine: a corner holds the nearest.
+        float nearest = -3.0e38;
+        for (uint corner = 0u; corner < 4u; ++corner)
+        {
+            vec2 uv = vec2((corner & 1u) != 0u ? high.x : low.x, (corner & 2u) != 0u ? high.y : low.y);
+            // Rows run down; clip y runs up.
+            vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+            nearest = max(nearest, -(plane.x * ndc.x + plane.y * ndc.y + plane.w) / plane.z);
+        }
+        if (nearest > max(farthest, 0.0))
+        {
+            // One tile more covers odd pyramid sizes.
+            uvec2 first = uvec2(clamp(vec2(texel - 1) / vec2(size), 0.0, 1.0) * 65535.0);
+            uvec2 last = uvec2(ceil(clamp(vec2(texel + 2) / vec2(size), 0.0, 1.0) * 65535.0));
+            atomicMin(sLowX, first.x);
+            atomicMin(sLowY, first.y);
+            atomicMax(sHighX, last.x);
+            atomicMax(sHighY, last.y);
+        }
+    }
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && sLowX <= sHighX)
+    {
+        atomicMin(waterRect.bounds.x, sLowX);
+        atomicMin(waterRect.bounds.y, sLowY);
+        atomicMax(waterRect.bounds.z, sHighX);
+        atomicMax(waterRect.bounds.w, sHighY);
+    }
+}

@@ -100,6 +100,9 @@ namespace MWPhysics
         }
 
         actor->setOnGround(true);
+        actor->setGroundPlane(osg::Vec4f(tracer.mPlaneNormal.x(), tracer.mPlaneNormal.y(), tracer.mPlaneNormal.z(),
+                                  -(tracer.mPlaneNormal * tracer.mHitPoint)),
+            actor->groundRevision());
 
         // Check if we actually found a valid spawn point (use an infinitely thin ray this time).
         // Required for some broken door destinations in Morrowind.esm, where the spawn point
@@ -117,6 +120,10 @@ namespace MWPhysics
             && ((Misc::Convert::toOsg(resultCallback1.m_hitPointWorld) - tracer.mEndPos + offset).length2() > 35 * 35
                 || !isWalkableSlope(tracer.mPlaneNormal)))
         {
+            const osg::Vec3f normal = Misc::Convert::toOsg(resultCallback1.m_hitNormalWorld);
+            const osg::Vec3f point = Misc::Convert::toOsg(resultCallback1.m_hitPointWorld);
+            actor->setGroundPlane(
+                osg::Vec4f(normal.x(), normal.y(), normal.z(), -(normal * point)), actor->groundRevision());
             actor->setOnSlope(!isWalkableSlope(resultCallback1.m_hitNormalWorld));
             return Misc::Convert::toOsg(resultCallback1.m_hitPointWorld) + osg::Vec3f(0.f, 0.f, sGroundOffset);
         }
@@ -131,6 +138,7 @@ namespace MWPhysics
     {
         // Reset per-frame data
         actor.mWalkingOnWater = false;
+        actor.mGroundPlane = {};
         // Anything to collide with?
         if (actor.mSkipCollisionDetection)
         {
@@ -392,6 +400,8 @@ namespace MWPhysics
                     isOnSlope = !isWalkableSlope(tracer.mPlaneNormal);
                     if (!actor.mFlying)
                         actor.mStandingOn = tracer.mHitObject;
+                    actor.mGroundPlane = osg::Vec4f(tracer.mPlaneNormal.x(), tracer.mPlaneNormal.y(),
+                        tracer.mPlaneNormal.z(), -(tracer.mPlaneNormal * tracer.mHitPoint));
 
                     if (tracer.mHitObject->getBroadphaseHandle()->m_collisionFilterGroup == CollisionType_Water)
                         actor.mWalkingOnWater = true;

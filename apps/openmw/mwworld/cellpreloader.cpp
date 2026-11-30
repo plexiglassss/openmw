@@ -1183,9 +1183,7 @@ namespace MWWorld
             return;
         if (mTerrainPreloadItem && !mTerrainPreloadItem->isDone())
         {
-            const bool sameGrids = std::ranges::equal(mTerrainPreloadPositions, positions,
-                [](const PositionCellGrid& l, const PositionCellGrid& r) { return l.mCellBounds == r.mCellBounds; });
-            if (!sameGrids)
+            if (!keepsRunningPreload(mTerrainPreloadPositions, positions))
             {
                 mTerrainPreloadItem->abort();
                 // Do not record the aborted target as loaded in updateCache.

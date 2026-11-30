@@ -26,6 +26,7 @@
 #include <SDL_keyboard.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
@@ -68,6 +69,7 @@
 
 #include "../mwrender/localmap.hpp"
 #include "../mwrender/renderingmanager.hpp"
+#include "../mwrender/capture.hpp"
 #include "../mwrender/vismask.hpp"
 
 #include "../mwworld/cellstore.hpp"
@@ -136,6 +138,14 @@ namespace MWGui
 {
     namespace
     {
+        void drawableSize(SDL_Window* window, int& width, int& height)
+        {
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+            SDL_GetWindowSizeInPixels(window, &width, &height);
+#else
+            SDL_GL_GetDrawableSize(window, &width, &height);
+#endif
+        }
         Settings::SettingValue<bool>* findHiddenSetting(GuiWindow window)
         {
             switch (window)
@@ -154,11 +164,21 @@ namespace MWGui
         }
     }
 
+    void drawFrame(
+        osgViewer::Viewer& viewer, MWRender::RenderingManager* rendering, const std::function<bool()>& engineFrame)
+    {
+        // Vulkan draws before World::init through the engine.
+        const bool drawn = rendering != nullptr ? rendering->renderFrame() : engineFrame && engineFrame();
+        if (!drawn)
+            viewer.renderingTraversals();
+    }
+
     WindowManager::WindowManager(SDL_Window* window, osgViewer::Viewer* viewer, osg::Group* guiRoot,
         Resource::ResourceSystem* resourceSystem, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
         const std::filesystem::path& logpath, bool consoleOnlyScripts, Translation::Storage& translationDataStorage,
         ToUTF8::FromType encoding, bool exportFonts, const std::string& versionDescription,
-        Files::ConfigurationManager& cfgMgr)
+        Files::ConfigurationManager& cfgMgr, std::function<void(Settings::RendererEntry, int)> rendererRequest,
+        std::function<bool()> engineFrame)
         : mOldUpdateMask(0)
         , mOldCullMask(0)
         , mStore(nullptr)
@@ -211,14 +231,22 @@ namespace MWGui
         , mEncoding(encoding)
         , mVersionDescription(versionDescription)
         , mWindowVisible(true)
+        , mWindow(window)
+        , mRendererRequest(std::move(rendererRequest))
+        , mEngineFrame(std::move(engineFrame))
         , mCfgMgr(cfgMgr)
     {
-        int w, h;
-        SDL_GetWindowSize(window, &w, &h);
-        int dw, dh;
-        SDL_GL_GetDrawableSize(window, &dw, &dh);
+        int w = Settings::video().mResolutionX;
+        int h = Settings::video().mResolutionY;
+        int dw = w;
+        int dh = h;
+        if (window != nullptr)
+        {
+            SDL_GetWindowSize(window, &w, &h);
+            drawableSize(window, dw, dh);
+        }
 
-        mScalingFactor = Settings::gui().mScalingFactor * (dw / w);
+        mScalingFactor = Settings::gui().mScalingFactor * (w > 0 ? dw / w : 1);
         constexpr VFS::Path::NormalizedView resourcePath("mygui");
         mGuiPlatform = std::make_unique<MyGUIPlatform::Platform>(viewer, guiRoot, resourceSystem->getImageManager(),
             resourceSystem->getVFS(), mScalingFactor, resourcePath, logpath / "MyGUI.log");
@@ -269,7 +297,8 @@ namespace MWGui
         mKeyboardNavigation->setEnabled(keyboardNav);
         Gui::ImageButton::setDefaultNeedKeyFocus(keyboardNav);
 
-        auto loadingScreen = std::make_unique<LoadingScreen>(mResourceSystem, mViewer);
+        auto loadingScreen = std::make_unique<LoadingScreen>(
+            mResourceSystem, mViewer, [this] { renderFrame(); }, [this](bool covered) { coverWindows(covered); });
         mLoadingScreen = loadingScreen.get();
         mWindows.push_back(std::move(loadingScreen));
 
@@ -312,11 +341,34 @@ namespace MWGui
             += MyGUI::newDelegate(this, &WindowManager::onClipboardRequested);
 
         mVideoWrapper = std::make_unique<SDLUtil::VideoWrapper>(window, viewer);
-        mVideoWrapper->setGammaContrast(Settings::video().mGamma, Settings::video().mContrast);
+        // The Vulkan present pass applies gamma itself.
+        if (Diagnostics::runtime().mRendererEntry == "opengl")
+            mVideoWrapper->setGammaContrast(Settings::video().mGamma, Settings::video().mContrast);
 
         mGuiPlatform->getRenderManagerPtr()->enableShaders(mResourceSystem->getSceneManager()->getShaderManager());
 
         mStatsWatcher = std::make_unique<StatsWatcher>();
+    }
+
+    void WindowManager::requestRenderer(Settings::RendererEntry entry, int device)
+    {
+        mRendererRequest(entry, device);
+    }
+
+    void WindowManager::setWindow(SDL_Window* window)
+    {
+        mVideoWrapper.reset();
+        mWindow = window;
+        mVideoWrapper = std::make_unique<SDLUtil::VideoWrapper>(window, mViewer);
+        if (Diagnostics::runtime().mRendererEntry == "opengl")
+            mVideoWrapper->setGammaContrast(Settings::video().mGamma, Settings::video().mContrast);
+    }
+
+    void WindowManager::rendererReady()
+    {
+        mLocalMapRender->refreshRenderer();
+        mMap->refreshRenderer();
+        mHud->refreshRenderer();
     }
 
     void WindowManager::initUI()
@@ -749,6 +801,31 @@ namespace MWGui
         }
     }
 
+    void WindowManager::coverWindows(bool covered)
+    {
+        // Widgets alone change: no window opens or closes.
+        if (!covered)
+        {
+            for (MyGUI::Widget* widget : mCovered)
+                widget->setVisible(true);
+            mCovered.clear();
+            return;
+        }
+        // Labels draw only while the scene is hidden.
+        mScreenFader->setPaused(true);
+        std::vector<Layout*> windows{ mHud, mToolTips.get(), mMap, mStatsWindow, mInventoryWindow, mSpellWindow };
+        const auto state = mGuiModes.empty() ? mGuiModeStates.end() : mGuiModeStates.find(mGuiModes.back());
+        if (state != mGuiModeStates.end())
+            windows.insert(windows.end(), state->second.mWindows.begin(), state->second.mWindows.end());
+        for (Layout* window : windows)
+        {
+            if (window == nullptr || !window->mMainWidget->getVisible())
+                continue;
+            window->mMainWidget->setVisible(false);
+            mCovered.push_back(window->mMainWidget);
+        }
+    }
+
     void WindowManager::setDrowningTimeLeft(float time, float maxTime)
     {
         mHud->setDrowningTimeLeft(time, maxTime);
@@ -816,8 +893,8 @@ namespace MWGui
                 else
                 {
                     mViewer->eventTraversal();
-                    mViewer->updateTraversal();
-                    mViewer->renderingTraversals();
+                    runUpdateTraversal();
+                    renderFrame();
                 }
                 // at the time this function is called we are in the middle of a frame,
                 // so out of order calls are necessary to get a correct frameNumber for the next frame.
@@ -1047,6 +1124,11 @@ namespace MWGui
     void WindowManager::update(float frameDuration)
     {
         handleScheduledMessageBoxes();
+
+        // A fade plays over the scene, not hidden frames.
+        const MWRender::RenderingManager* const rendering
+            = MWBase::Environment::get().getWorld()->getRenderingManager();
+        mScreenFader->setPaused(rendering != nullptr && rendering->isLoadedSceneHidden());
 
         bool gameRunning
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
@@ -1299,6 +1381,27 @@ namespace MWGui
         MWBase::Environment::get().getInputManager()->setDragDrop(dragDrop);
     }
 
+    void WindowManager::setCaptureWatermark(const std::string& text)
+    {
+        if (text.empty())
+        {
+            if (mCaptureWatermark != nullptr)
+                mCaptureWatermark->setVisible(false);
+            return;
+        }
+        if (mCaptureWatermark == nullptr)
+        {
+            mCaptureWatermark = MyGUI::Gui::getInstance().createWidgetReal<MyGUI::TextBox>(
+                "SandText", 0.3f, 0.005f, 0.695f, 0.09f, MyGUI::Align::Right | MyGUI::Align::Top, "Notification");
+            mCaptureWatermark->setFontName("MonoFont");
+            mCaptureWatermark->setTextAlign(MyGUI::Align::Right | MyGUI::Align::Top);
+            mCaptureWatermark->setTextShadow(true);
+            mCaptureWatermark->setNeedMouseFocus(false);
+        }
+        mCaptureWatermark->setCaption(text);
+        mCaptureWatermark->setVisible(true);
+    }
+
     void WindowManager::setCursorVisible(bool visible)
     {
         mCursorVisible = visible;
@@ -1401,7 +1504,8 @@ namespace MWGui
 
             else if (setting.first == "Video" && setting.second == "vsync mode")
                 mVideoWrapper->setSyncToVBlank(Settings::video().mVsyncMode);
-            else if (setting.first == "Video" && (setting.second == "gamma" || setting.second == "contrast"))
+            else if (setting.first == "Video" && (setting.second == "gamma" || setting.second == "contrast")
+                && Diagnostics::runtime().mRendererEntry == "opengl")
                 mVideoWrapper->setGammaContrast(Settings::video().mGamma, Settings::video().mContrast);
         }
 
@@ -1488,6 +1592,8 @@ namespace MWGui
 
     void WindowManager::onCursorChange(std::string_view name)
     {
+        if (mMyGuiCursor == name)
+            return;
         mMyGuiCursor = name;
         mCursorManager->cursorChanged(mLuaCursorOverride.empty() ? name : mLuaCursorOverride);
     }
@@ -1511,6 +1617,8 @@ namespace MWGui
     {
         if (mode == GM_Inventory && mAllowed == GW_None)
             return;
+
+        MWRender::captureEvent("menu open", std::to_string(static_cast<int>(mode)));
 
         if (mGuiModes.empty() || mGuiModes.back() != mode)
         {
@@ -1590,6 +1698,7 @@ namespace MWGui
         if (!mGuiModes.empty())
         {
             const GuiMode mode = mGuiModes.back();
+            MWRender::captureEvent("menu close", std::to_string(static_cast<int>(mode)));
             if (forceExit)
             {
                 GuiModeState& state = mGuiModeStates[mode];
@@ -2232,6 +2341,19 @@ namespace MWGui
             && (!isGuiMode() || (mGuiModes.size() == 1 && (getMode() == GM_MainMenu || getMode() == GM_Rest)));
     }
 
+    void WindowManager::runUpdateTraversal()
+    {
+        // A viewer without a context stops at its events.
+        if (Diagnostics::runtime().mRendererEntry != "opengl")
+            mViewer->setDone(false);
+        mViewer->updateTraversal();
+    }
+
+    void WindowManager::renderFrame()
+    {
+        drawFrame(*mViewer, MWBase::Environment::get().getWorld()->getRenderingManager(), mEngineFrame);
+    }
+
     void WindowManager::playVideo(std::string_view name, bool allowSkipping, bool overrideSounds)
     {
         mVideoWidget->playVideo("video\\" + std::string{ name });
@@ -2287,8 +2409,8 @@ namespace MWGui
                 mVideoWidget->commitFrame();
 
                 mViewer->eventTraversal();
-                mViewer->updateTraversal();
-                mViewer->renderingTraversals();
+                runUpdateTraversal();
+                renderFrame();
             }
             // at the time this function is called we are in the middle of a frame,
             // so out of order calls are necessary to get a correct frameNumber for the next frame.

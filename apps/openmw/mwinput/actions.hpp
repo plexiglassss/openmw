@@ -68,6 +68,9 @@ namespace MWInput
 
         A_TogglePostProcessorHUD = 50,
 
+        A_Snapshot = 51, // Write a diagnostics snapshot
+        A_Trace = 52, // Start or stop a diagnostics trace
+
         A_Last // Marker for the last item
     };
 }

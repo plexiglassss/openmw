@@ -127,6 +127,18 @@ namespace SceneUtil
 
         void applyImpl(osg::Node& node);
     };
+
+    /// getParentalNodePaths' first path through top, or from a root.
+    bool findParentalPath(osg::Node& node, const osg::Node* top, osg::NodePath& path);
+
+    /// Masks the highest branches below root holding only particles.
+    void maskParticleBranches(osg::Group& root, osg::Node::NodeMask mask);
+
+    /// Marks an attached part; a casting part unmasks its path.
+    void markAttachedPart(osg::Node& part, const osg::Node& top, osg::Node::NodeMask mask);
+
+    /// Unmasks the particle marks above node, up to top.
+    void unmaskParticlePath(osg::Node& node, const osg::Node& top, osg::Node::NodeMask mask);
 }
 
 #endif

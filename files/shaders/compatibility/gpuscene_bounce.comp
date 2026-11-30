@@ -1,0 +1,977 @@
+#version 450
+
+#if @cubeVoxels
+layout(local_size_x = 16, local_size_y = 8) in;
+#else
+layout(local_size_x = 8, local_size_y = 8) in;
+#endif
+
+#include "lib/core/scene.glsl"
+#include "lib/core/passinputs.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/bindings.glsl"
+#include "lib/light/util.glsl"
+#include "lib/light/cubeface.glsl"
+#include "lib/light/voxelgrid.glsl"
+#include "lib/light/bluenoise.glsl"
+#include "lib/light/octnormal.glsl"
+#define ACTOR_BOUNCE_WRITE
+#include "lib/light/actorbounce.glsl"
+
+// Light, then the depth and normal fragments match.
+layout(set = 3, binding = 10, rgba32ui) uniform uimage2D bounceTarget;
+// Screen occlusion, raw then blurred, in rows past the bounce.
+#if @sunContact
+layout(set = 3, binding = 2, rgba32f) uniform image2D ambientRaw;
+#else
+layout(set = 3, binding = 2, rg32f) uniform image2D ambientRaw;
+#endif
+layout(set = 3, binding = 3, rgba8) uniform writeonly image2D ambientBlurred;
+
+#if @localShadows && @localWorldShadows
+#include "lib/light/lightmasks.glsl"
+// Each cube's room reach, coarse then fine.
+layout(set = 0, binding = 51) uniform sampler2DArray worldRoom;
+layout(set = 0, binding = 52) uniform sampler2DArray worldFineRoom;
+
+// The layer word's bit naming the fine atlas.
+const uint sWorldFineLayer = 0x80000000u;
+// Half a face's tangent, guard band included.
+const float sWorldTan = @localWorldFaceTan;
+// A receiver this share past a blocker still counts.
+const float sRoomMargin = 0.1;
+layout(std430, set = 0, binding = 54) restrict readonly buffer VoxelOccupancy
+{
+    uint voxelOccupancy[];
+};
+layout(std430, set = 0, binding = 55) restrict readonly buffer VoxelLight
+{
+    uint voxelLight[];
+};
+// Voxels a ray crosses at most.
+const int sVoxelSteps = 24;
+#if @indirectOcclusion
+// Ambient a fully closed hemisphere loses.
+const float sShutStrength = 0.6;
+// Hits count past the screen's reach, then fade out.
+const vec4 sShutReach = vec4(48.0, 96.0, 160.0, 512.0);
+#endif
+#endif
+
+#if @localShadows && @localWorldShadows && @cubeVoxels
+// The traced light and its surface, then the blur's other image.
+layout(set = 3, binding = 13, rgba32ui) uniform uimage2D bounceRays;
+layout(set = 3, binding = 14, rgba32ui) uniform uimage2D bounceSwap;
+// The frame's world points: head, keys, indices, list, results.
+layout(std430, set = 0, binding = 63) restrict buffer BouncePoints
+{
+    uint pointWords[];
+};
+// Head words: trace groups, count, overflow, slots, list cap.
+const uint sPointGroups = 0u;
+const uint sPointCount = 3u;
+const uint sPointOverflow = 4u;
+const uint sPointSlots = 5u;
+const uint sPointCap = 6u;
+const uint sPointHead = 8u;
+const uint sNoPoint = 0xffffffffu;
+// Table slots a key may probe, then words per result.
+const uint sPointProbes = 32u;
+const uint sPointWords = 8u;
+// Second key word: tilt bins, then lattice detail.
+const uint sKeyHighBits = 8u;
+// Points per trace group, threads per point, rays per point.
+const uint sPointsPerGroup = 32u;
+const uint sPointThreads = 4u;
+const uint sPointRays = 12u;
+#if @bouncePass == 2
+// One trace group's partial sums: light, tangent moments, glow.
+shared vec4 partLight[128];
+shared vec4 partAcross[128];
+shared vec4 partAlong[128];
+shared vec3 partGlow[128];
+// Glow bricks; a ray reads glow bits only inside one.
+shared uint glowBricks[sGlowBrickWords];
+#endif
+#if @bouncePass == 1
+// A group's claimed slots and keys, listed at its end.
+const uint sGroupClaims = 256u;
+shared uint claimCount;
+shared uint claimBase;
+shared uvec3 claims[sGroupClaims];
+#endif
+// A-trous levels after the trace, as GpuScene dispatches them.
+const int sBlurLevels = 4;
+// B3 spline taps of one level.
+const float sLevelWeights[3] = float[3](0.375, 0.25, 0.0625);
+#endif
+
+layout(push_constant) uniform BounceParams
+{
+    mat4 inverseProjection;
+    /// Target size, then the depth size.
+    vec4 shape;
+    /// Occlusion radius, strength, fade start, fade end.
+    vec4 ambientTuning;
+    /// View direction toward the sun; w zero turns rays off.
+    vec4 toSun;
+    /// Occlusion pixels one unit spans at unit depth.
+    float ambientScale;
+    /// Nonzero blurs the traced rays: its level, from one.
+    uint blurring;
+    /// Sun-filled far level, then the receiver index.
+    uint farFilled;
+    /// Group rows from here on run the occlusion.
+    uint ambientFrom;
+};
+
+ivec4 receiverBox()
+{
+    uint receiver = (farFilled & 0x7fffffffu) >> 1u;
+    return receiver != 0u ? ivec4(actorBounce[receiver * 2u]) : ivec4(0, 0, ivec2(shape.xy));
+}
+
+bool receiverInside(ivec2 coord)
+{
+    ivec4 box = receiverBox();
+    return all(greaterThanEqual(coord, box.xy)) && all(lessThan(coord, box.xy + box.zw));
+}
+
+uvec4 bounceLoad(ivec2 coord)
+{
+    uint receiver = (farFilled & 0x7fffffffu) >> 1u;
+    return receiver != 0u ? actorBounce[actorBounceTexel(receiver, coord, false)] : imageLoad(bounceTarget, coord);
+}
+
+void bounceStore(ivec2 coord, uvec4 value)
+{
+    uint receiver = (farFilled & 0x7fffffffu) >> 1u;
+    if (receiver != 0u)
+        actorBounce[actorBounceTexel(receiver, coord, false)] = value;
+    else
+        imageStore(bounceTarget, coord, value);
+}
+
+void storeEmission(ivec2 coord, vec3 light)
+{
+    uint receiver = (farFilled & 0x7fffffffu) >> 1u;
+    uvec4 packed = uvec4(packHalf2x16(light.rg), packHalf2x16(vec2(light.b, 0.0)), 0u, 0u);
+    if (receiver != 0u)
+        actorBounce[actorBounceTexel(receiver, coord, true)] = packed;
+    else
+        imageStore(bounceTarget, coord + ivec2(0, int(shape.y)), packed);
+}
+
+void receiverReady(ivec2 coord)
+{
+    uint receiver = (farFilled & 0x7fffffffu) >> 1u;
+    if (receiver != 0u && coord == receiverBox().xy)
+        actorBounce[receiver * 2u + 1u].y = 1u;
+}
+
+// Share of a light's room level its surroundings return.
+const float sShare = @indirectLightValue;
+// At the default share it matches the room fill's brightness.
+const float sVoxelScale = sShare * 11.5;
+// The room's surfaces stand this share of the reach away.
+const float sReach = 1.0 / 3.0;
+
+#include "lib/light/screengather.glsl"
+#include "lib/light/occlusionblur.glsl"
+
+/// A group past the bounce rows: one occlusion tile.
+void occlusionTile()
+{
+    ivec2 size = ivec2(shape.zw) / 2;
+    ivec2 tileSize = ivec2(gl_WorkGroupSize.xy);
+    int across = (size.x + tileSize.x - 1) / tileSize.x;
+    int tile = int(gl_WorkGroupID.y - ambientFrom) * int(gl_NumWorkGroups.x) + int(gl_WorkGroupID.x);
+    ivec2 coord = ivec2(tile % across, tile / across) * tileSize + ivec2(gl_LocalInvocationID.xy);
+    if (any(greaterThanEqual(coord, size)))
+        return;
+    if (blurring != 0u)
+        imageStore(ambientBlurred, coord, blurredOcclusion(coord, size));
+    else
+        imageStore(ambientRaw, coord, occlusionAt(coord, size, ambientTuning, ambientScale, toSun));
+}
+
+#if @localShadows && @localWorldShadows
+/// The light's world record, zero without one.
+uint worldRecord(uint lightIndex)
+{
+    uint word = 1u + sFixtureLights * sFixtureWords + sWorldRecords * sWorldWords + lightIndex;
+    // Without cubes the masks stop short.
+    if (word >= uint(gpuLightMasks.length()))
+        return 0u;
+    return (gpuLightMasks[word] >> uint(@localShadowSlots)) & 0x3fu;
+}
+
+/// The maps a voxel stands in: one old, two new, three both.
+uint voxelWorlds(int id, bool gliding)
+{
+    uint word = uint(id >> 5);
+    uint bit = 1u << uint(id & 31);
+    if ((voxelOccupancy[word] & bit) != 0u)
+        return 3u;
+    if (!gliding)
+        return 0u;
+    return ((voxelOccupancy[sGlideBits + word] & bit) != 0u ? 1u : 0u)
+        | ((voxelOccupancy[sGlideBits + sVoxelGlowBits + word] & bit) != 0u ? 2u : 0u);
+}
+
+bool voxelGlows(int id)
+{
+    return (voxelOccupancy[sVoxelGlowBits + uint(id >> 5)] & (1u << uint(id & 31))) != 0u;
+}
+
+#if @cubeVoxels && @bouncePass == 2
+/// Light one ray meets, then the shut share.
+vec4 voxelRay(vec3 start, vec3 dir, float size, vec3 grid, vec3 origin, int level, inout vec3 emission)
+{
+    ivec3 step = ivec3(sign(dir));
+    vec3 inverse = 1.0 / max(abs(dir), vec3(1e-5));
+    // During a glide each map's surfaces take their share.
+    uint glideWord = voxelOccupancy[sGlideShareWord];
+    bool gliding = glideWord != 0u;
+    float share = gliding ? uintBitsToFloat(glideWord) - 1.0 : 0.0;
+    vec2 left = vec2(1.0 - share, share);
+    vec4 found = vec4(0.0);
+    // Near rays that meet nothing go on through the far level.
+    int last = (farFilled & 1u) != 0u ? 1 : level;
+    int steps = sVoxelSteps;
+    // Far voxels hold more area; light returns in the ray's units.
+    float toRay = 1.0;
+    for (int phase = level; phase <= last; ++phase)
+    {
+        ivec3 cell = ivec3(floor(start));
+        vec3 next = mix(start - vec3(cell), vec3(cell) + 1.0 - start, greaterThan(dir, vec3(0.0))) * inverse;
+        // Where the walk entered its current voxel, along the ray.
+        float entered = 0.0;
+        for (int walk = 0; walk < steps; ++walk)
+        {
+            if (next.x < next.y && next.x < next.z)
+            {
+                cell.x += step.x;
+                entered = next.x;
+                next.x += inverse.x;
+            }
+            else if (next.y < next.z)
+            {
+                cell.y += step.y;
+                entered = next.y;
+                next.y += inverse.y;
+            }
+            else
+            {
+                cell.z += step.z;
+                entered = next.z;
+                next.z += inverse.z;
+            }
+            if (!voxelInside(cell))
+                break;
+            int id = voxelIndexOf(cell, phase);
+            int brick = glowBrickOf(cell, phase);
+            if ((glowBricks[brick >> 5] & (1u << uint(brick & 31))) != 0u && voxelGlows(id))
+            {
+                uint glowWord = sVoxelGlowWords + uint(id) * 3u;
+                vec3 glow = vec3(voxelLight[glowWord], voxelLight[glowWord + 1u], voxelLight[glowWord + 2u]);
+                emission += (left.x + left.y) * toRay * glow / sVoxelLightScale;
+            }
+            uint worlds = voxelWorlds(id, gliding);
+            if (worlds == 0u)
+                continue;
+            uint word = uint(id) * sVoxelWords;
+            uvec3 held = uvec3(voxelLight[word], voxelLight[word + 1u], voxelLight[word + 2u]);
+            vec3 normal = vec3(int(voxelLight[word + 3u]), int(voxelLight[word + 4u]), int(voxelLight[word + 5u]));
+            float weight = float(held.r + held.g + held.b);
+            float length2 = dot(normal, normal);
+#if @indirectOcclusion
+            // Every surface blocks; unlit ones lie through the centre.
+            if (length2 <= 0.0)
+                continue;
+            vec3 place = vec3(cell) + 0.5;
+            if (weight > 0.0)
+                place = vec3(cell)
+                    + vec3(voxelLight[word + 6u], voxelLight[word + 7u], voxelLight[word + 8u])
+                        / (sVoxelPlaceScale * weight);
+            normal *= inversesqrt(length2);
+#else
+            if (weight <= 0.0 || length2 <= 0.0)
+                continue;
+            // The surface is a plane through its place.
+            normal *= inversesqrt(length2);
+            vec3 place = vec3(cell)
+                + vec3(voxelLight[word + 6u], voxelLight[word + 7u], voxelLight[word + 8u])
+                    / (sVoxelPlaceScale * weight);
+#endif
+            float along = dot(dir, normal);
+            if (abs(along) < 1e-4)
+                continue;
+            float reach = dot(place - start, normal) / along;
+            vec3 met = start + dir * reach - vec3(cell);
+            // A ray that misses the plane inside its voxel passes.
+            if (reach < 0.0 || any(lessThan(met, vec3(-0.25))) || any(greaterThan(met, vec3(1.25))))
+                continue;
+            // From behind, the surface only blocks.
+            vec3 light = along < 0.0 ? vec3(held) / sVoxelLightScale : vec3(0.0);
+#if @indirectOcclusion
+            float hitAt = distance((start + dir * reach) * size + grid, origin);
+            float shut
+                = smoothstep(sShutReach.x, sShutReach.y, hitAt) * (1.0 - smoothstep(sShutReach.z, sShutReach.w, hitAt));
+#else
+            float shut = 0.0;
+#endif
+            // One map's voxel holds that map's share of its light.
+            float alone = worlds == 3u ? 1.0 : 1.0 / max(worlds == 1u ? 1.0 - share : share, 1e-3);
+            bvec2 stops = bvec2((worlds & 1u) != 0u, (worlds & 2u) != 0u);
+            found += dot(vec2(stops), left) * vec4(light * (alone * toRay), shut);
+            left *= vec2(not(stops));
+            if (left.x + left.y <= 0.0)
+                return found;
+        }
+        if (phase == last)
+            break;
+        // The far walk starts where the near one stopped.
+        vec3 world = (start + dir * entered) * size + grid;
+        toRay *= (size / voxelSizeOf(phase + 1)) * (size / voxelSizeOf(phase + 1));
+        size = voxelSizeOf(phase + 1);
+        grid = voxelOriginOf(phase + 1);
+        start = (world - grid) / size;
+        // Both walks together reach as far as a far one.
+        steps = sVoxelSteps - int(float(sVoxelSteps) / sVoxelFarScale);
+    }
+    return found;
+}
+#endif
+
+/// Share of its room a light reaches round the receiver.
+float roomShare(uint record, vec3 worldPos)
+{
+    if (record == 0u)
+        return 1.0;
+    uint base = 1u + sFixtureLights * sFixtureWords + (record - 1u) * sWorldWords;
+    vec3 away = worldPos
+        - vec3(uintBitsToFloat(gpuLightMasks[base]), uintBitsToFloat(gpuLightMasks[base + 1u]),
+            uintBitsToFloat(gpuLightMasks[base + 2u]));
+    float major;
+    vec2 minor;
+    uint face = worldFaceOf(away, major, minor);
+    if (major < 1e-3)
+        return 1.0;
+    uint layerWord = gpuLightMasks[base + 5u];
+    vec3 at = vec3(worldFaceCoord(minor, major, sWorldTan), float((layerWord & ~sWorldFineLayer) + face));
+    // A third of the cone reaches x, a sixth y.
+    vec2 reach = layerWord >= sWorldFineLayer ? textureLod(worldFineRoom, at, 0.0).rg : textureLod(worldRoom, at, 0.0).rg;
+    float share = 1.0 - smoothstep(reach.x, reach.y + 1.0, length(away) * (1.0 - sRoomMargin));
+    return mix(1.0, share, uintBitsToFloat(gpuLightMasks[base + 7u]));
+}
+#endif
+
+#if @localShadows && @localWorldShadows && @cubeVoxels
+// Plane points per voxel side, on the surface's plane.
+const float sPatchesPerVoxel = 4.0;
+// Tilt bins lie this slope apart; neighbours blend near midpoints.
+const float sTiltStep = 1.0;
+const float sTiltBlend = 0.1;
+// Each detail doubles the spacing; a point spans several texels.
+const int sPointDetails = 4;
+const float sPointTexels = 4.0;
+const float sDetailBlend = 0.3;
+
+/// First key word: cell, height step, level, face.
+uint pointKeyOf(ivec2 cell, int height, int level, uint face)
+{
+    return uint(cell.x) | (uint(cell.y) << 9u) | (uint(height) << 18u) | (uint(level) << 28u) | (face << 29u);
+}
+
+/// A texel's side on its surface, in world units.
+float texelFootprint(ivec2 full, float stored, vec3 viewPos, vec3 viewNormal)
+{
+    float across = distance(viewFrom(vec2(full) + vec2(shape.z / shape.x, 0.0), stored), viewPos);
+    // Grazing views stretch the texel's area.
+    vec3 ray = viewPos - viewFrom(vec2(full), 1.0);
+    float facing = abs(dot(ray, viewNormal)) * inversesqrt(max(dot(ray, ray), 1e-12));
+    return across * inversesqrt(max(facing, 0.0625));
+}
+
+/// A level's lattice detail for a footprint, fractional.
+float pointDetail(float footprint, int level)
+{
+    float spacing = voxelSizeOf(level) / sPatchesPerVoxel;
+    return clamp(log2(sPointTexels * footprint / spacing), 0.0, float(sPointDetails - 1));
+}
+
+/// A key's first slot; the slot's word keeps the rest.
+uint pointHome(uvec2 key, uint bits, out uint high)
+{
+    uint mask = (1u << bits) - 1u;
+    high = (key.x >> bits) | (key.y << (32u - bits));
+    // Bijective low bits: slot and word name one key.
+    uint low = ((key.x & mask) * 0x9e3779b1u) & mask;
+    low = ((low ^ (low >> (bits / 2u))) * 0x85ebca77u) & mask;
+    low ^= low >> (bits / 2u);
+    return low ^ ((high * 2654435761u) >> (32u - bits));
+}
+
+/// Lists a claimed key; past the cap it is lost.
+void listPoint(uint index, uint at, uvec2 key)
+{
+    uint slots = pointWords[sPointSlots];
+    bool kept = index < pointWords[sPointCap];
+    pointWords[sPointHead + slots + at] = kept ? index : sNoPoint;
+    if (!kept)
+    {
+        atomicAdd(pointWords[sPointOverflow], 1u);
+        return;
+    }
+    pointWords[sPointHead + 2u * slots + 2u * index] = key.x;
+    pointWords[sPointHead + 2u * slots + 2u * index + 1u] = key.y;
+    if (index % sPointsPerGroup == 0u)
+        atomicAdd(pointWords[sPointGroups], 1u);
+}
+
+/// Claims a key's slot and lists the key once.
+void pointInsert(uvec2 key)
+{
+    uint slots = pointWords[sPointSlots];
+    uint bits = uint(findMSB(slots));
+    uint high;
+    uint at = pointHome(key, bits, high);
+    for (uint probe = 0u; probe < sPointProbes; ++probe)
+    {
+        // The probe count makes each word name one key.
+        uint word = high | (probe << (32u + sKeyHighBits - bits));
+        uint held = pointWords[sPointHead + at];
+        if (held == sNoPoint)
+            held = atomicCompSwap(pointWords[sPointHead + at], sNoPoint, word);
+        if (held == word)
+            return;
+        if (held == sNoPoint)
+        {
+#if @bouncePass == 1
+            // The group's claims share one count atomic.
+            uint claim = atomicAdd(claimCount, 1u);
+            if (claim < sGroupClaims)
+            {
+                claims[claim] = uvec3(at, key);
+                return;
+            }
+#endif
+            listPoint(atomicAdd(pointWords[sPointCount], 1u), at, key);
+            return;
+        }
+        at = (at + 1u) & (slots - 1u);
+    }
+    atomicAdd(pointWords[sPointOverflow], 1u);
+}
+
+/// A key's list index; none when absent.
+uint pointFind(uvec2 key)
+{
+    uint slots = pointWords[sPointSlots];
+    uint bits = uint(findMSB(slots));
+    uint high;
+    uint at = pointHome(key, bits, high);
+    for (uint probe = 0u; probe < sPointProbes; ++probe)
+    {
+        uint held = pointWords[sPointHead + at];
+        if (held == (high | (probe << (32u + sKeyHighBits - bits))))
+            return pointWords[sPointHead + slots + at];
+        if (held == sNoPoint)
+            return sNoPoint;
+        at = (at + 1u) & (slots - 1u);
+    }
+    return sNoPoint;
+}
+
+#if @bouncePass == 1
+/// Lists the group's claims under one count.
+void listClaims()
+{
+    barrier();
+    uint lane = gl_LocalInvocationIndex;
+    uint claimed = min(claimCount, sGroupClaims);
+    if (lane == 0u && claimed != 0u)
+        claimBase = atomicAdd(pointWords[sPointCount], claimed);
+    barrier();
+    for (uint claim = lane; claim < claimed; claim += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+        listPoint(claimBase + claim, claims[claim].x, claims[claim].yz);
+}
+#endif
+
+/// A face's normal and the tangents its rays turn round.
+void faceFrame(uint face, out vec3 normal, out vec3 tangent, out vec3 bitangent)
+{
+    normal = vec3(0.0);
+    normal[face / 2u] = (face & 1u) != 0u ? -1.0 : 1.0;
+    tangent = normalize(cross(normal, abs(normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    bitangent = cross(normal, tangent);
+}
+
+/// A tilt bin's normal and its rays' tangents.
+void binFrame(uint face, uint bin, out vec3 normal, out vec3 tangent, out vec3 bitangent)
+{
+    vec3 axis;
+    vec3 across;
+    vec3 along;
+    faceFrame(face, axis, across, along);
+    vec2 slope = (vec2(bin & 7u, bin >> 3u) - 2.0) * sTiltStep;
+    normal = normalize(axis + across * slope.x + along * slope.y);
+    tangent = normalize(cross(normal, abs(normal.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    bitangent = cross(normal, tangent);
+}
+
+#if @bouncePass == 2
+/// Each listed point's rays, four threads a point.
+void tracePoints()
+{
+    uint lane = gl_LocalInvocationIndex;
+    // Without glow the bricks stay empty.
+    bool glowing = (farFilled & 0x80000000u) != 0u;
+    for (uint word = lane; word < sGlowBrickWords; word += gl_WorkGroupSize.x * gl_WorkGroupSize.y)
+        glowBricks[word] = glowing ? voxelOccupancy[sGlowBrickBits + word] : 0u;
+    barrier();
+    uint point = gl_WorkGroupID.x * sPointsPerGroup + lane / sPointThreads;
+    uint part = lane % sPointThreads;
+    uint slots = pointWords[sPointSlots];
+    uint cap = pointWords[sPointCap];
+    uint listed = min(pointWords[sPointCount], cap);
+    vec4 light = vec4(0.0);
+    vec4 across = vec4(0.0);
+    vec4 along = vec4(0.0);
+    vec3 glow = vec3(0.0);
+    bool reached = false;
+    float size = 1.0;
+    if (point < listed)
+    {
+        uint key = pointWords[sPointHead + 2u * slots + 2u * point];
+        uint bin = pointWords[sPointHead + 2u * slots + 2u * point + 1u];
+        int detail = int(bin >> 6u);
+        int level = int((key >> 28u) & 1u);
+        uint face = key >> 29u;
+        int axis = int(face / 2u);
+        size = voxelSizeOf(level);
+        float spacing = size / sPatchesPerVoxel * float(1 << detail);
+        vec3 grid = voxelOriginOf(level);
+        ivec2 cell = ivec2(key & 511u, (key >> 9u) & 511u);
+        vec3 normal;
+        vec3 tangent;
+        vec3 bitangent;
+        binFrame(face, bin & 63u, normal, tangent, bitangent);
+        // The key alone places the point.
+        int first = axis == 0 ? 1 : 0;
+        int second = axis == 2 ? 1 : 2;
+        vec3 origin = grid;
+        origin[first] += float(cell.x) * spacing;
+        origin[second] += float(cell.y) * spacing;
+        origin[axis] += float((key >> 18u) & 1023u) * spacing / float(1 << detail);
+        // One voxel off the surface, in voxel units.
+        vec3 start = (origin + normal * size - grid) / size;
+        reached = voxelInside(ivec3(floor(start)));
+        if (reached)
+        {
+            // A fixed pattern per world cell.
+            ivec2 world = cell + ivec2(round(vec2(grid[first], grid[second]) / spacing));
+            vec2 noise = blueNoise((world & 31) + ivec2(level * 7 + detail * 3, int(face) * 11));
+            float spin = noise.x * 6.2831853;
+            for (uint ray = part; ray < sPointRays; ray += sPointThreads)
+            {
+                // Cosine-weighted, plastic-ratio steps.
+                float u = fract(noise.y + float(ray) * 0.7548777);
+                float phi = spin + float(ray) * 3.5803479;
+                vec2 disc = sqrt(u) * vec2(cos(phi), sin(phi));
+                vec3 dir = tangent * disc.x + bitangent * disc.y + normal * sqrt(1.0 - u);
+                vec4 hit = voxelRay(start, dir, size, grid, origin, level, glow);
+                light += hit;
+                across += hit * disc.x;
+                along += hit * disc.y;
+            }
+        }
+    }
+    partLight[lane] = light;
+    partAcross[lane] = across;
+    partAlong[lane] = along;
+    partGlow[lane] = glow;
+    barrier();
+    if (part != 0u || point >= listed)
+        return;
+    for (uint other = 1u; other < sPointThreads; ++other)
+    {
+        light += partLight[lane + other];
+        across += partAcross[lane + other];
+        along += partAlong[lane + other];
+        glow += partGlow[lane + other];
+    }
+    // A lit face's radiance, over the cosine-weighted rays.
+    float scale = 1.0 / (float(sPointRays) * size * size);
+    vec4 perRay = vec4(vec3(scale), 1.0 / float(sPointRays));
+    light *= perRay;
+    across *= perRay;
+    along *= perRay;
+    glow *= scale;
+    uint at = sPointHead + 2u * slots + 2u * cap + point * sPointWords;
+    pointWords[at] = packHalf2x16(light.rg);
+    pointWords[at + 1u] = packHalf2x16(light.ba);
+    pointWords[at + 2u] = packHalf2x16(across.rg);
+    pointWords[at + 3u] = packHalf2x16(across.ba);
+    pointWords[at + 4u] = packHalf2x16(along.rg);
+    pointWords[at + 5u] = packHalf2x16(along.ba);
+    pointWords[at + 6u] = packHalf2x16(glow.rg);
+    pointWords[at + 7u] = packHalf2x16(vec2(glow.b, reached ? 1.0 : 0.0));
+}
+#endif
+
+#if @indirectOcclusion
+/// Light and its shut share, the normal, then the depth.
+uvec4 packRays(vec4 light, vec3 viewNormal, float viewDepth)
+{
+    return uvec4(packHalf2x16(light.rg), packHalf2x16(light.ba), packNormal(viewNormal), floatBitsToUint(viewDepth));
+}
+
+/// Light and shut share, normal, depth; sky reads zero depth.
+void unpackRays(uvec4 packed, out vec4 light, out vec3 viewNormal, out float viewDepth)
+{
+    light = vec4(unpackHalf2x16(packed.x), unpackHalf2x16(packed.y));
+    viewNormal = unpackNormal(packed.z);
+    viewDepth = uintBitsToFloat(packed.w);
+}
+#else
+uvec4 packRays(vec4 light, vec3 viewNormal, float viewDepth)
+{
+    return uvec4(packHalf2x16(light.rg), packHalf2x16(vec2(light.b, viewNormal.z)), packHalf2x16(viewNormal.xy),
+        floatBitsToUint(viewDepth));
+}
+
+/// Light, then the view normal and depth; sky reads zero depth.
+void unpackRays(uvec4 packed, out vec4 light, out vec3 viewNormal, out float viewDepth)
+{
+    vec2 blueAndZ = unpackHalf2x16(packed.y);
+    light = vec4(unpackHalf2x16(packed.x), blueAndZ.x, 0.0);
+    viewNormal = vec3(unpackHalf2x16(packed.z), blueAndZ.y);
+    viewDepth = uintBitsToFloat(packed.w);
+}
+#endif
+
+/// Where a texel's ray reaches a view depth.
+vec3 viewOnRay(ivec2 coord, float viewDepth)
+{
+    ivec2 full = min(ivec2((vec2(coord) + 0.5) * shape.zw / shape.xy), ivec2(shape.zw) - 1);
+    vec3 ray = viewFrom(vec2(full), 1.0);
+    return ray * (viewDepth / ray.z);
+}
+
+/// One a-trous level: taps twice as far apart each level.
+void blurLevel(ivec2 coord, int level)
+{
+    if (!receiverInside(coord))
+        return;
+    bool fromSwap = (level & 1) != 0;
+    vec4 light;
+    vec3 normal;
+    float depth;
+    unpackRays(fromSwap ? imageLoad(bounceSwap, coord) : imageLoad(bounceRays, coord), light, normal, depth);
+    ivec2 emissionCoord = coord + ivec2(0, int(shape.y));
+    uvec4 emitted = fromSwap ? imageLoad(bounceSwap, emissionCoord) : imageLoad(bounceRays, emissionCoord);
+    vec3 emission = vec3(unpackHalf2x16(emitted.x), unpackHalf2x16(emitted.y).x);
+    if (depth != 0.0)
+    {
+        vec3 place = viewOnRay(coord, depth);
+        int step = 1 << level;
+        vec4 blurred = vec4(0.0);
+        vec3 glow = vec3(0.0);
+        float total = 0.0;
+        for (int y = -2; y <= 2; ++y)
+        {
+            for (int x = -2; x <= 2; ++x)
+            {
+                // Clamped, not skipped: no seam a step from the edge.
+                ivec4 box = receiverBox();
+                ivec2 at = clamp(coord + ivec2(x, y) * step, box.xy, box.xy + box.zw - 1);
+                vec4 otherLight;
+                vec3 otherNormal;
+                float otherDepth;
+                unpackRays(fromSwap ? imageLoad(bounceSwap, at) : imageLoad(bounceRays, at), otherLight, otherNormal,
+                    otherDepth);
+                if (otherDepth == 0.0)
+                    continue;
+                // Off the centre's plane or turned away: another surface.
+                float off = abs(dot(normal, viewOnRay(at, otherDepth) - place)) / abs(depth);
+                float facing = pow(max(dot(otherNormal, normal), 0.0), 4.0);
+                float weight = sLevelWeights[abs(x)] * sLevelWeights[abs(y)] * facing * (1.0 - smoothstep(0.02, 0.06, off));
+                blurred += otherLight * weight;
+                ivec2 otherCoord = at + ivec2(0, int(shape.y));
+                uvec4 otherGlow = fromSwap ? imageLoad(bounceSwap, otherCoord) : imageLoad(bounceRays, otherCoord);
+                glow += vec3(unpackHalf2x16(otherGlow.x), unpackHalf2x16(otherGlow.y).x) * weight;
+                total += weight;
+            }
+        }
+        if (total > 0.0)
+        {
+            light = blurred / total;
+            emission = glow / total;
+        }
+    }
+    if (level + 1 < sBlurLevels)
+    {
+        uvec4 glow = uvec4(packHalf2x16(emission.rg), packHalf2x16(vec2(emission.b, 0.0)), 0u, 0u);
+        if (fromSwap)
+            imageStore(bounceRays, emissionCoord, glow);
+        else
+            imageStore(bounceSwap, emissionCoord, glow);
+        uvec4 packed = packRays(light, normal, depth);
+        if (fromSwap)
+            imageStore(bounceRays, coord, packed);
+        else
+            imageStore(bounceSwap, coord, packed);
+        return;
+    }
+#if @giView != 2
+    uvec4 held = bounceLoad(coord);
+    vec3 sum = vec3(unpackHalf2x16(held.x), unpackHalf2x16(held.y).x) + light.rgb * sVoxelScale;
+#if @indirectOcclusion
+    // The ambient share the rays found shut.
+    float shut = clamp(light.a * sShutStrength, 0.0, 1.0);
+#else
+    float shut = 0.0;
+#endif
+    bounceStore(coord, uvec4(packHalf2x16(sum.rg), packHalf2x16(vec2(sum.b, shut)), held.zw));
+    storeEmission(coord, emission * sVoxelScale);
+#endif
+    receiverReady(coord);
+}
+#endif
+
+void main()
+{
+#if @localShadows && @localWorldShadows && @cubeVoxels && @bouncePass == 2
+    tracePoints();
+}
+#elif @bouncePass == 3
+    if (gl_WorkGroupID.y >= ambientFrom)
+    {
+        occlusionTile();
+        return;
+    }
+#if @localShadows && @localWorldShadows && @cubeVoxels
+    blurLevel(ivec2(gl_GlobalInvocationID.xy) + receiverBox().xy, int(blurring) - 1);
+#endif
+}
+#else
+#if @bouncePass == 0
+    if (gl_WorkGroupID.y >= ambientFrom)
+    {
+        occlusionTile();
+        return;
+    }
+#endif
+    // Each pass builds its own pipeline.
+    const bool collecting = @bouncePass == 1;
+#if @bouncePass == 1 && @localShadows && @localWorldShadows && @cubeVoxels
+    if (gl_LocalInvocationIndex == 0u)
+        claimCount = 0u;
+    barrier();
+#endif
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy) + receiverBox().xy;
+#if @localShadows && @localWorldShadows && @cubeVoxels
+    // The texel's surface: level shares, face, plane axes, footprint.
+    vec2 levelShares = vec2(0.0);
+    float surfaceDepth = 0.0;
+    uint face = 0u;
+    ivec3 axes = ivec3(0, 1, 2);
+    vec3 worldNormal = vec3(0.0, 0.0, 1.0);
+    vec3 fromEye = vec3(0.0);
+    float footprint = 0.0;
+    // The lower tilt bin and the share toward the next.
+    ivec2 lowBin = ivec2(2);
+    vec2 tiltPart = vec2(0.0);
+#endif
+    bool inside = receiverInside(coord);
+    // The depth texel at the centre of this one's block.
+    ivec2 full = min(ivec2((vec2(coord) + 0.5) * shape.zw / shape.xy), ivec2(shape.zw) - 1);
+    float stored = texelFetch(sourceDepth, full, 0).r;
+    vec3 bounce = vec3(0.0);
+    vec3 viewNormal = vec3(0.0, 0.0, 1.0);
+    // The sky takes none.
+    if (inside && stored > 0.0)
+    {
+        vec3 viewPos = viewFrom(vec2(full), stored);
+        viewNormal = normalAt(full, viewPos);
+#if @localShadows && @localWorldShadows
+        vec3 worldPos = (osg_ViewMatrixInverse * vec4(viewPos, 1.0)).xyz;
+#endif
+#if @localShadows && @localWorldShadows && @cubeVoxels
+        worldNormal = normalize(mat3(osg_ViewMatrixInverse) * viewNormal);
+        surfaceDepth = viewPos.z;
+        float nearShare = voxelFade(worldPos);
+        levelShares = vec2(nearShare, (farFilled & 1u) != 0u ? (1.0 - nearShare) * voxelFadeOf(worldPos, 1) : 0.0);
+        fromEye = mat3(osg_ViewMatrixInverse) * viewPos;
+        vec3 facing = abs(worldNormal);
+        int axis = facing.z >= max(facing.x, facing.y) ? 2 : (facing.x >= facing.y ? 0 : 1);
+        axes = ivec3(axis == 0 ? 1 : 0, axis == 2 ? 1 : 2, axis);
+        face = uint(axis * 2) + (worldNormal[axis] < 0.0 ? 1u : 0u);
+        vec3 faceNormal;
+        vec3 faceTangent;
+        vec3 faceBitangent;
+        faceFrame(face, faceNormal, faceTangent, faceBitangent);
+        vec2 slope = vec2(dot(worldNormal, faceTangent), dot(worldNormal, faceBitangent)) / facing[axis];
+        vec2 tilt = clamp(slope / sTiltStep + 2.0, vec2(0.0), vec2(4.0));
+        lowBin = min(ivec2(tilt), ivec2(3));
+        // Mostly one bin; two only near a midpoint, smoothly.
+        tiltPart = smoothstep(0.5 - sTiltBlend, 0.5 + sTiltBlend, tilt - vec2(lowBin));
+        footprint = texelFootprint(full, stored, viewPos, viewNormal);
+#endif
+        if (!collecting)
+        {
+            // Vulkan measures pixels from the top.
+            vec2 screenCoord = vec2(full.x + 0.5, shape.w - float(full.y) - 0.5) * (screenRes / shape.zw);
+            LightGrid grid = clusterGridAt(screenRes, gridSize, near, screenCoord, viewPos.z);
+            for (uint i = 0u; i < grid.count; ++i)
+            {
+                uint lightIndex = clusterLight(grid, i);
+                PointLight light = pointLight[lightIndex];
+                float x = length(light.position.xyz - viewPos) / light.radius;
+                if (x >= 1.0)
+                    continue;
+#if @localShadows && @localWorldShadows
+                uint record = worldRecord(lightIndex);
+#endif
+#if @localShadows && @localWorldShadows && @cubeVoxels
+                // The voxels below return a cube's light.
+                vec3 added = vec3(0.0);
+                if (record == 0u)
+#else
+                vec3 added;
+#endif
+                {
+                    float window = 1.0 - x * x;
+                    float level = calcAttenuation(light, fittedRadius(light) * sReach);
+                    added = light.diffuse.xyz * (sShare * level * window * window);
+                }
+                added *= clusterFade(viewPos, light.radius);
+#if @localShadows && @localWorldShadows
+                // A wall keeps it in the light's room.
+                if (dot(added, LIGHT_LUMINANCE) >= 1.0 / 255.0)
+                    added *= roomShare(record, worldPos);
+#endif
+                bounce += added;
+            }
+        }
+    }
+#if @localShadows && @localWorldShadows && @cubeVoxels
+    if (!collecting && inside)
+        bounceStore(coord,
+            uvec4(packHalf2x16(bounce.rg), packHalf2x16(vec2(bounce.b, 0.0)), floatBitsToUint(stored),
+                packNormal(viewNormal)));
+    uint results = sPointHead + 2u * pointWords[sPointSlots] + 2u * pointWords[sPointCap];
+    // Each level's four world points per bin and detail.
+    vec4 traced = vec4(0.0);
+    vec3 emission = vec3(0.0);
+    for (int level = 0; level < 2; ++level)
+    {
+        if (levelShares[level] <= 0.0)
+            continue;
+        float detail = pointDetail(footprint, level);
+        int coarse = min(int(detail), sPointDetails - 1);
+        // Mostly one detail; two only near a midpoint, smoothly.
+        float detailPart = smoothstep(0.5 - sDetailBlend, 0.5 + sDetailBlend, detail - float(coarse));
+        vec4 sum = vec4(0.0);
+        vec3 glow = vec3(0.0);
+        float found = 0.0;
+        for (int bin = 0; bin < 4; ++bin)
+        {
+            ivec2 offset = ivec2(bin & 1, bin >> 1);
+            vec2 pick = mix(1.0 - tiltPart, tiltPart, vec2(offset));
+            if (pick.x * pick.y <= 0.0)
+                continue;
+            uint binWord = uint(lowBin.x + offset.x) | (uint(lowBin.y + offset.y) << 3u);
+            // The texel's tilt off the bin scales the moments.
+            vec3 binNormal;
+            vec3 binTangent;
+            vec3 binBitangent;
+            binFrame(face, binWord, binNormal, binTangent, binBitangent);
+            vec2 binTilt = vec2(dot(worldNormal, binTangent), dot(worldNormal, binBitangent)) * (8.0 / 3.0);
+            for (int pair = 0; pair < 2; ++pair)
+            {
+                int step = coarse + pair;
+                float pairShare = (pair == 0 ? 1.0 - detailPart : detailPart) * pick.x * pick.y;
+                if (pairShare <= 0.0 || step >= sPointDetails)
+                    continue;
+                float spacing = voxelSizeOf(level) / sPatchesPerVoxel * float(1 << step);
+                // The texel from the level's corner, in point steps.
+                vec3 fromGrid = (fromEye + (osg_ViewMatrixInverse[3].xyz - voxelOriginOf(level))) / spacing;
+                vec2 plane = vec2(fromGrid[axes.x], fromGrid[axes.y]);
+                ivec2 base = ivec2(floor(plane));
+                vec2 part = plane - vec2(base);
+                for (int corner = 0; corner < 4; ++corner)
+                {
+                    ivec2 cell = base + ivec2(corner & 1, corner >> 1);
+                    vec2 move = vec2(cell) - plane;
+                    // The point on this texel's plane, in height steps.
+                    int height = int(round((fromGrid[axes.z]
+                                               - (worldNormal[axes.x] * move.x + worldNormal[axes.y] * move.y)
+                                                   / worldNormal[axes.z])
+                        * float(1 << step)));
+                    if (any(lessThan(cell, ivec2(0))) || any(greaterThanEqual(cell, ivec2(512))) || height < 0
+                        || height >= 1024)
+                        continue;
+                    uvec2 key = uvec2(pointKeyOf(cell, height, level, face), binWord | (uint(step) << 6u));
+                    if (collecting)
+                    {
+                        pointInsert(key);
+                        continue;
+                    }
+                    uint index = pointFind(key);
+                    if (index == sNoPoint)
+                        continue;
+                    uint at = results + index * sPointWords;
+                    vec2 blueAndReached = unpackHalf2x16(pointWords[at + 7u]);
+                    if (blueAndReached.y <= 0.0)
+                        continue;
+                    vec4 light = vec4(unpackHalf2x16(pointWords[at]), unpackHalf2x16(pointWords[at + 1u]));
+                    vec4 across = vec4(unpackHalf2x16(pointWords[at + 2u]), unpackHalf2x16(pointWords[at + 3u]));
+                    vec4 along = vec4(unpackHalf2x16(pointWords[at + 4u]), unpackHalf2x16(pointWords[at + 5u]));
+                    vec2 corners = mix(1.0 - part, part, vec2(cell - base));
+                    float share = corners.x * corners.y * pairShare;
+                    sum += max(light + across * binTilt.x + along * binTilt.y, vec4(0.0)) * share;
+                    glow += vec3(unpackHalf2x16(pointWords[at + 6u]), blueAndReached.x) * share;
+                    found += share;
+                }
+            }
+        }
+        if (found > 0.0)
+        {
+            traced += sum * (levelShares[level] / found);
+            emission += glow * (levelShares[level] / found);
+        }
+    }
+#if @bouncePass == 1
+    listClaims();
+    return;
+#endif
+    if (!inside)
+        return;
+    // The second pass blurs these across the group edges.
+    imageStore(bounceRays, coord, packRays(traced, stored > 0.0 ? viewNormal : vec3(0.0), surfaceDepth));
+    imageStore(bounceRays, coord + ivec2(0, int(shape.y)),
+        uvec4(packHalf2x16(emission.rg), packHalf2x16(vec2(emission.b, 0.0)), 0u, 0u));
+#if @giView == 2
+    uvec4 held = bounceLoad(coord);
+    vec3 raw = traced.rgb * sVoxelScale;
+    storeEmission(coord, emission * sVoxelScale);
+    bounceStore(coord, uvec4(packHalf2x16(raw.rg), packHalf2x16(vec2(raw.b, 0.0)), held.zw));
+    receiverReady(coord);
+#endif
+#else
+    if (!inside)
+        return;
+#if @giView == 2
+    bounce = vec3(0.0);
+#endif
+    bounceStore(coord,
+        uvec4(packHalf2x16(bounce.rg), packHalf2x16(vec2(bounce.b, 0.0)), floatBitsToUint(stored),
+            packNormal(viewNormal)));
+    storeEmission(coord, vec3(0.0));
+    receiverReady(coord);
+#endif
+}
+#endif

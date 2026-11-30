@@ -193,6 +193,27 @@ struct Image
     Image* getSubWidgetMain() { return this; }
     void _setUVSet(MyGUI::FloatRect value) { uv = value; }
 };
+// This fixture exercises the real OpenGL selection path. Vulkan frame identity,
+// GUI boundaries and pixels are covered by the native FrameDriver GPU tests.
+namespace MWBase
+{
+    struct RenderingManager
+    {
+        bool freezeView(const osg::Texture2D&) { return false; }
+        bool copyFrameToTexture(const osg::Texture2D&, unsigned int, bool) { return false; }
+    };
+    struct World
+    {
+        RenderingManager rendering;
+        RenderingManager* getRenderingManager() { return &rendering; }
+    };
+    struct Environment
+    {
+        World world;
+        static Environment& get() { static Environment value; return value; }
+        World* getWorld() { return &world; }
+    };
+}
 struct LoadingScreen
 {
     Viewer viewer;
@@ -200,13 +221,17 @@ struct LoadingScreen
     Image splash, scene;
     Image* mSplashImage = &splash;
     Image* mSceneImage = &scene;
+    osg::ref_ptr<osg::Texture2D> mTexture;
     osg::ref_ptr<CopyFramebufferToTextureCallback> mCopyBeforeGui;
     osg::ref_ptr<CopyFramebufferToTextureCallback> mCopyAfterGui;
     std::optional<unsigned int> mCopiedFrame;
+    std::optional<unsigned int> mNativeCopiedFrame;
     std::unique_ptr<MyGUI::ITexture> mGuiTexture;
     void addFrameCopyCallbacks();
     void showFrameCopy();
     void copyNextFrame();
+    void showScene();
+    bool freezeScene();
 };
 
 @METHODS@

@@ -47,11 +47,18 @@ namespace Resource
     class NifFileManager;
     class BgsmFileManager;
     class SharedStateManager;
+
+    unsigned int getOptimizationOptions();
 }
 
 namespace osgUtil
 {
     class IncrementalCompileOperation;
+}
+
+namespace osgDB
+{
+    class SharedStateManager;
 }
 
 namespace Shader
@@ -151,6 +158,13 @@ namespace Resource
             Misc::NativeJobPool& jobs, const std::atomic_bool& abort,
             const std::function<void(std::size_t, bool)>& consume);
 
+        /// Uncached getTemplate build; states shared through @a shared.
+        osg::ref_ptr<osg::Node> buildTemplate(
+            VFS::Path::NormalizedView path, osgDB::SharedStateManager& shared, std::mutex* sharedMutex = nullptr);
+
+        /// Uncached recipe-only template; thread safe, textures from @a images.
+        osg::ref_ptr<const osg::Node> loadMaterialTemplate(VFS::Path::NormalizedView path, ImageManager& images);
+
         /// Clone osg::Node safely.
         /// @note Thread safe.
         static osg::ref_ptr<osg::Node> cloneNode(const osg::Node* base);
@@ -221,6 +235,8 @@ namespace Resource
         /// @see ResourceManager::updateCache
         void updateCache(double referenceTime) override;
 
+        osg::ref_ptr<osg::Node> getErrorTemplate();
+
         void clearCache() override;
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
@@ -232,8 +248,20 @@ namespace Resource
 
         void setWeatherParticleOcclusion(bool value);
 
+        /// Flora templates loaded afterwards mark their leaves.
+        void setMarkFoliage(bool mark);
+
+        auto shaderSettings() const
+        {
+            return std::tie(mNormalMapPattern, mNormalHeightMapPattern, mSpecularMapPattern, mAutoUseNormalMaps,
+                mAutoUseSpecularMaps, mConvertAlphaTestToAlphaToCoverage, mAdjustCoverageForAlphaTest,
+                mSupportsNormalsRT, mWeatherParticleOcclusion, mMarkFoliage);
+        }
+
     private:
-        osg::ref_ptr<Shader::ShaderVisitor> createShaderVisitor(const std::string& shaderPrefix = "objects");
+        osg::ref_ptr<Shader::ShaderVisitor> createShaderVisitor(
+            const std::string& shaderPrefix = "objects", ImageManager* images = nullptr);
+        void applyTemplateShaders(osg::Node& node);
         osg::ref_ptr<osg::Node> loadErrorMarker();
         osg::ref_ptr<osg::Node> cloneErrorMarker();
 
@@ -301,6 +329,7 @@ namespace Resource
         bool mAdjustCoverageForAlphaTest = false;
         bool mSupportsNormalsRT = false;
         bool mWeatherParticleOcclusion = false;
+        bool mMarkFoliage = false;
         bool mUnRefImageDataAfterApply = false;
 
         SceneManager(const SceneManager&) = delete;

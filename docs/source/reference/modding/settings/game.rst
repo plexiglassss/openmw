@@ -317,6 +317,16 @@ Game Settings
    This makes the movement speed behavior more fair between different races.
 
 .. omw-setting::
+   :title: magic projectile light radius
+   :type: float32
+   :range: 1 to 4096
+   :default: 66
+
+   The reach of the light a magic bolt carries, in units.
+   Its brightness at a given distance scales with the reach, so 132 lights twice as far and twice as bright.
+   66 is the original game's light.
+
+.. omw-setting::
    :title: projectiles enchant multiplier
    :type: float32
    :range: [0, 1]

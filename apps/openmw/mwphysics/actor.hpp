@@ -10,6 +10,7 @@
 
 #include <osg/Quat>
 #include <osg/Vec3f>
+#include <osg/Vec4f>
 
 class btCollisionShape;
 class btCollisionWorld;
@@ -119,6 +120,13 @@ namespace MWPhysics
         void setOnGround(bool grounded);
 
         bool getOnGround() const { return mOnGround; }
+        const osg::Vec4f& groundPlane() const { return mGroundPlane; }
+        unsigned int groundRevision() const { return mGroundRevision; }
+        void setGroundPlane(const osg::Vec4f& plane, unsigned int revision)
+        {
+            if (revision == mGroundRevision)
+                mGroundPlane = plane;
+        }
 
         void setOnSlope(bool slope);
 
@@ -184,6 +192,8 @@ namespace MWPhysics
 
         osg::Vec3f mForce;
         bool mOnGround;
+        osg::Vec4f mGroundPlane;
+        unsigned int mGroundRevision = 0;
         bool mOnSlope;
         bool mInternalCollisionMode;
         bool mExternalCollisionMode;

@@ -1,6 +1,9 @@
 #ifndef OPENMW_COMPONENTS_FX_STATEUPDATER_H
 #define OPENMW_COMPONENTS_FX_STATEUPDATER_H
 
+#include <cstddef>
+#include <span>
+
 #include <osg/BufferTemplate>
 
 #include <components/sceneutil/lightmanager.hpp>
@@ -109,7 +112,14 @@ namespace Fx
             mPointLightBuffer = std::move(buffer);
         }
 
+        const SceneUtil::PPLightBuffer* getPointLights() const { return mPointLightBuffer.get(); }
+
         static const std::string& getStructDefinition() { return sDefinition; }
+
+        static constexpr std::size_t getDataSize() { return UniformData::getGPUSize(); }
+
+        /// The block's std140 bytes under another projection.
+        void copyData(std::span<std::byte> bytes, const osg::Matrixf& projection) const;
 
         void setDefaults(osg::StateSet* stateset) override;
 

@@ -1,0 +1,84 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+// One cell of the sun quad per invocation.
+layout(local_size_x = 16, local_size_y = 16) in;
+
+#include "lib/core/passinputs.glsl"
+
+// Sample zero of a multisampled depth, as its resolve.
+#if @multisample
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2DMS sceneDepth;
+#else
+layout(set = 2, binding = OSG_PASS_OPAQUE_DEPTH) uniform sampler2D sceneDepth;
+#endif
+
+layout(buffer_reference, std430, buffer_reference_align = 8) writeonly buffer SunCounts
+{
+    uint visible;
+    uint total;
+};
+
+layout(push_constant) uniform SunParams
+{
+    // The quad's centre and edge vectors in clip space.
+    vec4 centre;
+    vec4 right;
+    vec4 up;
+    // Cells whose texel passes sky.frag's query.
+    uvec4 mask[2];
+    SunCounts counts;
+};
+
+shared uint sVisible;
+shared uint sTotal;
+
+void main()
+{
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        sVisible = 0u;
+        sTotal = 0u;
+    }
+    barrier();
+
+    uvec2 cell = gl_LocalInvocationID.xy;
+    uint bit = cell.y * 16u + cell.x;
+    uint word = bit / 32u;
+    if (((mask[word / 4u][word % 4u] >> (bit % 32u)) & 1u) != 0u)
+    {
+#if @multisample
+        ivec2 size = textureSize(sceneDepth);
+#else
+        ivec2 size = textureSize(sceneDepth, 0);
+#endif
+        uint visible = 0u;
+        uint total = 0u;
+        for (uint i = 0u; i < 16u; ++i)
+        {
+            vec2 local = (vec2(cell) + (vec2(i % 4u, i / 4u) + 0.5) / 4.0) / 16.0 - 0.5;
+            vec4 clip = centre + local.x * right + local.y * up;
+            if (clip.w <= 0.0)
+                continue;
+            vec2 ndc = clip.xy / clip.w;
+            if (any(greaterThan(abs(ndc), vec2(1.0))))
+                continue;
+            // The main pass flips y: NDC top is row zero.
+            ivec2 pixel = min(ivec2(vec2(ndc.x + 1.0, 1.0 - ndc.y) * 0.5 * vec2(size)), size - 1);
+            ++total;
+            // Reversed depth: the clear value is the far plane.
+            if (texelFetch(sceneDepth, pixel, 0).r <= 0.0)
+                ++visible;
+        }
+        atomicAdd(sVisible, visible);
+        atomicAdd(sTotal, total);
+    }
+    barrier();
+
+    if (gl_LocalInvocationIndex == 0u)
+    {
+        counts.visible = sVisible;
+        counts.total = sTotal;
+    }
+}

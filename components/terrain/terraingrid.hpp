@@ -42,6 +42,8 @@ namespace Terrain
 
         std::unique_ptr<View> createView() override;
 
+        void rebuildViews() override;
+
     protected:
         bool isGridEmpty() const { return mGrid.empty(); }
 

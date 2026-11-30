@@ -1,18 +1,34 @@
+#include <components/diagnostics/identity.hpp>
 #include <components/files/conversion.hpp>
+#include <components/settings/values.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/testing/util.hpp>
 
-#include <fstream>
 #include <chrono>
-
-#include <osgViewer/Viewer>
+#include <cstddef>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <optional>
+#include <string>
+#include <string_view>
 
 #include <gtest/gtest.h>
+
+#include <osgViewer/Viewer>
 
 namespace
 {
     using namespace testing;
     using namespace Shader;
+
+    std::size_t countOf(const std::string& source, std::string_view text)
+    {
+        std::size_t count = 0;
+        for (std::size_t pos = source.find(text); pos != std::string::npos; pos = source.find(text, pos + 1))
+            ++count;
+        return count;
+    }
 
     struct ShaderManagerTest : Test
     {
@@ -41,6 +57,30 @@ namespace
             }
 
             f(subdir);
+        }
+
+        // OPENMW_TEST_SHADER_DIR selects shipped templates.
+        bool copyProfileFiles()
+        {
+            const char* dir = std::getenv("OPENMW_TEST_SHADER_DIR");
+            if (dir == nullptr)
+                return false;
+            for (const char* name :
+                { "profile.glsl", "profile_vertex.glsl", "profile_fragment.glsl", "profile_varyings.glsl" })
+            {
+                const std::filesystem::path subdir = std::filesystem::path("lib") / "core" / name;
+                std::filesystem::copy_file(std::filesystem::path(dir) / subdir,
+                    TestingOpenMW::outputFilePathWithSubDir(subdir), std::filesystem::copy_options::overwrite_existing);
+            }
+            return true;
+        }
+
+        std::string writeShaderFile(const std::string& suffix, const std::string& content)
+        {
+            std::string name;
+            withShaderFile(
+                suffix, content, [&](const std::filesystem::path& path) { name = Files::pathToUnicodeString(path); });
+            return name;
         }
     };
 
@@ -111,6 +151,48 @@ namespace
             const osg::ref_ptr<osg::Program> program = mManager.getProgram(nullptr, fragment, nullptr, {});
             EXPECT_TRUE(program);
         });
+    }
+
+    TEST(ShaderDefines, ignores_falloff_under_vulkan)
+    {
+        const std::string entry = Diagnostics::runtime().mRendererEntry;
+        const bool falloff = Settings::shaders().mClassicFalloff;
+        Settings::shaders().mClassicFalloff.set(true);
+        Diagnostics::runtime().mRendererEntry = "vulkan 1.4";
+        EXPECT_EQ(classicFalloffDefine(), "0");
+        Diagnostics::runtime().mRendererEntry = "opengl";
+        EXPECT_EQ(classicFalloffDefine(), "1");
+        Diagnostics::runtime().mRendererEntry = entry;
+        Settings::shaders().mClassicFalloff.set(falloff);
+    }
+
+    TEST_F(ShaderManagerTest, reloads_without_baking_defines)
+    {
+        const std::string name = writeShaderFile("", "#version 120\nconst float value = @value;\n");
+        const auto shader = mManager.getShader(name, { { "value", "0.25" } });
+        ASSERT_TRUE(shader);
+        const std::filesystem::path path = TestingOpenMW::outputDir() / name;
+        std::ofstream(path) << "#version 120\nconst float value = 2.0 * @value;\n";
+        std::filesystem::last_write_time(path, std::filesystem::file_time_type::clock::now() + std::chrono::seconds(1));
+        osgViewer::Viewer viewer;
+        mManager.triggerShaderReload();
+        mManager.update(viewer);
+        EXPECT_EQ(mManager.getShader(name, { { "value", "0.25" } }), shader);
+        EXPECT_NE(shader->getShaderSource().find("2.0 * 0.25"), std::string::npos);
+        const auto other = mManager.getShader(name, { { "value", "0.75" } });
+        ASSERT_TRUE(other);
+        EXPECT_NE(other->getShaderSource().find("2.0 * 0.75"), std::string::npos);
+    }
+
+    TEST_F(ShaderManagerTest, accepts_single_shader)
+    {
+        const osg::ref_ptr<osg::Shader> shader
+            = new osg::Shader(osg::Shader::COMPUTE, "#version 430\nvoid main() {}\n");
+        const osg::ref_ptr<osg::Program> program = mManager.getProgram(nullptr, shader);
+        ASSERT_TRUE(program);
+        ASSERT_EQ(program->getNumShaders(), 1u);
+        EXPECT_EQ(program->getShader(0), shader);
+        EXPECT_EQ(mManager.getProgram(nullptr, shader), program);
     }
 
     TEST_F(ShaderManagerTest, get_shader_with_empty_content_should_succeed)
@@ -302,5 +384,121 @@ namespace
         withShaderFile(content, [&](const std::filesystem::path& templateName) {
             EXPECT_FALSE(mManager.getShader(Files::pathToUnicodeString(templateName), mDefines));
         });
+    }
+
+    TEST_F(ShaderManagerTest, profile_include_defines_vertex_builtins)
+    {
+        if (!copyProfileFiles())
+            GTEST_SKIP() << "OPENMW_TEST_SHADER_DIR is not set";
+
+        const std::string content
+            = "#version 120\n"
+              "#include \"lib/core/profile_vertex.glsl\"\n"
+              "void main() { gl_Position = osg_Vertex; }\n";
+
+        withShaderFile(content, [&](const std::filesystem::path& templateName) {
+            const auto shader = mManager.getShader(Files::pathToUnicodeString(templateName), mDefines);
+            ASSERT_TRUE(shader);
+            const std::string source = shader->getShaderSource();
+            EXPECT_EQ(countOf(source, "// clockwork profile begin"), 3u);
+            EXPECT_EQ(countOf(source, "// clockwork profile end"), 3u);
+            EXPECT_NE(source.find("#if __VERSION__ < 450"), std::string::npos);
+            EXPECT_NE(source.find("#define osg_Vertex gl_Vertex"), std::string::npos);
+            EXPECT_NE(source.find("#define osg_MultiTexCoord7 gl_MultiTexCoord7"), std::string::npos);
+            EXPECT_NE(source.find("#define osg_ClipVertex(v) gl_ClipVertex = (v)"), std::string::npos);
+            EXPECT_NE(source.find("#define osg_NormalMatrix gl_NormalMatrix"), std::string::npos);
+        });
+    }
+
+    TEST_F(ShaderManagerTest, profile_include_guard_wraps_every_copy)
+    {
+        if (!copyProfileFiles())
+            GTEST_SKIP() << "OPENMW_TEST_SHADER_DIR is not set";
+
+        const std::string content
+            = "#version 120\n"
+              "#include \"lib/core/profile_vertex.glsl\"\n"
+              "#include \"lib/core/profile_vertex.glsl\"\n"
+              "void main() { gl_Position = osg_Vertex; }\n";
+
+        withShaderFile(content, [&](const std::filesystem::path& templateName) {
+            const auto shader = mManager.getShader(Files::pathToUnicodeString(templateName), mDefines);
+            ASSERT_TRUE(shader);
+            const std::string source = shader->getShaderSource();
+            const std::size_t bodies = countOf(source, "#define osg_Vertex gl_Vertex");
+            EXPECT_EQ(bodies, 2u);
+            EXPECT_EQ(countOf(source, "#ifndef OPENMW_PROFILE_VERTEX_GLSL"), bodies);
+            EXPECT_EQ(countOf(source, "#define OPENMW_PROFILE_VERTEX_GLSL"), bodies);
+            EXPECT_EQ(countOf(source, "#ifndef OPENMW_PROFILE_GLSL"), bodies);
+        });
+    }
+
+    TEST_F(ShaderManagerTest, unified_source_numbers_module_files_apart)
+    {
+        const std::string include = writeShaderFile("_inc", "void inc() {}\n");
+        const std::string module
+            = writeShaderFile("_mod", "#version 120\n#include \"" + include + "\"\nvoid mod() { inc(); }\n");
+        const std::string vertexTemplate
+            = writeShaderFile("_vert", "#version 120\n@link \"" + module + "\"\nvoid main() { mod(); }\n");
+
+        const std::optional<std::string> vertex
+            = mManager.getUnifiedSource(vertexTemplate, mDefines, osg::Shader::VERTEX);
+        ASSERT_TRUE(vertex);
+        // The module's include and its return stay in its range.
+        EXPECT_NE(vertex->find("#line 0 1001\n"), std::string::npos) << *vertex;
+        EXPECT_EQ(countOf(*vertex, " 1000\n"), 2u) << *vertex;
+        EXPECT_EQ(countOf(*vertex, "#line 0 1\n"), 0u) << *vertex;
+    }
+
+    TEST_F(ShaderManagerTest, unified_source_appends_the_linked_modules)
+    {
+        const std::string vertexModule = writeShaderFile("_vmod", "#version 120\nvoid vmod() {}\n");
+        const std::string fragmentModule = writeShaderFile("_fmod", "#version 120\nvoid fmod() {}\n");
+        const std::string vertexTemplate
+            = writeShaderFile("_vert", "#version 120\n@link \"" + vertexModule + "\"\nvoid main() { vmod(); }\n");
+        const std::string fragmentTemplate
+            = writeShaderFile("_frag", "#version 120\n@link \"" + fragmentModule + "\"\nvoid main() { fmod(); }\n");
+
+        const std::optional<std::string> vertex
+            = mManager.getUnifiedSource(vertexTemplate, mDefines, osg::Shader::VERTEX);
+        ASSERT_TRUE(vertex);
+        EXPECT_EQ(countOf(*vertex, "#version"), 1u);
+        EXPECT_EQ(countOf(*vertex, "#line 1 1000"), 1u);
+        EXPECT_LT(vertex->find("void main() { vmod(); }"), vertex->find("#line 1 1000"));
+        EXPECT_LT(vertex->find("#line 1 1000"), vertex->find("void vmod() {}"));
+
+        const std::optional<std::string> fragment
+            = mManager.getUnifiedSource(fragmentTemplate, mDefines, osg::Shader::FRAGMENT);
+        ASSERT_TRUE(fragment);
+        EXPECT_EQ(countOf(*fragment, "#version"), 1u);
+        EXPECT_NE(fragment->find("void fmod() {}"), std::string::npos);
+
+        const osg::ref_ptr<osg::Shader> vertexShader
+            = mManager.getShader(vertexTemplate, mDefines, osg::Shader::VERTEX);
+        const osg::ref_ptr<osg::Shader> fragmentShader
+            = mManager.getShader(fragmentTemplate, mDefines, osg::Shader::FRAGMENT);
+        ASSERT_TRUE(vertexShader);
+        ASSERT_TRUE(fragmentShader);
+        const osg::ref_ptr<osg::Program> program = mManager.getProgram(vertexShader, fragmentShader);
+        ASSERT_TRUE(program);
+        ASSERT_EQ(program->getNumShaders(), 4u);
+        // The preserved host attaches each main stage followed by its modules.
+        EXPECT_EQ(program->getShader(0), vertexShader);
+        EXPECT_EQ(program->getShader(1)->getShaderSource(), "#version 120\nvoid vmod() {}\n");
+        EXPECT_EQ(program->getShader(2), fragmentShader);
+        EXPECT_EQ(program->getShader(3)->getShaderSource(), "#version 120\nvoid fmod() {}\n");
+    }
+
+    TEST_F(ShaderManagerTest, unified_source_appends_a_shared_module_once)
+    {
+        const std::string module = writeShaderFile("_mod", "#version 120\nvoid mod() {}\n");
+        const std::string header = writeShaderFile("_head", "@link \"" + module + "\"\n");
+        const std::string templateName = writeShaderFile("_vert",
+            "#version 120\n#include \"" + header + "\"\n#include \"" + header + "\"\nvoid main() { mod(); }\n");
+
+        const std::optional<std::string> source
+            = mManager.getUnifiedSource(templateName, mDefines, osg::Shader::VERTEX);
+        ASSERT_TRUE(source);
+        EXPECT_EQ(countOf(*source, "void mod() {}"), 1u);
     }
 }

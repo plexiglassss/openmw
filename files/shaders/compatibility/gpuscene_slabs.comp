@@ -1,0 +1,170 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/gpuscene_types.glsl"
+
+#include "lib/core/drawcommand.glsl"
+
+layout(std430, binding = 8) restrict readonly buffer InstanceBuffer { Instance instances[]; };
+layout(std430, binding = 9) restrict readonly buffer BatchBuffer { Batch batches[]; };
+layout(std430, binding = 10) restrict readonly buffer PlacementBuffer { Placement placements[]; };
+layout(std430, binding = 11) restrict readonly buffer CountBuffer { uint counts[]; };
+layout(std430, binding = 12) restrict buffer VisibleBuffer { uint visibleInstances[]; };
+layout(std430, binding = 13) restrict writeonly buffer CommandBuffer { Command commands[]; };
+
+// Batch, its bucket's depth index, then its slab command.
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer DepthBatches
+{
+    uvec4 values[];
+};
+
+// Each slab command's median key, for gpuscene_slabpack.comp.
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer SlabKeys
+{
+    uint values[];
+};
+
+layout(push_constant) uniform SlabParams
+{
+    // Depth along the view axis, as for ordered items.
+    vec4 depthAxis;
+    DepthBatches depthBatches;
+    SlabKeys slabKeys;
+    uint region;
+    uint chunkCount;
+    uint slotCount;
+    uint batchCount;
+    uint commandCount;
+    uint slabVisible;
+    uint slabCommand;
+    uint slabGate;
+    uint bucketCount;
+    uint slabCount;
+    // Slabs are log-spaced from slabNear; slabScale per octave.
+    float slabNear;
+    float slabScale;
+};
+
+// Batch.ordered for depth-sorted buckets.
+const uint orderedDepth = 2u;
+const uint groupSize = 256u;
+const uint sortCap = 1024u;
+const uint maxSlabs = 32u;
+
+shared uvec2 sortKeys[sortCap];
+// Sorted high words, for each slab's median.
+shared uint sortedHigh[sortCap];
+shared uint slabSize[maxSlabs];
+shared uint slabFar[maxSlabs];
+
+// Slab on top, then depth far to near, then instance.
+uvec2 keyOf(uint word)
+{
+    uint id = word & 0xffffffu;
+    Instance inst = instances[id];
+    Placement chunk = placements[region * chunkCount + inst.meta.y];
+    float depth = -(dot(depthAxis.xyz, inst.bounds.xyz + chunk.offset.xyz) + depthAxis.w);
+    // Mirrors GpuScene::prepareChunks; slab zero is farthest.
+    float step = log2(max(depth, slabNear) / slabNear) * slabScale;
+    uint slab = slabCount - 1u - uint(clamp(step, 0.0, float(slabCount - 1u)));
+    // Float bits that sort ascending, then flipped.
+    uint bits = floatBitsToUint(depth);
+    bits = ~((bits & 0x80000000u) != 0u ? ~bits : bits | 0x80000000u);
+    return uvec2((slab << 27u) | (bits >> 5u), (id << 8u) | (word >> 24u));
+}
+
+bool less(uvec2 left, uvec2 right)
+{
+    return left.x < right.x || (left.x == right.x && left.y < right.y);
+}
+
+uint wordOf(uvec2 key)
+{
+    return (key.y >> 8u) | (key.y << 24u);
+}
+
+// One group sorts a batch's visible instances by slab.
+void main()
+{
+    uvec4 entry = depthBatches.values[gl_WorkGroupID.x];
+    uint b = entry.x;
+    uint lane = gl_LocalInvocationID.x;
+    Batch batch = batches[b];
+    if (batch.command == 0xffffffffu || batch.ordered != orderedDepth)
+    {
+        // A skipped batch draws nothing in any slab.
+        if (lane < slabCount)
+            commands[slabCommand + lane * commandCount + entry.z] = Command(0u, 0u, 0u, 0, 0u);
+        return;
+    }
+    uint total = counts[region * batchCount + b];
+    uint source = region * slotCount + batch.firstSlot;
+    uint target = slabVisible + batch.firstSlot;
+    if (lane < maxSlabs)
+    {
+        slabSize[lane] = 0u;
+        slabFar[lane] = 0xffffffffu;
+    }
+    if (total <= sortCap)
+    {
+        for (uint i = lane; i < total; i += groupSize)
+            sortKeys[i] = keyOf(visibleInstances[source + i]);
+        barrier();
+        // Keys are unique: a rank counts the smaller keys.
+        for (uint i = lane; i < total; i += groupSize)
+        {
+            uvec2 key = sortKeys[i];
+            uint rank = 0u;
+            for (uint j = 0u; j < total; ++j)
+                rank += less(sortKeys[j], key) ? 1u : 0u;
+            visibleInstances[target + rank] = wordOf(key);
+            sortedHigh[rank] = key.x;
+            atomicAdd(slabSize[key.x >> 27u], 1u);
+        }
+    }
+    else
+    {
+        // Larger batches rank each key against every tile.
+        for (uint base = 0u; base < total; base += groupSize)
+        {
+            uint i = base + lane;
+            uvec2 key = i < total ? keyOf(visibleInstances[source + i]) : uvec2(0xffffffffu);
+            uint rank = 0u;
+            for (uint tile = 0u; tile < total; tile += sortCap)
+            {
+                barrier();
+                for (uint t = lane; t < sortCap; t += groupSize)
+                    sortKeys[t] = tile + t < total ? keyOf(visibleInstances[source + tile + t]) : uvec2(0xffffffffu);
+                barrier();
+                uint limit = min(sortCap, total - tile);
+                for (uint t = 0u; t < limit; ++t)
+                    rank += less(sortKeys[t], key) ? 1u : 0u;
+            }
+            if (i < total)
+            {
+                visibleInstances[target + rank] = wordOf(key);
+                atomicAdd(slabSize[key.x >> 27u], 1u);
+                atomicMin(slabFar[key.x >> 27u], key.x);
+            }
+        }
+    }
+    barrier();
+    if (lane >= slabCount)
+        return;
+    uint first = 0u;
+    for (uint slab = 0u; slab < lane; ++slab)
+        first += slabSize[slab];
+    uint size = slabSize[lane];
+    commands[slabCommand + lane * commandCount + entry.z]
+        = Command(batch.indexCount, size, batch.firstIndex, batch.baseVertex, target + first);
+    // The median instance orders the command; large batches, the farthest.
+    uint median = 0xffffffffu;
+    if (size != 0u)
+        median = total <= sortCap ? sortedHigh[first + size / 2u] : slabFar[lane];
+    slabKeys.values[lane * commandCount + entry.z] = median;
+    // A live command lets its bucket's slab span draw.
+    if (size != 0u && entry.y < bucketCount)
+        commands[slabGate + lane * bucketCount + entry.y].count = batch.bucketCommands;
+}

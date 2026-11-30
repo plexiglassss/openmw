@@ -3,6 +3,7 @@
 #include <condition_variable>
 #include <mutex>
 
+#include <components/myguiplatform/myguirendermanager.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
 
@@ -97,7 +98,7 @@ namespace MWRender
 
     ScreenshotManager::~ScreenshotManager() {}
 
-    void ScreenshotManager::screenshot(osg::Image* image, int w, int h)
+    void ScreenshotManager::screenshot(osg::Image* image, int w, int h, osg::Image* withGui)
     {
         osg::Camera* camera = MWBase::Environment::get().getWorld()->getPostProcessor()->getHUDCamera();
         osg::ref_ptr<osg::Drawable> tempDrw = new osg::Drawable;
@@ -107,17 +108,44 @@ namespace MWRender
             osg::StateSet::USE_RENDERBIN_DETAILS); // so its after all scene bins but before POST_RENDER gui camera
         camera->addChild(tempDrw);
 
+        // The same frame, read again after the GUI camera.
+        MyGUIPlatform::RenderManager* const gui = MyGUIPlatform::RenderManager::getInstancePtr();
+        osg::Camera* guiCamera = withGui != nullptr && gui != nullptr ? gui->getGuiCamera() : nullptr;
+        // The stats displays draw later, as their own cameras.
+        if (guiCamera != nullptr)
+            for (osg::Camera* const shown : mViewer->getCamera()->getGraphicsContext()->getCameras())
+                if (shown->getRenderOrder() == osg::Camera::POST_RENDER && shown->getNodeMask() != 0
+                    && shown->getRenderOrderNum() > guiCamera->getRenderOrderNum())
+                    guiCamera = shown;
+        osg::ref_ptr<osg::Drawable> guiDrw;
+        if (guiCamera != nullptr)
+        {
+            guiDrw = new osg::Drawable;
+            guiDrw->setDrawCallback(new ReadImageFromFramebufferCallback(withGui, w, h));
+            guiDrw->setCullingActive(false);
+            guiDrw->getOrCreateStateSet()->setRenderBinDetails(100, "RenderBin", osg::StateSet::USE_RENDERBIN_DETAILS);
+            guiCamera->addChild(guiDrw);
+        }
+
         // Ref https://gitlab.com/OpenMW/openmw/-/issues/6013
+        // Stats cameras draw after the main one; wait for them.
+        const bool stats = guiCamera != nullptr && guiCamera != gui->getGuiCamera();
         mDrawCompleteCallback->reset(mViewer->getFrameStamp()->getFrameNumber());
-        mViewer->getCamera()->setFinalDrawCallback(mDrawCompleteCallback);
+        mViewer->getCamera()->setFinalDrawCallback(stats ? nullptr : mDrawCompleteCallback.get());
+        if (stats)
+            guiCamera->setFinalDrawCallback(mDrawCompleteCallback);
         mViewer->eventTraversal();
         mViewer->updateTraversal();
         mViewer->renderingTraversals();
         mDrawCompleteCallback->waitTillDone();
+        if (stats)
+            guiCamera->setFinalDrawCallback(nullptr);
 
         // now that we've "used up" the current frame, get a fresh frame number for the next frame() following after the
         // screenshot is completed
         mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
         camera->removeChild(tempDrw);
+        if (guiCamera != nullptr)
+            guiCamera->removeChild(guiDrw);
     }
 }

@@ -24,9 +24,20 @@ namespace Terrain
         bool mSpecular = false;
     };
 
+    /// Camera distances where layer detail maps fade out.
+    struct DetailFade
+    {
+        float mStart = 0.f;
+        float mEnd = 0.f;
+    };
+
+    /// Band ending where composite chunks replace layered ones.
+    DetailFade compositeDetailFade(float compositeLevel, int cellSize, float lodFactor);
+
     std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager* sceneManager,
         const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
-        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain = false);
+        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain = false,
+        const DetailFade& fade = {});
 }
 
 #endif

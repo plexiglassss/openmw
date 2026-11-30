@@ -68,6 +68,8 @@ namespace Terrain
         /// Mark this composite map to be required for the current frame
         void setImmediate(const std::shared_ptr<CompositeMap>& map);
 
+        void removeCompositeMap(const std::shared_ptr<CompositeMap>& map);
+
         size_t getCompileSetSize() const;
 
     private:

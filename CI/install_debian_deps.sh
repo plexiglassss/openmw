@@ -42,6 +42,12 @@ declare -rA GROUPED_DEPS=(
 
   # These dependencies can alternatively be built and linked statically.
   [openmw-deps-dynamic]="libmygui-dev libopenscenegraph-dev libsqlite3-dev libcollada-dom-dev"
+  # Native Vulkan CI. Keep LuaJIT in openmw-deps for the preserved custom host.
+  [openmw-vulkan]="
+    curl libvulkan-dev libvulkan1 mesa-vulkan-drivers
+    python3-pil spirv-tools vulkan-tools vulkan-validationlayers
+    xauth xvfb
+  "
   [clang-tidy]="clang-tidy-19"
 
   # Pre-requisites for building MyGUI and OSG for static linking.

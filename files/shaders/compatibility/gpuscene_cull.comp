@@ -1,0 +1,452 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/gpuscene_types.glsl"
+
+layout(std430, binding = 8) restrict readonly buffer InstanceBuffer { Instance instances[]; };
+layout(std430, binding = 9) restrict readonly buffer BatchBuffer { Batch batches[]; };
+layout(std430, binding = 10) restrict readonly buffer PlacementBuffer { Placement placements[]; };
+layout(std430, binding = 11) restrict buffer CountBuffer { uint counts[]; };
+layout(std430, binding = 12) restrict writeonly buffer VisibleBuffer { uint visibleInstances[]; };
+layout(std430, binding = 15) restrict readonly buffer ViewBuffer { View views[]; };
+
+struct Occlusion
+{
+    vec4 minimum;
+    vec4 maximum;
+};
+
+layout(std430, binding = 16) restrict buffer OcclusionBuffer { Occlusion occlusion[]; };
+
+layout(push_constant) uniform CullParams
+{
+    float occluderPixelSize;
+    uint cullPass;
+    int occlusionReady;
+    uint instanceCount;
+    uint chunkCount;
+    uint viewBase;
+    uint viewCount;
+    uint slotCount;
+    uint batchCount;
+    int pyramidLevels;
+    uint visibilityOffset;
+    uint orderedCount;
+    uint occlusionOffset;
+    // Where a captured frame writes rows and reasons.
+    uint captureOffset;
+    // Each view's fading counts, in split views.
+    uint fadeCountOffset;
+};
+
+#include "lib/core/gpuscene_occlusion.glsl"
+
+// Slots keep the atomic off one address.
+const uint occlusionSlots = 64u;
+const uint countSeeded = 0u;
+const uint countTested = 1u;
+const uint countHidden = 2u;
+// Sun casters, one counter per cascade.
+const uint countCastersTested = 3u;
+const uint countCastersHidden = 6u;
+
+const uint passSeed = 1u;
+const uint passResolve = 2u;
+const uint flagTerrainExtra = 32u;
+const uint flagNoOcclusion = 64u;
+const uint viewTerrainShadowOnce = 1u;
+// Views without the prepass draw fading statics apart.
+const uint viewSplitsFades = 2u;
+// Statics that dissolve instead of popping.
+const uint staticFades = 1u;
+// Distant paged statics carry their reach in material.w.
+const uint staticReach = 2u;
+// Fade bands: far reach share, small span, LOD share.
+const float fadeFarShare = 0.1;
+const float fadeSmallSpan = 1.0;
+const float fadeLodShare = 0.1;
+// Paged statics fade over their reach's last fifth.
+const float fadeReachSpan = 0.25;
+// Live objects carry their birth time in material.w.
+const uint staticBorn = 4u;
+// Births and night-day switches cross over this time.
+const float fadeBornSeconds = 0.3;
+// Casters wait for the pyramid of view zero.
+const uint viewReceivers = 2u;
+// Bits 2-3 hold the cascade, bits 8+ the sweep cap.
+
+// Large bounds seed the depth prepass.
+bool isOccluder(vec4 bounds, uint v)
+{
+    float denominator = dot(views[v].pixelSizeVector, vec4(bounds.xyz, 1.0));
+    return denominator <= 0.0 || bounds.w >= occluderPixelSize * denominator;
+}
+
+// Transparency above the index; the top bit inverts.
+uint fadeBits(float fade, bool inverted)
+{
+    uint level = uint(round((1.0 - clamp(fade, 0.0, 1.0)) * 127.0));
+    if (level == 0u)
+        return 0u;
+    return (level | (inverted ? 128u : 0u)) << 24u;
+}
+
+void countOcclusion(uint kind)
+{
+    atomicAdd(counts[occlusionOffset + kind * occlusionSlots + (gl_WorkGroupID.x & (occlusionSlots - 1u))], 1u);
+}
+
+bool hidden(uint id, Instance inst, uint v, vec3 offset)
+{
+    Occlusion item = occlusion[id];
+    mat4 world = transpose(mat4(inst.row0, inst.row1, inst.row2, vec4(0.0, 0.0, 0.0, 1.0)));
+    world[3].xyz += offset;
+    return hiddenBox(views[v].viewProj * world, item.minimum.xyz, item.maximum.xyz, 128.0);
+}
+
+// No surface the camera sees takes this caster's shadow.
+bool shadowHidden(uint id, Instance inst, uint v, vec3 offset)
+{
+    Occlusion item = occlusion[id];
+    mat4 world = transpose(mat4(inst.row0, inst.row1, inst.row2, vec4(0.0, 0.0, 0.0, 1.0)));
+    // Moved into the camera's origin.
+    world[3].xyz += offset + views[v].params.yzw;
+    // Clip x and y in filter reaches.
+    mat4 reach = views[v].viewProj;
+    vec3 axis = vec3(reach[0].w, reach[1].w, reach[2].w);
+    vec3 low = vec3(3.0e38);
+    vec3 high = vec3(-3.0e38);
+    float dense = 3.0e38;
+    for (uint corner = 0u; corner < 8u; ++corner)
+    {
+        vec3 side = vec3(float(corner & 1u), float((corner >> 1u) & 1u), float((corner >> 2u) & 1u));
+        vec3 point = (world * vec4(mix(item.minimum.xyz, item.maximum.xyz, side), 1.0)).xyz;
+        low = min(low, point);
+        high = max(high, point);
+        vec4 mapped = reach * vec4(point, 1.0);
+        if (mapped.w <= 0.0)
+            return false;
+        vec2 at = mapped.xy / mapped.w;
+        float across = length(vec3(reach[0].x, reach[1].x, reach[2].x) - at.x * axis);
+        float down = length(vec3(reach[0].y, reach[1].y, reach[2].y) - at.y * axis);
+        dense = min(dense, min(across, down) / mapped.w);
+    }
+    // Filter taps and normal offsets read past the caster.
+    float pad = views[v].sweep.w + 1.0 / max(dense, 1.0e-6);
+    low -= vec3(pad);
+    high += vec3(pad);
+    vec3 light = views[v].sweep.xyz;
+    vec3 centre = (low + high) * 0.5;
+    float radius = length(high - low) * 0.5;
+    // The sweep ends at the camera's planes or depth limit.
+    float first = 0.0;
+    float last = 3.0e38;
+    mat4 clip = views[0].viewProj;
+    uint planeCount = views[0].meta.x;
+    for (uint i = 0u; i <= planeCount; ++i)
+    {
+        // Clip w stays within the receiver depth limit.
+        vec4 plane = i < planeCount ? views[0].planes[i]
+                                    : vec4(-clip[0].w, -clip[1].w, -clip[2].w, views[v].receivers.x - clip[3].w);
+        float inside = dot(plane.xyz, centre) + plane.w + radius;
+        float along = dot(plane.xyz, light);
+        if (along < 0.0)
+            last = min(last, inside / -along);
+        else if (along > 0.0)
+            first = max(first, -inside / along);
+        else if (inside < 0.0)
+            return true;
+    }
+    if (first > last)
+        return true;
+    if (last > 1.0e30)
+        return false;
+    uint segments = clamp(uint(ceil((last - first) / max(2.0 * radius, 1.0))), 1u, max(views[v].meta.y >> 8u, 1u));
+    float step = (last - first) / float(segments);
+    // Fog cells read behind the depth and beside it.
+    float nearer = views[v].receivers.y;
+    vec2 margin = views[v].receivers.zw;
+    // Nearest the caster first: most kept casters stop there.
+    for (uint k = 0u; k < segments; ++k)
+    {
+        float from = first + step * float(k);
+        float to = from + step;
+        vec3 minimum = min(low + light * from, low + light * to) * nearer;
+        vec3 maximum = max(high + light * from, high + light * to) * nearer;
+        if (!hiddenBox(clip, minimum, maximum, 0.0, margin))
+            return false;
+    }
+    return true;
+}
+
+#if @cullReason
+// One row per instance, then one reason per view.
+const uint rowWords = 12u;
+const uint reasonVisible = 0u;
+const uint reasonFrustum = 1u;
+const uint reasonSmallFeature = 2u;
+const uint reasonOccluded = 3u;
+const uint reasonNightDay = 4u;
+const uint reasonLodWindow = 5u;
+const uint reasonChunkUnmarked = 6u;
+const uint reasonMeshDropped = 7u;
+const uint reasonEvicted = 8u;
+const uint reasonTerrainExtra = 9u;
+
+void writeRow(uint id, Instance inst)
+{
+    uint base = captureOffset + id * rowWords;
+    counts[base + 0u] = inst.meta.x;
+    counts[base + 1u] = inst.meta.y;
+    counts[base + 2u] = inst.meta.z;
+    counts[base + 3u] = inst.meta.w;
+    counts[base + 4u] = inst.material.x;
+    counts[base + 5u] = inst.material.y;
+    counts[base + 6u] = inst.material.z;
+    counts[base + 7u] = inst.material.w;
+    counts[base + 8u] = floatBitsToUint(inst.bounds.x);
+    counts[base + 9u] = floatBitsToUint(inst.bounds.y);
+    counts[base + 10u] = floatBitsToUint(inst.bounds.z);
+    counts[base + 11u] = floatBitsToUint(inst.bounds.w);
+}
+
+void writeReason(uint region, uint id, uint code)
+{
+    counts[captureOffset + instanceCount * rowWords + region * instanceCount + id] = code;
+}
+
+#define CULL_DROP(id, code) { writeReason(viewBase + v, id, code); continue; }
+#define CULL_DROP_ALL(id, code) { for (uint r = 0u; r < viewCount; ++r) writeReason(viewBase + r, id, code); return; }
+#else
+#define CULL_DROP(id, code) continue
+#define CULL_DROP_ALL(id, code) return
+#endif
+
+void main()
+{
+    uint id = gl_GlobalInvocationID.x;
+    if (id >= instanceCount)
+        return;
+
+    Instance inst = instances[id];
+#if @cullReason
+    writeRow(id, inst);
+#endif
+    uint generation = inst.meta.z;
+    if (generation == 0u)
+        CULL_DROP_ALL(id, reasonEvicted);
+    if (inst.meta.y >= chunkCount)
+        CULL_DROP_ALL(id, reasonChunkUnmarked);
+
+    uint flags = inst.meta.x >> 24u;
+    uint batch = inst.meta.x & 0xffffffu;
+    // Failed meshes keep no draw command.
+    if (batches[batch].command == 0xffffffffu)
+        CULL_DROP_ALL(id, reasonMeshDropped);
+    // Children of the switch node named NightDaySwitch carry a mode mask
+    // in bits 2-4, one bit per NightDayMode: default, exterior night,
+    // interior day. Generic switch nodes have arbitrary semantics and get
+    // no mask; zero means the instance draws in every mode.
+    uint modes = (flags >> 2u) & 7u;
+    for (uint v = 0u; v < viewCount; ++v)
+    {
+        Placement chunk = placements[v * chunkCount + inst.meta.y];
+        if (chunk.meta.x != generation)
+            CULL_DROP(id, reasonChunkUnmarked);
+        if ((views[v].meta.w & viewTerrainShadowOnce) != 0u && (flags & flagTerrainExtra) != 0u)
+            CULL_DROP(id, reasonTerrainExtra);
+
+        vec4 bounds = vec4(inst.bounds.xyz + chunk.offset.xyz, inst.bounds.w);
+        bool visible = true;
+        uint planeCount = views[v].meta.x;
+        for (uint i = 0u; i < planeCount && visible; ++i)
+            visible = dot(views[v].planes[i].xyz, bounds.xyz) + views[v].planes[i].w >= -bounds.w;
+        if (!visible)
+            CULL_DROP(id, reasonFrustum);
+
+        bool fades = (inst.material.y & staticFades) != 0u;
+        float fade = 1.0;
+        bool inverted = false;
+
+        float smallFeaturePixelSize = views[v].params.x;
+        if ((flags & 1u) != 0u && smallFeaturePixelSize > 0.0)
+        {
+            float denominator = dot(views[v].pixelSizeVector, vec4(bounds.xyz, 1.0)) * smallFeaturePixelSize;
+            if (denominator > bounds.w)
+                CULL_DROP(id, reasonSmallFeature);
+            // Past the threshold a static grows in over one span.
+            if (fades && denominator > 0.0)
+                fade = min(fade, (bounds.w / denominator - 1.0) / fadeSmallSpan);
+        }
+
+        // meta.z holds the NightDayMode, fade.z the last one.
+        if (modes != 0u)
+        {
+            bool current = (modes & (1u << views[v].meta.z)) != 0u;
+            // fade.w is the share of the switch still to go.
+            float left = views[v].fade.w;
+            bool last = left > 0.0 && (modes & (1u << uint(views[v].fade.z))) != 0u;
+            if (!current && !last)
+                CULL_DROP(id, reasonNightDay);
+            float crossed = current ? 1.0 - left : left;
+            if (current != last && crossed < fade)
+            {
+                fade = crossed;
+                inverted = current;
+            }
+        }
+
+        if ((flags & 2u) != 0u)
+        {
+            float d = distance(views[v].viewPoint.xyz, inst.lod.xyz + chunk.offset.xyz) * views[v].viewPoint.w;
+            float low = inst.lod.w;
+            float high = uintBitsToFloat(inst.meta.w);
+            // Neighbouring children share a band around their switch.
+            float lowBand = fades ? fadeLodShare * low : 0.0;
+            float highBand = fades && high < 1.0e30 ? fadeLodShare * high : 0.0;
+            if (d < low - 0.5 * lowBand || d >= high + 0.5 * highBand)
+                CULL_DROP(id, reasonLodWindow);
+            if (lowBand > 0.0 && d < low + 0.5 * lowBand)
+            {
+                float rising = (d - low + 0.5 * lowBand) / lowBand;
+                if (rising < fade)
+                {
+                    fade = rising;
+                    inverted = true;
+                }
+            }
+            if (highBand > 0.0 && d >= high - 0.5 * highBand)
+            {
+                float falling = (high + 0.5 * highBand - d) / highBand;
+                if (falling < fade)
+                {
+                    fade = falling;
+                    inverted = false;
+                }
+            }
+        }
+
+        // Paging's size rule, from the eye each frame.
+        if ((inst.material.y & staticReach) != 0u)
+        {
+            float span = uintBitsToFloat(inst.material.w) / max(distance(views[v].viewPoint.xyz, bounds.xyz), 1.0);
+            if (span < 1.0)
+                CULL_DROP(id, reasonSmallFeature);
+            fade = min(fade, (span - 1.0) / fadeReachSpan);
+        }
+
+        // fade.y is the clock births count from.
+        float born = -3.0e38;
+        if ((inst.material.y & staticBorn) != 0u)
+            born = uintBitsToFloat(inst.material.w);
+        // Buckets held for pipelines carry their first draw.
+        if (batches[batch].born != 0u)
+            born = max(born, uintBitsToFloat(batches[batch].born));
+        float grown = (views[v].fade.y - born) / fadeBornSeconds;
+        if (born > -1.0e38 && grown < fade)
+        {
+            fade = max(grown, 0.0);
+            inverted = false;
+        }
+
+        // The main view's last stretch dissolves; casters stay.
+        float reach = views[v].fade.x;
+        if (fades && reach > 0.0 && (views[v].meta.w & viewTerrainShadowOnce) == 0u)
+        {
+            float nearest = distance(views[v].viewPoint.xyz, bounds.xyz) - bounds.w;
+            float farFade = (reach - nearest) / (fadeFarShare * reach);
+            if (farFade <= 0.0)
+                CULL_DROP(id, reasonFrustum);
+            if (farFade < fade)
+            {
+                fade = farFade;
+                inverted = false;
+            }
+        }
+
+        // Swapped chunks: offset.w is negative while fading in.
+        float swap = chunk.offset.w;
+        if (swap != 0.0 && 1.0 - abs(swap) < fade)
+        {
+            fade = 1.0 - abs(swap);
+            inverted = swap < 0.0;
+        }
+        uint faded = fadeBits(fade, inverted);
+        if ((faded >> 24u) == 127u)
+            CULL_DROP(id, reasonSmallFeature);
+
+        bool useOcclusion = (views[v].meta.y & 1u) != 0u;
+        bool receivers = (views[v].meta.y & viewReceivers) != 0u && (flags & flagNoOcclusion) == 0u;
+#if @cullReason
+        // One capture pass tests what the resolve tested.
+        if (useOcclusion && occlusionReady != 0 && (flags & flagNoOcclusion) == 0u
+            && !(isOccluder(bounds, v) && faded == 0u) && hidden(id, inst, v, chunk.offset.xyz))
+            CULL_DROP(id, reasonOccluded);
+        if (receivers && occlusionReady != 0 && shadowHidden(id, inst, v, chunk.offset.xyz))
+            CULL_DROP(id, reasonOccluded);
+        writeReason(viewBase + v, id, reasonVisible);
+#else
+        if (useOcclusion)
+        {
+            // Seed draws occluders, resolve tests the rest.
+            // A fading static hides nothing behind it.
+            bool occluder = isOccluder(bounds, v) && faded == 0u;
+            if (cullPass == passSeed)
+            {
+                if (!occluder)
+                    continue;
+                countOcclusion(countSeeded);
+            }
+            else if (cullPass == passResolve)
+            {
+                if (occluder)
+                    continue;
+                if (occlusionReady != 0 && (flags & flagNoOcclusion) == 0u)
+                {
+                    countOcclusion(countTested);
+                    if (hidden(id, inst, v, chunk.offset.xyz))
+                    {
+                        countOcclusion(countHidden);
+                        continue;
+                    }
+                }
+            }
+        }
+        else if (receivers)
+        {
+            if (cullPass == passSeed)
+                continue;
+            if (cullPass == passResolve && occlusionReady != 0)
+            {
+                uint cascade = (views[v].meta.y >> 2u) & 3u;
+                countOcclusion(countCastersTested + cascade);
+                if (shadowHidden(id, inst, v, chunk.offset.xyz))
+                {
+                    countOcclusion(countCastersHidden + cascade);
+                    continue;
+                }
+            }
+        }
+        else if (cullPass == passResolve)
+            continue;
+
+        uint region = viewBase + v;
+        uint first = region * slotCount + batches[batch].firstSlot;
+        // Fading statics fill their batch's slots from the top.
+        if (faded != 0u && (views[v].meta.w & viewSplitsFades) != 0u && batches[batch].slots != 0u)
+        {
+            uint fading = atomicAdd(counts[fadeCountOffset + region * batchCount + batch], 1u);
+            visibleInstances[first + batches[batch].slots - 1u - fading] = id | faded;
+        }
+        else
+        {
+            uint slot = atomicAdd(counts[region * batchCount + batch], 1u);
+            visibleInstances[first + slot] = id | faded;
+        }
+        // Ordered draws read the fade beside the visibility bit.
+        if (orderedCount != 0u && batches[batch].ordered != 0u)
+            counts[visibilityOffset + region * instanceCount + id] = 1u | faded;
+#endif
+    }
+}

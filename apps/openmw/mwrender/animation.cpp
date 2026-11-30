@@ -2,22 +2,33 @@
 #include "locationrenderingprofiles.hpp"
 #include "negativelighttracker.hpp"
 
-#include <algorithm>
-#include <limits>
+#ifdef OPENMW_USE_VULKAN
+#include "clockwork/scene/surfaceweather.hpp"
+#endif
 
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <typeinfo>
+#include <unordered_set>
+
+#include <osg/BlendEquation>
 #include <osg/BlendFunc>
 #include <osg/Matrix>
 #include <osg/MatrixTransform>
+#include <osg/PositionAttitudeTransform>
 #include <osg/Switch>
 
 #include <osg/Vec4f>
 #include <osgParticle/ParticleProcessor>
 #include <osgParticle/ParticleSystem>
+#include <osgParticle/ParticleSystemUpdater>
 
 #include <osgAnimation/Bone>
 #include <osgAnimation/UpdateBone>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 
 #include <components/resource/animblendrulesmanager.hpp>
 #include <components/resource/keyframemanager.hpp>
@@ -34,6 +45,9 @@
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 
+#include <components/nifosg/controller.hpp>
+#include <components/nifosg/matrixtransform.hpp>
+
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
@@ -43,11 +57,13 @@
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/skeleton.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/sceneutil/visitor.hpp>
 
+#include <components/settings/shading.hpp>
 #include <components/settings/values.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -62,12 +78,72 @@
 #include "../mwmechanics/weapontype.hpp"
 
 #include "actorutil.hpp"
+#include "gpuscene.hpp"
 #include "rotatecontroller.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
 namespace
 {
+    enum class CullBranch
+    {
+        Empty,
+        Proxy,
+        Visible,
+    };
+
+    CullBranch getCullBranch(const osg::Node& node)
+    {
+        if (node.getNodeMask() == MWRender::Mask_UpdateVisitor)
+        {
+            const osg::Callback* callback = node.getUpdateCallback();
+            while (callback != nullptr)
+            {
+                if (dynamic_cast<const NifOsg::VisController*>(callback) != nullptr)
+                    return CullBranch::Visible;
+                callback = callback->getNestedCallback();
+            }
+            return CullBranch::Empty;
+        }
+        if (node.getNodeMask() == 0)
+            return CullBranch::Empty;
+        if (node.getNodeMask() == MWRender::Mask_GpuProxy)
+            return CullBranch::Proxy;
+        if (node.getNodeMask() != ~0u || node.getCullCallback() != nullptr
+            || (dynamic_cast<const NifOsg::MatrixTransform*>(&node) == nullptr && typeid(node) != typeid(osg::Group)
+                && typeid(node) != typeid(osg::PositionAttitudeTransform)))
+            return CullBranch::Visible;
+        const osg::Group& group = *node.asGroup();
+        bool proxy = false;
+        for (unsigned int i = 0; i < group.getNumChildren(); ++i)
+        {
+            const CullBranch child = getCullBranch(*group.getChild(i));
+            if (child == CullBranch::Visible)
+                return CullBranch::Visible;
+            proxy = proxy || child == CullBranch::Proxy;
+        }
+        return proxy ? CullBranch::Proxy : CullBranch::Empty;
+    }
+
+    void collectCullBones(
+        osg::Group& group, std::vector<osg::ref_ptr<osg::Node>>& bare, std::vector<osg::ref_ptr<osg::Node>>& proxies)
+    {
+        for (unsigned int i = 0; i < group.getNumChildren(); ++i)
+        {
+            osg::Node& child = *group.getChild(i);
+            if (child.getNodeMask() == 0 || child.getNodeMask() == MWRender::Mask_UpdateVisitor
+                || child.getNodeMask() == MWRender::Mask_GpuProxy)
+                continue;
+            const CullBranch branch = getCullBranch(child);
+            if (branch == CullBranch::Empty)
+                bare.emplace_back(&child);
+            else if (branch == CullBranch::Proxy)
+                proxies.emplace_back(&child);
+            else if (osg::Group* childGroup = child.asGroup())
+                collectCullBones(*childGroup, bare, proxies);
+        }
+    }
+
     /// Removes all particle systems and related nodes in a subgraph.
     class RemoveParticlesVisitor : public osg::NodeVisitor
     {
@@ -109,34 +185,50 @@ namespace
     class DayNightCallback : public SceneUtil::NodeCallback<DayNightCallback, osg::Switch*>
     {
     public:
+        DayNightCallback(MWRender::ObjectAnimation& animation)
+            : mAnimation(animation)
+        {
+        }
+
         void operator()(osg::Switch* node, osg::NodeVisitor* nv)
         {
             unsigned int state = MWBase::Environment::get().getWorld()->getNightDayMode();
             const unsigned int newState = node->getNumChildren() > state ? state : 0;
 
             const osg::Switch::ValueList& values = node->getValueList();
-            if (newState >= values.size() || !values[newState] || std::count(values.begin(), values.end(), true) != 1)
+            const bool changed
+                = newState >= values.size() || !values[newState] || std::count(values.begin(), values.end(), true) != 1;
+            if (changed)
                 node->setSingleChildOn(newState);
 
             traverse(node, nv);
+            if (changed)
+                mAnimation.scheduleGpuRefresh();
         }
+
+    private:
+        MWRender::ObjectAnimation& mAnimation;
     };
 
     class AddSwitchCallbacksVisitor : public osg::NodeVisitor
     {
     public:
-        AddSwitchCallbacksVisitor()
+        AddSwitchCallbacksVisitor(MWRender::ObjectAnimation& animation)
             : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            , mAnimation(animation)
         {
         }
 
         void apply(osg::Switch& switchNode) override
         {
             if (switchNode.getName() == Constants::NightDayLabel)
-                switchNode.addUpdateCallback(new DayNightCallback());
+                switchNode.addUpdateCallback(new DayNightCallback(mAnimation));
 
             traverse(switchNode);
         }
+
+    private:
+        MWRender::ObjectAnimation& mAnimation;
     };
 
     class HarvestVisitor : public osg::NodeVisitor
@@ -304,7 +396,7 @@ namespace
                 if (vfxCallback)
                 {
                     bool toRemove = mEffectId == "" || vfxCallback->mParams.mEffectId == mEffectId;
-                    if (toRemove)
+                    if (toRemove && (mEffectId.empty() || !vfxCallback->retire(node)))
                         mToRemove.emplace_back(node.asNode(), node.getParent(0));
                     else
                         mHasMagicEffects = true;
@@ -468,6 +560,64 @@ namespace MWRender
         std::shared_ptr<const SceneUtil::AnimBlendRules> mAnimBlendRules;
     };
 
+    class RetireEffectVisitor : public SceneUtil::RemoveVisitor
+    {
+    public:
+        bool mHasMesh = false;
+
+        void apply(osg::Node& node) override
+        {
+            if (dynamic_cast<osgParticle::ParticleProcessor*>(&node)
+                || dynamic_cast<osgParticle::ParticleSystemUpdater*>(&node))
+                mToRemove.emplace_back(&node, getNodePath()[getNodePath().size() - 2]->asGroup());
+            else
+                traverse(node);
+        }
+
+        void apply(osg::Drawable& drawable) override
+        {
+            mToRemove.emplace_back(&drawable, getNodePath()[getNodePath().size() - 2]->asGroup());
+        }
+
+        void apply(osg::Geometry& geometry) override
+        {
+            osg::ref_ptr<osg::StateSet> state = new osg::StateSet;
+            for (const osg::Node* node : getNodePath())
+                if (node->getStateSet())
+                    state->merge(*node->getStateSet());
+            const auto* blend = static_cast<const osg::BlendFunc*>(state->getAttribute(osg::StateAttribute::BLENDFUNC));
+            const auto* equation
+                = static_cast<const osg::BlendEquation*>(state->getAttribute(osg::StateAttribute::BLENDEQUATION));
+            if ((state->getMode(GL_BLEND) & osg::StateAttribute::ON) && blend && blend->getSourceRGB() == GL_SRC_ALPHA
+                && (blend->getDestinationRGB() == GL_ONE || blend->getDestinationRGB() == GL_ONE_MINUS_SRC_ALPHA)
+                && (!equation || equation->getEquationRGB() == osg::BlendEquation::FUNC_ADD))
+                mHasMesh = true;
+            else
+                apply(static_cast<osg::Drawable&>(geometry));
+        }
+    };
+
+    bool UpdateVfxCallback::retire(osg::Node& node)
+    {
+        if (mFinished || !mParams.mLoop)
+            return false;
+        if (isRetiring())
+            return true;
+        RetireEffectVisitor visitor;
+        node.accept(visitor);
+        visitor.remove();
+        if (!visitor.mHasMesh)
+            return false;
+        for (auto& state : mRetireStates)
+        {
+            state = node.getStateSet() ? new osg::StateSet(*node.getStateSet(), osg::CopyOp::SHALLOW_COPY)
+                                       : new osg::StateSet;
+            state->addUniform(new osg::Uniform("effectFade", 0.f));
+        }
+        node.setStateSet(mRetireStates[0]);
+        return true;
+    }
+
     void UpdateVfxCallback::operator()(osg::Node* node, osg::NodeVisitor* nv)
     {
         traverse(node, nv);
@@ -486,6 +636,21 @@ namespace MWRender
         mStartingTime = newTime;
 
         mParams.mAnimTime->addTime(static_cast<float>(duration));
+        if (isRetiring())
+        {
+            mRetireTime += static_cast<float>(duration);
+            const float fade = std::max(1.f - mRetireTime / 0.2f, 0.f);
+            osg::StateSet* state = mRetireStates[nv->getTraversalNumber() % 2];
+            state->getUniform("effectFade")->set(1.f - fade);
+            node->setStateSet(state);
+            if (fade == 0.f)
+            {
+                osg::Group& group = *node->asGroup();
+                group.removeChildren(0, group.getNumChildren());
+                mFinished = true;
+                return;
+            }
+        }
         if (mParams.mAnimTime->getTime() >= mParams.mMaxControllerLength)
         {
             if (mParams.mLoop)
@@ -497,8 +662,8 @@ namespace MWRender
             }
             else
             {
-                // Hide effect immediately
-                node->setNodeMask(0);
+                osg::Group& group = *node->asGroup();
+                group.removeChildren(0, group.getNumChildren());
                 mFinished = true;
             }
         }
@@ -614,13 +779,6 @@ namespace MWRender
     // controllerName is used for Collada animated deforming models
     size_t Animation::detectBlendMask(const osg::Node* node, const std::string& controllerName) const
     {
-        static const std::string_view sBlendMaskRoots[sNumBlendMasks] = {
-            "", /* Lower body / character root */
-            "Bip01 Spine1", /* Torso */
-            "Bip01 L Clavicle", /* Left arm */
-            "Bip01 R Clavicle", /* Right arm */
-        };
-
         while (node != mObjectRoot)
         {
             const std::string& name = node->getName();
@@ -1066,6 +1224,224 @@ namespace MWRender
         return true;
     }
 
+    void Animation::findFeet()
+    {
+        struct FeetVisitor : osg::NodeVisitor
+        {
+            std::vector<FootShape>& mFeet;
+            bool mCreature;
+            bool mGeometric = false;
+
+            FeetVisitor(std::vector<FootShape>& feet, bool creature)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mFeet(feet)
+                , mCreature(creature)
+            {
+                setNodeMaskOverride(~0u);
+            }
+
+            void apply(osg::Transform& node) override
+            {
+                if (mGeometric)
+                {
+                    mFeet.push_back({ getNodePath(), {}, false });
+                    traverse(node);
+                    return;
+                }
+                const std::string name = Misc::StringUtils::lowerCase(node.getName());
+                const bool left = name.find("left") != std::string::npos || name.find(" l ") != std::string::npos;
+                const bool right = name.find("right") != std::string::npos || name.find(" r ") != std::string::npos;
+                const bool foot = name.find("foot") != std::string::npos || name.find("paw") != std::string::npos
+                    || name.find("hoof") != std::string::npos || (mCreature && name.find("hand") != std::string::npos);
+                const bool nested = std::any_of(mFeet.begin(), mFeet.end(), [&](const FootShape& shape) {
+                    return std::find(getNodePath().begin(), getNodePath().end(), shape.mPath.back())
+                        != getNodePath().end();
+                });
+                if (foot && (left || right) && !nested)
+                    mFeet.push_back({ getNodePath(), {}, left });
+                traverse(node);
+            }
+        } feet(mFootShapes, !mPtr.getClass().isNpc());
+        mInsert->accept(feet);
+        struct BoundsVisitor : osg::NodeVisitor
+        {
+            std::vector<FootShape>& mFeet;
+
+            explicit BoundsVisitor(std::vector<FootShape>& feet)
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mFeet(feet)
+            {
+                setNodeMaskOverride(~0u);
+            }
+
+            void apply(osg::Drawable& drawable) override
+            {
+                if (auto* rig = dynamic_cast<SceneUtil::RigGeometry*>(&drawable))
+                {
+                    const osg::Geometry* geometry = rig->getSourceGeometry();
+                    const auto* vertices = dynamic_cast<const osg::Vec3Array*>(geometry->getVertexArray());
+                    if (vertices == nullptr || rig->getSkinGroups().size() != vertices->size())
+                        return;
+                    const auto& bones = rig->getBoneInfo();
+                    std::vector<SceneUtil::RigGeometry::SkinRange> ranges;
+                    std::vector<SceneUtil::RigGeometry::SkinWeight> weights;
+                    rig->getSkinData(ranges, weights);
+                    std::vector<FootShape*> parts(bones.size());
+                    for (std::size_t bone = 0; bone < bones.size(); ++bone)
+                    {
+                        auto found = std::find_if(mFeet.begin(), mFeet.end(), [&](const FootShape& foot) {
+                            return Misc::StringUtils::ciEqual(bones[bone].mName, foot.mPath.back()->getName());
+                        });
+                        if (found != mFeet.end())
+                            parts[bone] = &*found;
+                    }
+                    for (std::size_t vertex = 0; vertex < vertices->size(); ++vertex)
+                    {
+                        const std::uint32_t group = rig->getSkinGroups()[vertex];
+                        if (group >= ranges.size())
+                            continue;
+                        const auto& range = ranges[group];
+                        for (std::size_t i = range.mFirst; i < range.mFirst + range.mCount; ++i)
+                        {
+                            const auto& weight = weights[i];
+                            if (weight.mWeight >= 0.5f && parts[weight.mBone] != nullptr)
+                                parts[weight.mBone]->mBounds.expandBy(
+                                    (*vertices)[vertex] * bones[weight.mBone].mInvBindMatrix);
+                        }
+                    }
+                    return;
+                }
+                const osg::Geometry* geometry = drawable.asGeometry();
+                if (geometry == nullptr)
+                    return;
+                const auto* vertices = dynamic_cast<const osg::Vec3Array*>(geometry->getVertexArray());
+                if (vertices == nullptr)
+                    return;
+                for (FootShape& foot : mFeet)
+                {
+                    auto found = std::find(getNodePath().begin(), getNodePath().end(), foot.mPath.back());
+                    if (found == getNodePath().end())
+                        continue;
+                    const osg::NodePath tail(found + 1, getNodePath().end());
+                    const osg::Matrix matrix = osg::computeLocalToWorld(tail);
+                    for (const osg::Vec3f& vertex : *vertices)
+                        foot.mBounds.expandBy(vertex * matrix);
+                }
+            }
+        } bounds(mFootShapes);
+        mInsert->accept(bounds);
+        std::erase_if(mFootShapes, [](const FootShape& foot) { return !foot.mBounds.valid(); });
+        if (mFootShapes.empty())
+        {
+            feet.mGeometric = true;
+            mInsert->accept(feet);
+            mInsert->accept(bounds);
+            std::erase_if(mFootShapes, [](const FootShape& foot) { return !foot.mBounds.valid(); });
+            const osg::Vec3f ground = mPtr.getRefData().getPosition().asVec3();
+            const osg::Vec3f half = MWBase::Environment::get().getWorld()->getHalfExtents(mPtr);
+            const float angle = mPtr.getRefData().getPosition().rot[2];
+            const osg::Vec3f across(std::cos(angle), -std::sin(angle), 0.f);
+            std::erase_if(mFootShapes, [&](FootShape& foot) {
+                const osg::Matrix matrix = osg::computeLocalToWorld(foot.mPath);
+                osg::BoundingBox bound;
+                for (unsigned int i = 0; i < 8; ++i)
+                    bound.expandBy(foot.mBounds.corner(i) * matrix);
+                const float side = (bound.center() - ground) * across;
+                foot.mLeft = side < 0.f;
+                return bound.zMin() - ground.z() > half.z() * 0.35f || bound.zMax() - bound.zMin() > half.z() * 0.35f
+                    || std::abs(side) < half.x() * 0.15f;
+            });
+            std::vector<FootShape> soles;
+            for (const FootShape& foot : mFootShapes)
+            {
+                const bool parent = std::any_of(mFootShapes.begin(), mFootShapes.end(), [&](const FootShape& other) {
+                    return other.mPath.size() > foot.mPath.size()
+                        && std::find(other.mPath.begin(), other.mPath.end(), foot.mPath.back()) != other.mPath.end();
+                });
+                if (!parent)
+                    soles.push_back(foot);
+            }
+            mFootShapes = std::move(soles);
+        }
+        mFeetReady = true;
+    }
+
+    void Animation::footprints(Clockwork::SurfaceWeather& surface, bool left, float time, const osg::Vec4f& plane)
+    {
+#ifdef OPENMW_USE_VULKAN
+        if (!mFeetReady)
+            findFeet();
+        const osg::Vec3f ground = mPtr.getRefData().getPosition().asVec3();
+        for (const FootShape& foot : mFootShapes)
+        {
+            if (foot.mLeft != left)
+                continue;
+            const osg::Matrix matrix = osg::computeLocalToWorld(foot.mPath);
+            std::array<osg::Vec3f, 8> points;
+            osg::Vec3f centre;
+            float low = std::numeric_limits<float>::max();
+            for (std::size_t i = 0; i < points.size(); ++i)
+            {
+                points[i] = foot.mBounds.corner(static_cast<unsigned int>(i)) * matrix;
+                centre += points[i] / 8.f;
+                low = std::min(low, points[i].z());
+            }
+            const float height = -(plane.x() * centre.x() + plane.y() * centre.y() + plane.w()) / plane.z();
+            if (std::abs(low - height) > 24.f)
+                continue;
+            float xx = 0.f;
+            float xy = 0.f;
+            float yy = 0.f;
+            for (const osg::Vec3f& point : points)
+            {
+                const osg::Vec3f delta = point - centre;
+                xx += delta.x() * delta.x();
+                xy += delta.x() * delta.y();
+                yy += delta.y() * delta.y();
+            }
+            const float angle = 0.5f * std::atan2(2.f * xy, xx - yy);
+            const osg::Vec2f along(std::cos(angle), std::sin(angle));
+            const osg::Vec2f across(-along.y(), along.x());
+            float length = 0.f;
+            float width = 0.f;
+            for (const osg::Vec3f& point : points)
+            {
+                const osg::Vec2f delta(point.x() - centre.x(), point.y() - centre.y());
+                length = std::max(length, std::abs(delta * along));
+                width = std::max(width, std::abs(delta * across));
+            }
+            if (width < 0.5f || length < 0.5f)
+                continue;
+            // Giant soles remain bounded by the spatial bucket width.
+            length = std::min(length, Clockwork::sFootprintCell * 0.5f);
+            width = std::min(width, Clockwork::sFootprintCell * 0.5f);
+            surface.imprint({ osg::Vec4f(centre.x(), centre.y(), height, time + Clockwork::sFootprintLife),
+                osg::Vec4f(across.x() / width, across.y() / width, along.x() / length, along.y() / length), plane });
+        }
+        if (mFootShapes.empty() && mPtr.getClass().isNpc() && (mObjectRoot->getNodeMask() & Mask_FirstPerson) != 0)
+        {
+            const osg::Vec3f half = MWBase::Environment::get().getWorld()->getHalfExtents(mPtr);
+            const float angle = mPtr.getRefData().getPosition().rot[2];
+            const osg::Vec2f across(std::cos(angle), -std::sin(angle));
+            const osg::Vec2f along(-across.y(), across.x());
+            const osg::Vec2f shift = across * (half.x() * (left ? -0.4f : 0.4f));
+            const float width = std::clamp(half.x() * 0.25f, 1.f, Clockwork::sFootprintCell * 0.5f);
+            const float length = std::clamp(half.y() * 0.5f, 2.f, Clockwork::sFootprintCell * 0.5f);
+            const float height
+                = -(plane.x() * (ground.x() + shift.x()) + plane.y() * (ground.y() + shift.y()) + plane.w())
+                / plane.z();
+            surface.imprint({ osg::Vec4f(ground.x() + shift.x(), ground.y() + shift.y(), height,
+                                  time + Clockwork::sFootprintLife),
+                osg::Vec4f(across.x() / width, across.y() / width, along.x() / length, along.y() / length), plane });
+        }
+#else
+        (void)surface;
+        (void)left;
+        (void)time;
+        (void)plane;
+#endif
+    }
+
     void Animation::setTextKeyListener(TextKeyListener* listener)
     {
         mTextKeyListener = listener;
@@ -1475,6 +1851,52 @@ namespace MWRender
         return movement;
     }
 
+    void Animation::setGpuScene(GpuScene* scene, unsigned int root)
+    {
+        mCaptureScene = scene;
+        mCaptureRoot = root;
+        refreshGpuInstances();
+        if (mCaptureScene == nullptr)
+            return;
+        // Bone-less effects sit beside the object root.
+        for (unsigned int i = 0; i < mInsert->getNumChildren(); ++i)
+        {
+            osg::Node& child = *mInsert->getChild(i);
+            if (dynamic_cast<UpdateVfxCallback*>(child.getUpdateCallback()) != nullptr)
+                mCaptureScene->capture(child, GpuProducer::Effect, ~0u, mCaptureRoot);
+        }
+    }
+
+    void Animation::refreshGpuInstances()
+    {
+        if (mCaptureScene != nullptr && mObjectRoot != nullptr)
+            mCaptureScene->capture(*mObjectRoot, GpuProducer::Animation, ~0u, mCaptureRoot);
+        pruneBareBones();
+    }
+
+    void Animation::pruneBareBones()
+    {
+        for (const osg::ref_ptr<osg::Node>& bone : mBareBones)
+            bone->setNodeMask(~0u);
+        for (const osg::ref_ptr<osg::Node>& bone : mGpuBones)
+            bone->setNodeMask(~0u);
+        mBareBones.clear();
+        mGpuBones.clear();
+        // Bare bones only hide for GPU scenes.
+        if (mCaptureScene == nullptr || !mCaptureScene->isEnabled() || mObjectRoot == nullptr)
+            return;
+        maskBareBones();
+    }
+
+    void Animation::maskBareBones()
+    {
+        collectCullBones(*mObjectRoot, mBareBones, mGpuBones);
+        for (const osg::ref_ptr<osg::Node>& bone : mBareBones)
+            bone->setNodeMask(Mask_UpdateVisitor);
+        for (const osg::ref_ptr<osg::Node>& bone : mGpuBones)
+            bone->setNodeMask(Mask_GpuProxy);
+    }
+
     void Animation::setLoopingEnabled(std::string_view groupname, bool enabled)
     {
         AnimStateMap::iterator state(mStates.find(groupname));
@@ -1501,6 +1923,7 @@ namespace MWRender
             {
                 osg::Node* copy = static_cast<osg::Node*>(nodePair.first->clone(osg::CopyOp::DEEP_COPY_NODES));
                 sheathParent->addChild(copy);
+                SceneUtil::markAttachedPart(*copy, *baseNode, Mask_ParticleSystem);
             }
         }
     }
@@ -1563,6 +1986,11 @@ namespace MWRender
     void Animation::setObjectRoot(const std::string& model, bool forceskeleton, bool baseonly, bool isCreature)
     {
         removeExtraLight();
+        if (mCaptureScene != nullptr)
+        {
+            if (auto* actor = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(mInsert.get()))
+                mCaptureScene->removeActor(*actor);
+        }
         osg::ref_ptr<osg::StateSet> previousStateset;
         if (mObjectRoot)
         {
@@ -1577,6 +2005,8 @@ namespace MWRender
         mSkeleton = nullptr;
 
         mNodeMap.clear();
+        mFootShapes.clear();
+        mFeetReady = false;
         mNodeMapCreated = false;
         mActiveControllers.clear();
         mAccumRoot = nullptr;
@@ -1672,6 +2102,7 @@ namespace MWRender
         mObjectRoot->addCullCallback(mLightListCallback);
         if (mTransparencyUpdater)
             mObjectRoot->addCullCallback(mTransparencyUpdater);
+        pruneBareBones();
     }
 
     osg::Group* Animation::getObjectRoot()
@@ -1704,6 +2135,7 @@ namespace MWRender
             else if (mObjectRoot)
                 mGlowUpdater = SceneUtil::addEnchantedGlow(mObjectRoot, mResourceSystem, color, glowDuration);
         }
+        refreshGpuInstances();
     }
 
     void Animation::addExtraLight(osg::ref_ptr<osg::Group> parent, const SceneUtil::LightCommon& esmLight)
@@ -1714,7 +2146,13 @@ namespace MWRender
         // detach an old part first also settle their membership before drawing.
         mNegativeLightSources.erase(mExtraLightSource.get());
         mExtraLightSource = SceneUtil::addLight(parent, esmLight, Mask_Lighting, exterior);
+        // A light keeps its holders unmarked, as in objects.
+        if (mObjectRoot != nullptr)
+            SceneUtil::unmaskParticlePath(*mExtraLightSource, *mObjectRoot, Mask_ParticleSystem);
         mExtraLightSource->setActorFade(mActorFade);
+        mExtraLightSource->setCarried(mPtr.getClass().isActor());
+        if (exterior && mPtr.getType() == ESM::REC_LIGH)
+            mExtraLightSource->setPagedId(SceneUtil::pagedLightId(mPtr.getCellRef().getRefNum()));
         trackNegativeLight(mExtraLightSource.get(), esmLight);
     }
 
@@ -1739,7 +2177,8 @@ namespace MWRender
         {
             UpdateVfxCallback* callback = *it;
 
-            if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
+            if (loop && !callback->mFinished && !callback->isRetiring() && callback->mParams.mLoop
+                && callback->mParams.mBoneName == bonename)
                 return;
         }
 
@@ -1819,6 +2258,10 @@ namespace MWRender
         mHasMagicEffects = true;
 
         overrideFirstRootTexture(VFS::Path::toNormalized(texture), mResourceSystem, *node);
+        refreshGpuInstances();
+        // The object root capture misses the insert node.
+        if (mCaptureScene != nullptr && parentNode == mInsert)
+            mCaptureScene->capture(*trans, GpuProducer::Effect, ~0u, mCaptureRoot);
     }
 
     void Animation::removeEffect(std::string_view effectId)
@@ -1849,7 +2292,7 @@ namespace MWRender
         {
             UpdateVfxCallback* callback = *it;
 
-            if (callback->mParams.mLoop && !callback->mFinished)
+            if (callback->mParams.mLoop && !callback->mFinished && !callback->isRetiring())
                 out.push_back(callback->mParams.mEffectId);
         }
         return out;
@@ -1908,31 +2351,67 @@ namespace MWRender
         return getNodeWorldTransform("Bip01 Head");
     }
 
-    void Animation::setAlpha(float actorFade, float alpha)
+    void Animation::setAlpha(float actorFade, float alpha, float chameleon)
+    {
+        if (!mAlphaInitialized)
+        {
+            mChameleon = chameleon;
+            mAlphaInitialized = true;
+        }
+        else if (chameleon != mChameleonTarget)
+            mChameleonTime = 0.2f;
+        mChameleonTarget = chameleon;
+        mSpellAlpha = alpha;
+        applyAlpha(actorFade, alpha * mChameleon);
+    }
+
+    void Animation::updateAlpha(float duration)
+    {
+        if (mChameleonTime > 0.f)
+        {
+            const float elapsed = std::min(duration, mChameleonTime);
+            mChameleon += (mChameleonTarget - mChameleon) * (elapsed / mChameleonTime);
+            mChameleonTime -= elapsed;
+            if (mChameleonTime == 0.f)
+                mChameleon = mChameleonTarget;
+            applyAlpha(mActorFade, mSpellAlpha * mChameleon);
+        }
+    }
+
+    void Animation::applyAlpha(float actorFade, float alpha)
     {
         if ((alpha == mAlpha && actorFade == mActorFade) || !mObjectRoot)
             return;
         mAlpha = alpha;
         mActorFade = actorFade;
 
-        // TODO: we use it to fade actors away too, but it would be nice to have a dithering shader instead.
-        if (mAlpha != 1.f || mActorFade != 1.f)
+        auto* actor = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        // The GPU scene fades one layer; spells blend as classic.
+        const bool layer = alpha == 1.f && actor != nullptr && mCaptureScene != nullptr && mCaptureScene->isEnabled();
+        bool gpuPathChanged = false;
+        if (alpha != 1.f || (actorFade != 1.f && !layer))
         {
             if (mTransparencyUpdater == nullptr)
             {
                 mTransparencyUpdater = new TransparencyUpdater(actorFade, alpha);
                 mObjectRoot->addCullCallback(mTransparencyUpdater);
+                gpuPathChanged = true;
             }
             else
                 mTransparencyUpdater->setAlpha(actorFade, alpha);
         }
-        else
+        else if (mTransparencyUpdater != nullptr)
         {
             mObjectRoot->removeCullCallback(mTransparencyUpdater);
             mTransparencyUpdater = nullptr;
+            gpuPathChanged = true;
         }
+        if (actor != nullptr && mCaptureScene != nullptr)
+            mCaptureScene->setActorFade(*actor, layer ? actorFade : 1.f);
         if (mExtraLightSource)
             mExtraLightSource->setActorFade(actorFade);
+        if (gpuPathChanged)
+            refreshGpuInstances();
     }
 
     void Animation::setLightEffect(float effect)
@@ -2122,8 +2601,9 @@ namespace MWRender
     // --------------------------------------------------------------------------------
 
     ObjectAnimation::ObjectAnimation(const MWWorld::Ptr& ptr, const std::string& model,
-        Resource::ResourceSystem* resourceSystem, bool animated, bool allowLight)
+        Resource::ResourceSystem* resourceSystem, bool animated, bool allowLight, bool& refreshPending)
         : Animation(ptr, osg::ref_ptr<osg::Group>(ptr.getRefData().getBaseNode()), resourceSystem)
+        , mObjectRefreshPending(refreshPending)
     {
         if (!model.empty())
         {
@@ -2139,6 +2619,7 @@ namespace MWRender
             addExtraLight(getOrCreateObjectRoot(), SceneUtil::LightCommon(*ptr.get<ESM::Light>()->mBase));
         if (ptr.getType() == ESM4::Light::sRecordId && allowLight)
             addExtraLight(getOrCreateObjectRoot(), SceneUtil::LightCommon(*ptr.get<ESM4::Light>()->mBase));
+        updateLightFixture();
 
         if (!allowLight && mObjectRoot)
         {
@@ -2147,9 +2628,13 @@ namespace MWRender
             visitor.remove();
         }
 
+        // Only views that draw particles walk particle-only branches.
+        if (mObjectRoot)
+            SceneUtil::maskParticleBranches(*mObjectRoot, Mask_ParticleSystem);
+
         if (Settings::game().mDayNightSwitches && SceneUtil::hasUserDescription(mObjectRoot, Constants::NightDayLabel))
         {
-            AddSwitchCallbacksVisitor visitor;
+            AddSwitchCallbacksVisitor visitor(*this);
             mObjectRoot->accept(visitor);
         }
 
@@ -2160,6 +2645,25 @@ namespace MWRender
         }
     }
 
+    void ObjectAnimation::updateLightFixture()
+    {
+        if (mExtraLightSource == nullptr || Diagnostics::runtime().mRendererEntry == "opengl")
+            return;
+        const bool resident = mGpuChunk != nullptr;
+        dropGpuInstances();
+        mFixture = {};
+        mReach.clear();
+        if (Settings::effectiveShading().mLightFixtureShadows)
+        {
+            mFixture = SceneUtil::findFixtureCone(*mObjectRoot, *mExtraLightSource);
+            mReach = SceneUtil::findFixtureReach(*mObjectRoot, *mExtraLightSource);
+        }
+        mExtraLightSource->setFixture(osg::Vec4f(mFixture.mAxis, mFixture.mCosine), {});
+        placeFixture();
+        if (resident)
+            refreshGpuInstances();
+    }
+
     void ObjectAnimation::harvest(const MWWorld::Ptr& ptr)
     {
         const MWWorld::ContainerStore& store = ptr.getClass().getContainerStore(ptr);
@@ -2167,7 +2671,408 @@ namespace MWRender
         {
             HarvestVisitor visitor;
             mObjectRoot->accept(visitor);
+            refreshGpuInstances();
         }
+    }
+
+    namespace
+    {
+        bool collectHideable(
+            osg::Node& node, const std::unordered_set<const osg::Drawable*>& claimed, std::vector<osg::Node*>& toHide)
+        {
+            if (dynamic_cast<osgParticle::ParticleProcessor*>(&node) != nullptr
+                || dynamic_cast<osgParticle::ParticleSystemUpdater*>(&node) != nullptr)
+                return false;
+            // Lights register during the update traversal.
+            if (dynamic_cast<SceneUtil::LightSource*>(&node) != nullptr)
+                return true;
+            if (osg::Drawable* drawable = node.asDrawable())
+                return claimed.contains(drawable);
+            osg::Group* group = node.asGroup();
+            if (group == nullptr)
+                return false;
+            const osg::Switch* sw = node.asSwitch();
+            std::vector<osg::Node*> hideable;
+            bool all = true;
+            for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+            {
+                if (sw != nullptr && !sw->getValue(i))
+                    continue;
+                if (collectHideable(*group->getChild(i), claimed, toHide))
+                    hideable.push_back(group->getChild(i));
+                else
+                    all = false;
+            }
+            if (all)
+                return true;
+            toHide.insert(toHide.end(), hideable.begin(), hideable.end());
+            return false;
+        }
+
+        class CollectDrawables : public osg::NodeVisitor
+        {
+        public:
+            CollectDrawables()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            {
+            }
+            void apply(osg::Drawable& drawable) override { mDrawables.insert(&drawable); }
+            std::unordered_set<const osg::Drawable*> mDrawables;
+        };
+
+        bool isTrackedSwitch(const osg::Node& node)
+        {
+            return node.asSwitch() != nullptr && node.getName() == Constants::NightDayLabel;
+        }
+
+    }
+
+    namespace
+    {
+        // Bounds visitors still reach the hidden parts.
+        constexpr osg::Node::NodeMask sParticlePark = Mask_ParticleSystem | Mask_GpuProxy;
+
+        // True when every part below is hidden or particles.
+        bool onlyMaskedParts(const osg::Node& node, bool& particles)
+        {
+            const osg::Node::NodeMask mask = node.getNodeMask();
+            if (mask == Mask_ParticleSystem)
+            {
+                particles = true;
+                return true;
+            }
+            if (mask == 0 || mask == Mask_GpuProxy || mask == Mask_UpdateVisitor)
+                return true;
+            const osg::Group* group = node.asGroup();
+            if (mask != ~0u || group == nullptr)
+                return false;
+            for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+                if (!onlyMaskedParts(*group->getChild(i), particles))
+                    return false;
+            return true;
+        }
+    }
+
+    // Light and day/night updaters leave geometry alone.
+    bool hasGeometryUpdaters(const osg::Node& node)
+    {
+        if (dynamic_cast<const SceneUtil::LightSource*>(&node) != nullptr)
+            return false;
+        // Particle-only branches stay in the scene graph.
+        if (node.getNodeMask() == Mask_ParticleSystem)
+            return false;
+        if (node.getUpdateCallback() != nullptr && !isTrackedSwitch(node))
+            return true;
+        if (node.getStateSet() != nullptr && node.getStateSet()->requiresUpdateTraversal())
+            return true;
+        const osg::Group* group = node.asGroup();
+        // Rig geometry forces the update traversal.
+        if (group == nullptr)
+            return node.getNumChildrenRequiringUpdateTraversal() != 0;
+        if (node.getNumChildrenRequiringUpdateTraversal() == 0)
+            return false;
+        for (unsigned int i = 0; i < group->getNumChildren(); ++i)
+            if (hasGeometryUpdaters(*group->getChild(i)))
+                return true;
+        return false;
+    }
+
+    ObjectAnimation::~ObjectAnimation()
+    {
+        dropGpuInstances();
+        if (mCasterScene != nullptr)
+            mCasterScene->setDynamicCaster(*mInsert, false);
+    }
+
+    void ObjectAnimation::removeFromScene()
+    {
+        // The root must still be parented.
+        dropGpuInstances();
+        Animation::removeFromScene();
+        updateWorldCaster();
+    }
+
+    void ObjectAnimation::buildGpuInstances()
+    {
+        if (mGpuChunk != nullptr || mCaptureScene == nullptr || !mCaptureScene->isEnabled() || mObjectRoot == nullptr
+            || !mGpuRetry || !mStates.empty())
+            return;
+        mGpuRetry = false;
+        if (mGlowUpdater != nullptr)
+            return;
+        for (unsigned int i = 0; i < mObjectRoot->getNumChildren(); ++i)
+            if (hasGeometryUpdaters(*mObjectRoot->getChild(i)))
+                return;
+        const auto* transform = dynamic_cast<const SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        if (transform == nullptr)
+            return;
+        const osg::Vec3f scale = transform->getScale();
+        if (std::abs(scale.x() - scale.y()) > 1e-4f || std::abs(scale.x() - scale.z()) > 1e-4f)
+            return;
+        const std::unique_ptr<const GpuTemplate> tmpl
+            = mCaptureScene->extract(*mObjectRoot, ~Mask_UpdateVisitor, false);
+        if (tmpl == nullptr)
+        {
+            parkParticles();
+            return;
+        }
+        std::vector<osg::Node*> toHide;
+        if (collectHideable(*mObjectRoot, tmpl->mClaimed, toHide))
+            toHide.assign(1, mObjectRoot.get());
+        CollectDrawables collector;
+        for (osg::Node* node : toHide)
+            node->accept(collector);
+        auto hidden = std::make_unique<GpuTemplate>();
+        auto reach = std::make_unique<GpuTemplate>();
+        for (const GpuGeometry& geometry : tmpl->mGeometries)
+            if (collector.mDrawables.contains(geometry.mDrawable))
+            {
+                const bool reaches = std::find(mReach.begin(), mReach.end(), geometry.mDrawable) != mReach.end();
+                (reaches ? reach : hidden)->mGeometries.push_back(geometry);
+            }
+        // A light's housing never shades it.
+        const bool fixture = mExtraLightSource != nullptr && !hidden->mGeometries.empty();
+        if (hidden->mGeometries.empty())
+            std::swap(hidden, reach);
+        if (hidden->mGeometries.empty())
+            return;
+        osg::Matrix base;
+        transform->computeLocalToWorldMatrix(base, nullptr);
+        osg::BoundingSphere bound = mObjectRoot->getBound();
+        bound.set(bound.center() * base, bound.radius() * scale.x());
+        const auto makeChunk = [&](const GpuTemplate& parts, bool housing) -> osg::ref_ptr<osg::Node> {
+            if (parts.mGeometries.empty())
+                return nullptr;
+            std::vector<GpuScene::Instance> instances;
+            mCaptureScene->appendInstances(
+                parts, base, scale.x(), osg::LOD::MinMaxPair(0.f, std::numeric_limits<float>::max()), true, instances);
+            for (GpuScene::Instance& instance : instances)
+                instance.mBorn = mGpuBorn;
+            return mCaptureScene->createChunk(
+                std::move(instances), bound, true, GpuProducer::Animation, mInsert->getNodeMask(), housing);
+        };
+        mGpuChunk = makeChunk(*hidden, fixture);
+        if (mGpuChunk == nullptr)
+            return;
+        mGpuReach = makeChunk(*reach, false);
+        if (mGpuReach == nullptr && !reach->mGeometries.empty())
+        {
+            mGpuChunk = nullptr;
+            return;
+        }
+        mGpuHidden = std::move(hidden);
+        mGpuReachHidden = std::move(reach);
+        mCaptureScene->addResident(*mGpuChunk);
+        if (mGpuReach != nullptr)
+            mCaptureScene->addResident(*mGpuReach);
+        if (toHide.size() == 1 && toHide.front() == mObjectRoot.get() && mInsert->getNumChildren() == 1)
+            toHide.push_back(mInsert);
+        for (osg::Node* node : toHide)
+        {
+            mHiddenNodes.emplace_back(node, node->getNodeMask());
+            node->setNodeMask(Mask_GpuProxy);
+        }
+        if (toHide.back() == mInsert.get())
+            parkInsert(Mask_GpuProxy);
+        else
+            parkParticles();
+        mGpuRetry = true;
+    }
+
+    void ObjectAnimation::registerGpuInstances()
+    {
+        if (mCaptureScene != nullptr && mObjectRoot != nullptr)
+            mCaptureScene->capture(*mObjectRoot, GpuProducer::Animation, ~Mask_GpuProxy, mCaptureRoot);
+        updateWorldCaster();
+    }
+
+    // Animated world objects lack a resident chunk.
+    void ObjectAnimation::updateWorldCaster()
+    {
+        // A light's housing never shades it.
+        const bool caster = mCaptureScene != nullptr && mCaptureRoot == 0 && mGpuChunk == nullptr
+            && mObjectRoot != nullptr && mObjectRoot->getNumParents() != 0 && mExtraLightSource == nullptr
+            && (mInsert->getNodeMask() & (Mask_Static | Mask_Object)) != 0;
+        GpuScene* const scene = caster ? mCaptureScene : nullptr;
+        if (scene == mCasterScene)
+            return;
+        if (mCasterScene != nullptr)
+            mCasterScene->setDynamicCaster(*mInsert, false);
+        mCasterScene = scene;
+        if (mCasterScene != nullptr)
+            mCasterScene->setDynamicCaster(*mInsert, true);
+    }
+
+    // Proxy group is the first cell child, particles second.
+    void ObjectAnimation::parkInsert(osg::Node::NodeMask mask)
+    {
+        if (mInsert->getNumParents() != 1)
+            return;
+        osg::Group* parent = mInsert->getParent(0);
+        osg::Group* proxy = parent->getChild(0)->asGroup();
+        if (proxy == nullptr || proxy->getNodeMask() != Mask_GpuProxy)
+            return;
+        if (mask == sParticlePark)
+        {
+            osg::Node* second = parent->getNumChildren() > 1 ? parent->getChild(1) : nullptr;
+            proxy = second != nullptr && second->getNodeMask() == mask ? second->asGroup() : nullptr;
+            if (proxy == nullptr)
+            {
+                proxy = new osg::Group;
+                proxy->setNodeMask(mask);
+                parent->insertChild(1, proxy);
+            }
+        }
+        proxy->addChild(mInsert);
+        parent->removeChild(mInsert);
+        mParked = proxy;
+    }
+
+    // Views that skip particles skip the whole object.
+    void ObjectAnimation::parkParticles()
+    {
+        bool particles = false;
+        if (mInsert->getNumChildren() != 1 || mInsert->getChild(0) != mObjectRoot.get()
+            || !onlyMaskedParts(*mObjectRoot, particles) || !particles)
+            return;
+        // Particle views draw registered objects without traversal.
+        parkInsert(Mask_GpuProxy);
+        if (mParked != nullptr && mCaptureScene->addParkedParticles(*mInsert))
+        {
+            mParkedScene = mCaptureScene;
+            return;
+        }
+        unparkInsert();
+        parkInsert(sParticlePark);
+    }
+
+    // Skipped while the root is detached.
+    void ObjectAnimation::unparkInsert()
+    {
+        // A scene switch clears the capture scene first.
+        if (mParkedScene != nullptr)
+            mParkedScene->removeParkedParticles(*mInsert);
+        mParkedScene = nullptr;
+        if (mParked == nullptr)
+            return;
+        if (mObjectRoot->getNumParents() != 0 && mInsert->getNumParents() == 1 && mInsert->getParent(0) == mParked
+            && mParked->getNumParents() == 1)
+        {
+            mParked->getParent(0)->addChild(mInsert);
+            mParked->removeChild(mInsert);
+        }
+        mParked = nullptr;
+    }
+
+    void ObjectAnimation::dropGpuInstances()
+    {
+        if (mGpuChunk == nullptr)
+        {
+            unparkInsert();
+            return;
+        }
+        mCaptureScene->removeResident(*mGpuChunk);
+        if (mGpuReach != nullptr)
+            mCaptureScene->removeResident(*mGpuReach);
+        mGpuChunk = nullptr;
+        mGpuHidden = nullptr;
+        mGpuReach = nullptr;
+        mGpuReachHidden = nullptr;
+        for (const auto& [node, mask] : mHiddenNodes)
+            node->setNodeMask(mask);
+        mHiddenNodes.clear();
+        unparkInsert();
+    }
+
+    osg::Vec3f ObjectAnimation::runAnimation(float duration)
+    {
+        const osg::Vec3f movement = Animation::runAnimation(duration);
+        if (!mStates.empty())
+        {
+            const bool resident = mGpuChunk != nullptr;
+            dropGpuInstances();
+            if (resident)
+                registerGpuInstances();
+        }
+        else
+        {
+            buildGpuInstances();
+            updateWorldCaster();
+        }
+        return movement;
+    }
+
+    /// Turns and scales the object's cone.
+    void ObjectAnimation::placeFixture()
+    {
+        if (mFixture.mCosine > 1.f)
+            return;
+        const auto* transform = static_cast<const SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        mExtraLightSource->setFixture(osg::Vec4f(transform->getAttitude() * mFixture.mAxis, mFixture.mCosine),
+            osg::Vec2f(mFixture.mInner, mFixture.mRange) * transform->getScale().x());
+    }
+
+    void ObjectAnimation::updateGpuTransform()
+    {
+        placeFixture();
+        // Registered paths hold matrices from registration.
+        if (mParkedScene != nullptr)
+        {
+            unparkInsert();
+            parkParticles();
+        }
+        if (mGpuChunk == nullptr)
+            return;
+        const auto* transform = static_cast<const SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        const osg::Vec3f scale = transform->getScale();
+        if (std::abs(scale.x() - scale.y()) <= 1e-4f && std::abs(scale.x() - scale.z()) <= 1e-4f)
+        {
+            osg::Matrix base;
+            transform->computeLocalToWorldMatrix(base, nullptr);
+            osg::BoundingSphere bound = mObjectRoot->getBound();
+            bound.set(bound.center() * base, bound.radius() * scale.x());
+            const auto update = [&](osg::Node* chunk, const GpuTemplate* parts) {
+                if (chunk == nullptr)
+                    return true;
+                std::vector<GpuScene::Instance> instances;
+                mCaptureScene->appendInstances(*parts, base, scale.x(),
+                    osg::LOD::MinMaxPair(0.f, std::numeric_limits<float>::max()), true, instances);
+                for (GpuScene::Instance& instance : instances)
+                    instance.mBorn = mGpuBorn;
+                return mCaptureScene->updateChunk(*chunk, instances, bound);
+            };
+            if (update(mGpuChunk, mGpuHidden.get()) && update(mGpuReach, mGpuReachHidden.get()))
+                return;
+        }
+        dropGpuInstances();
+        mGpuRetry = true;
+        registerGpuInstances();
+    }
+
+    bool ObjectAnimation::setGpuBirth(float clock)
+    {
+        mGpuBorn = clock;
+        if (mGpuChunk == nullptr)
+            return false;
+        updateGpuTransform();
+        return mGpuChunk != nullptr;
+    }
+
+    // Update callbacks must not reparent nodes.
+    void ObjectAnimation::flushGpuRefresh()
+    {
+        if (!mGpuRefreshPending)
+            return;
+        mGpuRefreshPending = false;
+        refreshGpuInstances();
+    }
+
+    void ObjectAnimation::refreshGpuInstances()
+    {
+        dropGpuInstances();
+        mGpuRetry = true;
+        buildGpuInstances();
+        registerGpuInstances();
     }
 
     bool ObjectAnimation::canBeHarvested() const

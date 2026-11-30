@@ -119,7 +119,7 @@ void Launcher::MainDialog::createPages()
         return;
 
     mDataFilesPage = new DataFilesPage(mCfgMgr, mGameSettings, mLauncherSettings, this);
-    mGraphicsPage = new GraphicsPage(this);
+    mGraphicsPage = new GraphicsPage(mCfgMgr, this);
     mImportPage = new ImportPage(mCfgMgr, mGameSettings, mLauncherSettings, this);
     mSettingsPage = new SettingsPage(mCfgMgr, mGameSettings, this);
 

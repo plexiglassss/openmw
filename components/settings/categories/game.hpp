@@ -54,6 +54,8 @@ namespace Settings
         SettingValue<bool> mNormaliseRaceSpeed{ mIndex, "Game", "normalise race speed" };
         SettingValue<float> mProjectilesEnchantMultiplier{ mIndex, "Game", "projectiles enchant multiplier",
             makeClampSanitizerFloat(0, 1) };
+        SettingValue<float> mMagicProjectileLightRadius{ mIndex, "Game", "magic projectile light radius",
+            makeClampSanitizerFloat(1, 4096) };
         SettingValue<bool> mUncappedDamageFatigue{ mIndex, "Game", "uncapped damage fatigue" };
         SettingValue<bool> mTurnToMovementDirection{ mIndex, "Game", "turn to movement direction" };
         SettingValue<bool> mSmoothMovement{ mIndex, "Game", "smooth movement" };

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <cstdint>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -17,6 +18,25 @@ namespace VFS
 {
     class Archive;
     class RecursiveDirectoryRange;
+    class Manager;
+
+    class FileDependencies
+    {
+    public:
+        explicit FileDependencies(const Manager& manager);
+        ~FileDependencies();
+        FileDependencies(const FileDependencies&) = delete;
+        FileDependencies& operator=(const FileDependencies&) = delete;
+
+        std::set<Path::Normalized> mPaths;
+        bool mComplete = true;
+
+    private:
+        friend class Manager;
+        static thread_local FileDependencies* sCurrent;
+        const Manager& mManager;
+        FileDependencies* mPrevious;
+    };
 
     /// @brief The main class responsible for loading files from a virtual file system.
     /// @par Various archive types (e.g. directories on the filesystem, or compressed archives)
@@ -72,6 +92,12 @@ namespace VFS
         std::vector<std::string> getPathsInDirectory(std::string_view name) const;
 
         std::filesystem::file_time_type getLastModified(VFS::Path::NormalizedView name) const;
+
+        const std::filesystem::path& getSourcePath(VFS::Path::NormalizedView name) const;
+
+        void recordDependency(std::string_view name) const;
+        void discardDependencies() const;
+
         // Equivalent to std::filesystem::path::stem. The result isn't normalized.
         std::string getStem(VFS::Path::NormalizedView name) const;
 

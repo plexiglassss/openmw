@@ -26,6 +26,8 @@
 #include <osgUtil/IntersectionVisitor>
 #include <osgUtil/LineSegmentIntersector>
 
+#include <exception>
+#include <functional>
 #include <limits>
 #include <optional>
 
@@ -333,9 +335,13 @@ namespace Terrain
         , mDebugTerrainChunks(debugChunks)
     {
         mChunkManager->setCompositeMapSize(compMapResolution);
-        mChunkManager->setCompositeMapLevel(
-            ESM::isEsm4Ext(worldspace) ? compMapLevel * 2 /*because cells are twice smaller*/ : compMapLevel);
+        const float compositeLevel
+            = ESM::isEsm4Ext(worldspace) ? compMapLevel * 2 /*because cells are twice smaller*/ : compMapLevel;
+        mChunkManager->setCompositeMapLevel(compositeLevel);
+        mChunkManager->setDetailFade(compositeDetailFade(compositeLevel, ESM::getCellSize(worldspace), lodFactor));
         mChunkManager->setMaxCompositeGeometrySize(maxCompGeometrySize);
+        mChunkManager->setLodFactor(lodFactor);
+        mChunkManager->setVertexLodMod(vertexLodMod);
         mChunkManagers.push_back(mChunkManager.get());
 
         if (mDebugTerrainChunks)
@@ -469,6 +475,9 @@ namespace Terrain
             if (!abort || !abort->load(std::memory_order_relaxed))
             {
                 entry.mRenderingNode = pat;
+                entry.mPending = false;
+                for (unsigned int i = 0; i < pat->getNumChildren(); ++i)
+                    entry.mPending = entry.mPending || dynamic_cast<PendingChunk*>(pat->getChild(i)) != nullptr;
                 entry.mRenderingComplete = true;
                 entry.mRenderingReadyForCamera = asynchronous || request.mActiveGrid;
                 entry.mRenderingSeparateScenery = separateScenery && !request.mActiveGrid;
@@ -560,6 +569,16 @@ namespace Terrain
             return stateSet;
         }
 
+        bool chunkReady(osg::Node& node, osg::NodeVisitor& nv)
+        {
+            osg::Group& group = *node.asGroup();
+            for (unsigned int i = 0; i < group.getNumChildren(); ++i)
+                if (auto* pending = dynamic_cast<PendingChunk*>(group.getChild(i)))
+                    if (!pending->ready(nv))
+                        return false;
+            return true;
+        }
+
         void updateWaterCullingView(
             HeightCullCallback* callback, ViewData* vd, osgUtil::CullVisitor* cv, float cellworldsize, bool outofworld)
         {
@@ -584,7 +603,7 @@ namespace Terrain
                     lowZ = -std::numeric_limits<float>::max();
                     break;
                 }
-                const auto* terrain = dynamic_cast<const TerrainDrawable*>(entry.mRenderingNode->asGroup()->getChild(0));
+                const auto* terrain = findTerrainDrawable(entry.mRenderingNode->asGroup()->getChild(0));
                 if (!terrain)
                 {
                     lowZ = -std::numeric_limits<float>::max();
@@ -690,6 +709,7 @@ namespace Terrain
                         // is not an async GL receipt, and missing required tiles
                         // are never withheld to satisfy an attachment quota.
                         entry.mRenderingNode = std::move(prepared);
+                        entry.mPending = entry.mRenderingNode && !chunkReady(*entry.mRenderingNode, nv);
                         entry.mRenderingComplete = true;
                         entry.mRenderingReadyForCamera = isCullVisitor;
                         entry.mRenderingSeparateScenery = separateScenery && !request.mActiveGrid;
@@ -715,6 +735,12 @@ namespace Terrain
                             asynchronous, referenceTime, separateScenery);
                 }
             }
+            if (isCullVisitor)
+            {
+                if (entry.mPending && entry.mRenderingNode)
+                    entry.mPending = !chunkReady(*entry.mRenderingNode, nv);
+            }
+            else
             {
                 Diagnostics::Loading::Timer traverse(Diagnostics::Loading::Stage::CullTraverse);
                 std::optional<Diagnostics::Scope> traverseTiming;
@@ -744,6 +770,16 @@ namespace Terrain
             // Do not keep a second entire standby view alive indefinitely.
             if (standby && incoming)
                 mPreloadedScenery.compare_exchange_strong(incoming, nullptr);
+        }
+        if (isCullVisitor)
+        {
+            Diagnostics::Loading::Timer traverse(Diagnostics::Loading::Stage::CullTraverse);
+            thread_local std::vector<osg::Node*> drawn;
+            drawn.clear();
+            vd->selectDrawn(drawn);
+            for (osg::Node* node : drawn)
+                if (node)
+                    node->accept(nv);
         }
 
         if (asynchronous && mBatchChunkManager)

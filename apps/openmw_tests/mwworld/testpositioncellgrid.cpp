@@ -12,6 +12,39 @@ namespace MWWorld
         const osg::Vec4i grid(-1, -1, 2, 2);
         const osg::Vec3f player(100.f, 200.f, 300.f);
 
+        TEST(TerrainPreloadTest, KeepsTheDrawnGridAheadOfTheNext)
+        {
+            const osg::Vec4i next(0, -1, 3, 2);
+            std::vector<PositionCellGrid> positions
+                = terrainPreloadPositions(player, player, player, false, next, ESM::Cell::sDefaultWorldspaceId);
+            keepDrawnGrid(positions, grid);
+            ASSERT_EQ(positions.size(), 2u);
+            EXPECT_EQ(positions[0].mPosition, player);
+            EXPECT_EQ(positions[0].mCellBounds, grid);
+            EXPECT_EQ(positions[1].mCellBounds, next);
+
+            std::vector<PositionCellGrid> same
+                = terrainPreloadPositions(player, player, player, false, grid, ESM::Cell::sDefaultWorldspaceId);
+            keepDrawnGrid(same, grid);
+            ASSERT_EQ(same.size(), 1u);
+            EXPECT_EQ(same[0].mCellBounds, grid);
+        }
+
+        TEST(TerrainPreloadTest, KeepsARunningPreloadThatSharesAGrid)
+        {
+            const osg::Vec4i next(0, -1, 3, 2);
+            const osg::Vec4i far(10, 10, 13, 13);
+            const std::vector<PositionCellGrid> drawn{ { player, grid } };
+            const std::vector<PositionCellGrid> both{ { player, grid }, { player, next } };
+            const std::vector<PositionCellGrid> moved{ { player, next } };
+            const std::vector<PositionCellGrid> teleported{ { player, far } };
+            EXPECT_TRUE(keepsRunningPreload(drawn, both));
+            EXPECT_TRUE(keepsRunningPreload(both, drawn));
+            EXPECT_TRUE(keepsRunningPreload(both, moved));
+            EXPECT_FALSE(keepsRunningPreload(drawn, moved));
+            EXPECT_FALSE(keepsRunningPreload(both, teleported));
+        }
+
         TEST(TerrainPreloadTest, KeepsNearbyCamera)
         {
             const osg::Vec3f camera = player + osg::Vec3f(0.f, 1.f - terrainPreloadMergeDistance, 0.f);

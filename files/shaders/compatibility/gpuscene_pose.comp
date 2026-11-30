@@ -1,0 +1,102 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+struct PoseMatrix
+{
+    vec4 col0;
+    vec4 col1;
+    vec4 col2;
+};
+
+layout(std430, binding = 21) restrict writeonly buffer PoseBuffer
+{
+    PoseMatrix poses[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer TaskBuffer
+{
+    uvec4 tasks[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer MatrixBuffer
+{
+    PoseMatrix matrices[];
+};
+
+struct RigRecord
+{
+    uint firstBone;
+    uint boneCount;
+    uint pad0;
+    uint pad1;
+    PoseMatrix transform;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer RigBuffer
+{
+    RigRecord rigs[];
+};
+
+struct BoneRecord
+{
+    PoseMatrix inverseBind;
+    uint skeleton;
+    uint pad0;
+    uint pad1;
+    uint pad2;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer BoneBuffer
+{
+    BoneRecord bones[];
+};
+
+layout(push_constant) uniform PoseParams
+{
+    TaskBuffer tasks;
+    MatrixBuffer source;
+    RigBuffer rigs;
+    BoneBuffer bones;
+    uint taskBase;
+};
+
+// Row-vector product: a first, then b.
+PoseMatrix compose(PoseMatrix a, PoseMatrix b)
+{
+    PoseMatrix result;
+    result.col0 = a.col0 * b.col0.x + a.col1 * b.col0.y + a.col2 * b.col0.z + vec4(0.0, 0.0, 0.0, b.col0.w);
+    result.col1 = a.col0 * b.col1.x + a.col1 * b.col1.y + a.col2 * b.col1.z + vec4(0.0, 0.0, 0.0, b.col1.w);
+    result.col2 = a.col0 * b.col2.x + a.col1 * b.col2.y + a.col2 * b.col2.z + vec4(0.0, 0.0, 0.0, b.col2.w);
+    return result;
+}
+
+void main()
+{
+    uvec4 task = tasks.tasks[taskBase + gl_WorkGroupID.y];
+    uint count = task.x & 0xffffffu;
+    uint entry = gl_GlobalInvocationID.x;
+    if ((task.x & 0x1000000u) != 0u)
+    {
+        if (entry < count)
+            poses[task.y + entry] = source.matrices[task.z + entry];
+        return;
+    }
+    if (entry > count)
+        return;
+    RigRecord rig = rigs.rigs[task.z];
+    if (entry == 0u)
+    {
+        poses[task.y] = rig.transform;
+        return;
+    }
+    BoneRecord bone = bones.bones[rig.firstBone + entry - 1u];
+    if (bone.skeleton == 0xffffffffu)
+    {
+        poses[task.y + entry] = PoseMatrix(vec4(0.0), vec4(0.0), vec4(0.0));
+        return;
+    }
+    poses[task.y + entry] = compose(bone.inverseBind, source.matrices[task.w + bone.skeleton]);
+}

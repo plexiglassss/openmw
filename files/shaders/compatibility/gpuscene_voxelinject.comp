@@ -1,0 +1,677 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+
+// One group per light and 256 of its cube's samples.
+layout(local_size_x = 256) in;
+
+#include "lib/core/passinputs.glsl"
+#include "lib/core/scene.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/bindings.glsl"
+#include "lib/light/util.glsl"
+#include "lib/light/cubeface.glsl"
+#include "lib/light/voxelgrid.glsl"
+#include "lib/light/sun.glsl"
+#include "lib/light/gialbedo.glsl"
+#include "lib/particle/state.glsl"
+
+#if @localShadows && @localWorldShadows
+#include "lib/light/lightmasks.glsl"
+// Stored depth of every mapped light's cube.
+layout(set = 0, binding = 32) uniform sampler2DArray worldShadowDepth;
+// Finer cubes of moving lights.
+layout(set = 0, binding = 50) uniform sampler2DArray worldFineDepth;
+layout(std430, set = 0, binding = 54) restrict buffer VoxelOccupancy
+{
+    uint voxelOccupancy[];
+};
+layout(std430, set = 0, binding = 55) restrict buffer VoxelLight
+{
+    uint voxelLight[];
+};
+layout(std430, set = 0, binding = 60) restrict readonly buffer GiAlbedo
+{
+    uint giAlbedo[];
+};
+
+// The layer word's bit naming the fine atlas.
+const uint sWorldFineLayer = 0x80000000u;
+// Coarse atlas layers at most: every record, a step.
+const uint sWorldCoarseLayers = (sWorldRecords + 1u) * 6u;
+// Half a face's tangent, guard band included.
+const float sWorldTan = @localWorldFaceTan;
+
+// A glowing patch: centre, half extents, normal; w holds flux.
+struct GlowPatch
+{
+    vec4 centre;
+    vec4 across;
+    vec4 along;
+    vec4 normal;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer GlowBuffer
+{
+    GlowPatch patches[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer StateBuffer
+{
+    ParticleState states[];
+};
+
+// A glowing particle system: its states and transform.
+struct EmitterTask
+{
+    StateBuffer states;
+    uint capacity;
+    uint firstGroup;
+    vec4 world[3];
+    /// Colour where drawn; w turns size into lit half extent.
+    vec4 glow;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer TaskBuffer
+{
+    EmitterTask tasks[];
+};
+
+// Groups, then the count, then the particles' points.
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict buffer PointBuffer
+{
+    uvec4 head;
+    GlowPatch points[];
+};
+
+// Sun rays reuse the point address while gliding.
+layout(buffer_reference, std430, buffer_reference_align = 16) restrict readonly buffer GlideBuffer
+{
+    /// View space to the replaced map's texels and depth.
+    mat4 oldSpace;
+    /// Toward its sun; w is the new map's share.
+    vec4 oldToward;
+    /// The eye on its lattice, in near rays.
+    vec4 oldEye;
+};
+
+layout(push_constant) uniform VoxelParams
+{
+    /// Nonzero: zero the voxels the samples land in.
+    uint clearing;
+    /// Sun rays one near, two far; glow from three.
+    uint sunRays;
+    /// Emitter tasks, and the levels their points reach.
+    uint taskCount;
+    uint levels;
+    /// View space to the map's texels and stored depth.
+    mat4 sunSpace;
+    /// Toward the map's sun, in world space.
+    vec3 sunToward;
+    /// The eye on the map's ray lattice, in near rays.
+    float eyeRayX;
+    /// The colour cells' half drawn with the map.
+    uint albedoHalf;
+    /// The eye's second lattice coordinate.
+    float eyeRayY;
+    /// Glowing patches, one group each.
+    GlowBuffer glow;
+    TaskBuffer tasks;
+    PointBuffer points;
+};
+
+// The GI sun map's raw depth, fixed to the world.
+layout(set = 2, binding = OSG_PASS_SHADOW0) uniform sampler2D sunDepth;
+// The map it replaced, while rays glide off it.
+layout(set = 2, binding = OSG_PASS_SHADOW1) uniform sampler2D oldSunDepth;
+// Sunlight bounces at two thirds of the point lights' gain.
+const float sSunGain = 2.0 / 3.0;
+// World units between sun rays, fixed to the world.
+const float sSunSpacing = 16.0;
+// Sun rays a group traces: rows of 32, eight rows.
+const uint sSunRows = 8u;
+// Rays per lattice side; GpuScene dispatches this many.
+const int sSunLattice = 352;
+// A depth step this far along a ray splits surfaces.
+const float sSunStep = 48.0;
+
+// Samples per face side.
+const uint sSampleSide = 32u;
+// A sample's width in face tangent.
+const float sSampleSpan = 2.0 * sWorldTan / float(sSampleSide);
+// Surfaces return a third of the light, in their hue.
+const float sAlbedo = 0.35;
+
+// The group's voxels and sums, so a run adds once.
+shared uint runVoxel[256];
+shared uint runWords[256u * sVoxelWords];
+// No voxel: outside, beyond reach, or no surface.
+const uint sNoVoxel = 0xffffffffu;
+
+// This light's cube, set once in main.
+vec3 cubeOrigin;
+float cubeScale;
+float cubeBias;
+uint cubeLayer;
+bool cubeFine;
+ivec2 cubeSize;
+
+#include "lib/light/facedirection.glsl"
+
+/// The texel a sample's ray reads.
+ivec3 texelAt(uint face, ivec2 spot, out vec3 ray, out float major)
+{
+    ray = faceDirection(face, (vec2(spot) + 0.5) * sSampleSpan - sWorldTan);
+    vec2 minor;
+    // Past a face's edge, the next face answers.
+    uint at = worldFaceOf(ray, major, minor);
+    vec2 coord = worldFaceCoord(minor, major, sWorldTan);
+    return ivec3(clamp(ivec2(coord * vec2(cubeSize)), ivec2(0), cubeSize - 1), cubeLayer + at);
+}
+
+/// Where a sample's ray meets the cube's surface.
+vec3 surfaceAt(uint face, ivec2 spot)
+{
+    vec3 ray;
+    float major;
+    ivec3 texel = texelAt(face, spot, ray, major);
+    float stored = cubeFine ? texelFetch(worldFineDepth, texel, 0).r : texelFetch(worldShadowDepth, texel, 0).r;
+    // Stored depth: scale less bias over the axis distance.
+    return cubeOrigin + ray / major * (cubeBias / max(cubeScale - stored, 1e-6));
+}
+
+/// The step to the nearer neighbour, sparing silhouettes.
+vec3 surfaceStep(uint face, ivec2 spot, ivec2 step, vec3 centre)
+{
+    vec3 back = surfaceAt(face, spot - step);
+    vec3 ahead = surfaceAt(face, spot + step);
+    float here = distance(centre, cubeOrigin);
+    return abs(distance(back, cubeOrigin) - here) < abs(distance(ahead, cubeOrigin) - here) ? centre - back
+                                                                                           : ahead - centre;
+}
+
+/// The hue a sample's surface left in its cell.
+vec3 cubeHue(uint face, ivec2 spot)
+{
+    vec3 ray;
+    float major;
+    ivec3 texel = texelAt(face, spot, ray, major);
+    // Fine faces follow the largest coarse atlas's.
+    uint slot = uint(texel.z) + (cubeFine ? sWorldCoarseLayers : 0u);
+    if (slot >= sAlbedoFaceSlots)
+        return vec3(1.0);
+    int stride = max(cubeSize.x / int(sAlbedoFaceSide), 1);
+    uvec2 cell = uvec2(min(texel.xy / stride, ivec2(sAlbedoFaceSide - 1u)));
+    return albedoHue(giAlbedo[sAlbedoFaces + slot * sAlbedoFaceCells + cell.y * sAlbedoFaceSide + cell.x]);
+}
+
+/// A row's run in one voxel adds once, marking its bit field.
+void addRun(uint slot, uint id, uint bits)
+{
+    if (id == sNoVoxel || (slot % sSampleSide != 0u && runVoxel[slot - 1u] == id))
+        return;
+    uint first = id * sVoxelWords;
+    // Each voxel a sample may fill starts empty.
+    if (clearing != 0u)
+    {
+        for (uint part = 0u; part < sVoxelWords; ++part)
+            voxelLight[first + part] = 0u;
+        return;
+    }
+    uint sums[sVoxelWords];
+    for (uint part = 0u; part < sVoxelWords; ++part)
+        sums[part] = runWords[slot * sVoxelWords + part];
+    for (uint next = slot + 1u; next % sSampleSide != 0u && runVoxel[next] == id; ++next)
+    {
+        for (uint part = 0u; part < sVoxelWords; ++part)
+            sums[part] += runWords[next * sVoxelWords + part];
+    }
+    atomicOr(voxelOccupancy[bits + (id >> 5u)], 1u << (id & 31u));
+    for (uint part = 0u; part < sVoxelWords; ++part)
+        atomicAdd(voxelLight[first + part], sums[part]);
+}
+
+// Each map's ray hits, from the eye, and whether they hit.
+shared vec3 sunHit[2][256];
+shared bool sunMet[2][256];
+// The replaced map's space, set once in sunInject.
+mat4 oldSpace;
+
+/// Stored depth, bilinear unless the texels span a step.
+float sunDepthAt(sampler2D map, vec2 uv, float stepDepth)
+{
+    ivec2 size = textureSize(map, 0);
+    vec2 texel = uv * vec2(size) - 0.5;
+    ivec2 base = ivec2(floor(texel));
+    vec2 part = texel - vec2(base);
+    vec4 quad;
+    for (int corner = 0; corner < 4; ++corner)
+        quad[corner] = texelFetch(map, clamp(base + ivec2(corner & 1, corner >> 1), ivec2(0), size - 1), 0).r;
+    float low = min(min(quad.x, quad.y), min(quad.z, quad.w));
+    float high = max(max(quad.x, quad.y), max(quad.z, quad.w));
+    // Across a silhouette the nearest texel keeps one surface.
+    if (high - low > stepDepth)
+        return quad[(part.x < 0.5 ? 0 : 1) + (part.y < 0.5 ? 0 : 2)];
+    return mix(mix(quad.x, quad.y, part.x), mix(quad.z, quad.w, part.x), part.y);
+}
+
+/// Where a ray meets the sunlit surface, along the ray.
+bool sunSurface(sampler2D map, mat4 space, vec3 from, vec3 toSun, out float along, out vec2 uv)
+{
+    along = 0.0;
+    vec4 start = space * vec4(from, 1.0);
+    vec4 ahead = space * vec4(toSun, 0.0);
+    uv = start.xy / start.w;
+    if (any(lessThan(uv, vec2(0.0))) || any(greaterThan(uv, vec2(1.0))))
+        return false;
+    float stored = sunDepthAt(map, uv, abs(ahead.z / start.w) * sSunStep);
+    // A cleared texel holds no caster.
+    if (stored <= 0.00002 || stored >= 0.9999)
+        return false;
+    // Depth along the ray is projective: solve for it.
+    float slope = ahead.z - stored * ahead.w;
+    if (abs(slope) < 1e-12)
+        return false;
+    along = (stored * start.w - start.z) / slope;
+    return true;
+}
+
+/// The nearer neighbour's step, sparing silhouettes.
+vec3 sunStep(vec3 here, vec3 back, vec3 ahead, bool useBack, bool useAhead)
+{
+    if (useBack && useAhead)
+        return distance(back, here) < distance(ahead, here) ? here - back : ahead - here;
+    if (useBack)
+        return here - back;
+    if (useAhead)
+        return ahead - here;
+    return vec3(0.0);
+}
+
+/// A map's lattice axes: right, up, toward the sun.
+mat3 sunFrame(vec3 toward)
+{
+    vec3 toSun = normalize(toward);
+    vec3 right = normalize(cross(toSun, abs(toSun.z) < 0.99 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    return mat3(right, cross(right, toSun), toSun);
+}
+
+/// Where a lattice ray meets a sunlit surface.
+bool sunRayHit(uint map, ivec2 ray, vec2 eyeAt, float spacing, mat3 frame, vec2 cover, vec3 fromGrid, float size,
+    out vec3 rel, out vec2 uv)
+{
+    vec2 offset = (vec2(ray) - eyeAt) * spacing;
+    rel = frame[0] * offset.x + frame[1] * offset.y;
+    float along = 0.0;
+    uv = vec2(0.0);
+    vec3 from = mat3(osg_ViewMatrix) * rel;
+    vec3 toward = mat3(osg_ViewMatrix) * frame[2];
+    // Map one is the replaced map.
+    bool met = all(lessThanEqual(abs(offset), cover))
+        && (map == 0u ? sunSurface(sunDepth, sunSpace, from, toward, along, uv)
+                      : sunSurface(oldSunDepth, oldSpace, from, toward, along, uv));
+    rel += frame[2] * along;
+    return met && voxelInside(ivec3(floor((rel + fromGrid) / size)));
+}
+
+/// A ray's surface normal from its lattice neighbours.
+vec3 sunNormal(
+    uint map, uint slot, ivec2 ray, vec2 eyeAt, float spacing, mat3 frame, vec2 cover, vec3 fromGrid, float size)
+{
+    ivec2 at = ivec2(slot % sSampleSide, slot / sSampleSide);
+    vec3 here = sunHit[map][slot];
+    // Neighbours past the group's edge are traced here.
+    vec3 beside[4];
+    bool besideMet[4];
+    for (int side = 0; side < 4; ++side)
+    {
+        ivec2 toward = ivec2(side < 2 ? side * 2 - 1 : 0, side < 2 ? 0 : side * 2 - 5);
+        ivec2 other = at + toward;
+        if (all(greaterThanEqual(other, ivec2(0))) && all(lessThan(other, ivec2(sSampleSide, sSunRows))))
+        {
+            uint index = uint(other.y) * sSampleSide + uint(other.x);
+            beside[side] = sunHit[map][index];
+            besideMet[side] = sunMet[map][index];
+        }
+        else
+        {
+            vec2 unused;
+            besideMet[side]
+                = sunRayHit(map, ray + toward, eyeAt, spacing, frame, cover, fromGrid, size, beside[side], unused);
+        }
+    }
+    vec3 normal = cross(sunStep(here, beside[0], beside[1], besideMet[0], besideMet[1]),
+        sunStep(here, beside[2], beside[3], besideMet[2], besideMet[3]));
+    float length2 = dot(normal, normal);
+    // Without neighbours the surface faces the sun.
+    normal = length2 > 1e-12 ? normal * inversesqrt(length2) : frame[2];
+    return dot(normal, frame[2]) < 0.0 ? -normal : normal;
+}
+
+/// The hue a map's ray reads in that map's cells.
+vec3 sunHue(uint cells, vec2 uv)
+{
+    uvec2 cell = uvec2(clamp(ivec2(uv * float(sAlbedoSunSide)), ivec2(0), ivec2(sAlbedoSunSide - 1u)));
+    return albedoHue(giAlbedo[cells * sAlbedoSunHalf + cell.y * sAlbedoSunSide + cell.x]);
+}
+
+/// World-fixed sun rays add their sunlit surfaces.
+void sunInject()
+{
+    uint slot = gl_LocalInvocationID.x;
+    vec3 eye = osg_ViewMatrixInverse[3].xyz;
+    // Far rays stand apart as far as its voxels.
+    int level = int(sunRays) - 1;
+    float size = voxelSizeOf(level);
+    float spacing = sSunSpacing * size / sVoxelSize;
+    float edge = float(sVoxelSide / 2) * size;
+    vec3 fromGrid = eye - voxelOriginOf(level);
+    // A task count marks a glide off the replaced map.
+    uint maps = taskCount != 0u ? 2u : 1u;
+    float share = 1.0;
+    mat3 frame[2];
+    vec2 eyeAt[2];
+    ivec2 ray[2];
+    vec2 cover[2];
+    vec3 rel[2];
+    vec2 uv[2];
+    bool met[2] = bool[2](false, false);
+    // The eye on each map's lattice, fixed between redraws.
+    frame[0] = sunFrame(sunToward);
+    eyeAt[0] = vec2(eyeRayX, eyeRayY) * (sSunSpacing / spacing);
+    ray[0] = ivec2(floor(eyeAt[0])) - sSunLattice / 2
+        + ivec2(gl_WorkGroupID.xy * uvec2(sSampleSide, sSunRows) + uvec2(slot % sSampleSide, slot / sSampleSide));
+    if (maps == 2u)
+    {
+        GlideBuffer glide = GlideBuffer(uvec2(points));
+        oldSpace = glide.oldSpace;
+        share = glide.oldToward.w;
+        frame[1] = sunFrame(glide.oldToward.xyz);
+        eyeAt[1] = glide.oldEye.xy * (sSunSpacing / spacing);
+        // Anchors move by whole far rays.
+        float whole = voxelSizeOf(1) / size;
+        ray[1] = ray[0] + ivec2(round((eyeAt[1] - eyeAt[0]) / whole) * whole);
+    }
+    for (uint map = 0u; map < maps; ++map)
+    {
+        // Rays past the grid's shadow on the lattice leave.
+        cover[map] = edge * vec2(dot(abs(frame[map][0]), vec3(1.0)), dot(abs(frame[map][1]), vec3(1.0)));
+        met[map] = sunRayHit(
+            map, ray[map], eyeAt[map], spacing, frame[map], cover[map], fromGrid, size, rel[map], uv[map]);
+        sunHit[map][slot] = rel[map];
+        sunMet[map][slot] = met[map];
+    }
+    barrier();
+    // Both maps add their light, weighted by the glide.
+    for (uint map = 0u; map < maps; ++map)
+    {
+        float weight = maps == 1u ? 1.0 : (map == 0u ? share : 1.0 - share);
+        ivec3 voxel = ivec3(floor((rel[map] + fromGrid) / size));
+        uint id = met[map] ? uint(voxelIndexOf(voxel, level)) : sNoVoxel;
+        if (id != sNoVoxel && clearing == 0u)
+        {
+            vec3 normal
+                = sunNormal(map, slot, ray[map], eyeAt[map], spacing, frame[map], cover[map], fromGrid, size);
+            vec3 hue = sunHue(map == 0u ? albedoHalf : 1u - albedoHalf, uv[map]);
+            // A ray carries the light crossing its lattice square.
+            float hidden = clamp(weather.sunSoft.z, 0.0, 1.0);
+            vec3 flux = max(sun.diffuse.xyz, vec3(0.0)) * hue
+                * (sAlbedo * spacing * spacing * sSunGain * (1.0 - hidden) * weight);
+            uvec3 held = uvec3(flux * sVoxelLightScale + 0.5);
+#if @indirectOcclusion
+            // A trace of light keeps the surface's place.
+            held = max(held, uvec3(1u));
+#endif
+            vec3 inside = (rel[map] + fromGrid) / size - vec3(voxel);
+            uvec3 place = uvec3(inside * (sVoxelPlaceScale * float(held.r + held.g + held.b)));
+            uvec3 facing = uvec3(ivec3(normal * (sVoxelNormalScale * weight)));
+            uint words = slot * sVoxelWords;
+            runWords[words] = held.r;
+            runWords[words + 1u] = held.g;
+            runWords[words + 2u] = held.b;
+            runWords[words + 3u] = facing.x;
+            runWords[words + 4u] = facing.y;
+            runWords[words + 5u] = facing.z;
+            runWords[words + 6u] = place.x;
+            runWords[words + 7u] = place.y;
+            runWords[words + 8u] = place.z;
+            if (held.r + held.g + held.b == 0u)
+                id = sNoVoxel;
+        }
+        runVoxel[slot] = id;
+        barrier();
+        // Gliding rays mark their own map's bits.
+        addRun(slot, id, maps == 1u ? 0u : sGlideBits + (map == 0u ? sVoxelGlowBits : 0u));
+        barrier();
+    }
+    if (maps == 2u && clearing == 0u && level == 0 && all(equal(gl_WorkGroupID.xy, uvec2(0u))) && slot == 0u)
+        voxelOccupancy[sGlideShareWord] = floatBitsToUint(1.0 + share);
+}
+
+// The first glowing patch mode; the level follows.
+const uint sGlowRays = 3u;
+// Glow returns at the point lights' gain.
+const float sGlowGain = 1.0;
+// Patch samples per side, half a voxel apart at most.
+const uint sGlowSide = 16u;
+const float sGlowStep = 0.5;
+
+/// A patch's samples spread its flux over its voxels.
+void glowInject(int level)
+{
+    GlowPatch emitter = glow.patches[gl_WorkGroupID.x];
+    float size = voxelSizeOf(level);
+    vec2 span = 2.0 * vec2(length(emitter.across.xyz), length(emitter.along.xyz));
+    uvec2 count = uvec2(clamp(ceil(span / (sGlowStep * size)), vec2(1.0), vec2(float(sGlowSide))));
+    uvec2 at = uvec2(gl_LocalInvocationID.x % sGlowSide, gl_LocalInvocationID.x / sGlowSide);
+    if (any(greaterThanEqual(at, count)))
+        return;
+    vec2 spot = (vec2(at) + 0.5) / vec2(count) * 2.0 - 1.0;
+    vec3 point = emitter.centre.xyz + emitter.across.xyz * spot.x + emitter.along.xyz * spot.y;
+    vec3 grid = voxelOriginOf(level);
+    ivec3 voxel = ivec3(floor((point - grid) / size));
+    if (!voxelInside(voxel))
+        return;
+    uint id = uint(voxelIndexOf(voxel, level));
+    uint first = id * sVoxelWords;
+    if (clearing != 0u)
+    {
+        for (uint part = 0u; part < sVoxelWords; ++part)
+            voxelLight[first + part] = 0u;
+        return;
+    }
+    vec3 flux = vec3(emitter.across.w, emitter.along.w, emitter.normal.w) * (sGlowGain / float(count.x * count.y));
+    uvec3 held = uvec3(flux * sVoxelLightScale + 0.5);
+    uint weight = held.r + held.g + held.b;
+    if (weight == 0u)
+        return;
+    vec3 inside = (point - grid) / size - vec3(voxel);
+    uvec3 place = uvec3(inside * (sVoxelPlaceScale * float(weight)));
+    uvec3 facing = uvec3(ivec3(emitter.normal.xyz * sVoxelNormalScale));
+    atomicOr(voxelOccupancy[id >> 5u], 1u << (id & 31u));
+    atomicAdd(voxelLight[first], held.r);
+    atomicAdd(voxelLight[first + 1u], held.g);
+    atomicAdd(voxelLight[first + 2u], held.b);
+    atomicAdd(voxelLight[first + 3u], facing.x);
+    atomicAdd(voxelLight[first + 4u], facing.y);
+    atomicAdd(voxelLight[first + 5u], facing.z);
+    atomicAdd(voxelLight[first + 6u], place.x);
+    atomicAdd(voxelLight[first + 7u], place.y);
+    atomicAdd(voxelLight[first + 8u], place.z);
+}
+
+// Particle points per mode: two levels, then the gather.
+const uint sGlowPoints = 5u;
+const uint sPointGather = 7u;
+// GpuScene sizes the point buffer for this many.
+const uint sPointRecords = 16384u;
+// Emitted luma a drawn particle needs.
+const float sPointLuma = 0.05;
+// Two lit sides spread over every way.
+const float sPointShare = 0.5;
+
+/// A particle point lights its voxel every way.
+void pointInject(int level)
+{
+    if (gl_GlobalInvocationID.x >= min(points.head.w, sPointRecords))
+        return;
+    GlowPatch point = points.points[gl_GlobalInvocationID.x];
+    ivec3 cell = ivec3(floor((point.centre.xyz - voxelOriginOf(level)) / voxelSizeOf(level)));
+    if (!voxelInside(cell))
+        return;
+    uint id = uint(voxelIndexOf(cell, level));
+    uint word = sVoxelGlowWords + id * 3u;
+    if (clearing != 0u)
+    {
+        voxelLight[word] = 0u;
+        voxelLight[word + 1u] = 0u;
+        voxelLight[word + 2u] = 0u;
+        return;
+    }
+    uvec3 flux = uvec3(vec3(point.across.w, point.along.w, point.normal.w) * sVoxelLightScale + 0.5);
+    atomicOr(voxelOccupancy[sVoxelGlowBits + (id >> 5u)], 1u << (id & 31u));
+    uint brick = uint(glowBrickOf(cell, level));
+    atomicOr(voxelOccupancy[sGlowBrickBits + (brick >> 5u)], 1u << (brick & 31u));
+    atomicAdd(voxelLight[word], flux.r);
+    atomicAdd(voxelLight[word + 1u], flux.g);
+    atomicAdd(voxelLight[word + 2u], flux.b);
+}
+
+/// Bright live particles near the eye become points.
+void gatherPoints()
+{
+    uint group = gl_WorkGroupID.x;
+    uint low = 0u;
+    uint high = taskCount - 1u;
+    while (low < high)
+    {
+        uint middle = (low + high + 1u) / 2u;
+        if (tasks.tasks[middle].firstGroup <= group)
+            low = middle;
+        else
+            high = middle - 1u;
+    }
+    if (gl_GlobalInvocationID.x == 0u)
+        points.head.yz = uvec2(1u);
+    uint slot = (group - tasks.tasks[low].firstGroup) * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+    if (slot >= tasks.tasks[low].capacity || tasks.tasks[low].states.states[slot].angleAlive.w <= 0.0)
+        return;
+    vec4 colour = tasks.tasks[low].states.states[slot].color;
+    vec2 sizeAlpha = tasks.tasks[low].states.states[slot].current.xy;
+    vec4 light = tasks.tasks[low].glow;
+    vec3 tint = light.rgb * colour.rgb * (colour.a * sizeAlpha.y);
+    vec4 local = vec4(tasks.tasks[low].states.states[slot].positionAge.xyz, 1.0);
+    vec3 point = vec3(dot(tasks.tasks[low].world[0], local), dot(tasks.tasks[low].world[1], local),
+        dot(tasks.tasks[low].world[2], local));
+    vec3 away = abs(point - osg_ViewMatrixInverse[3].xyz);
+    if (dot(tint, vec3(0.2126, 0.7152, 0.0722)) < sPointLuma
+        || max(max(away.x, away.y), away.z) >= float(sVoxelSide / 2) * voxelSizeOf(int(levels) - 1))
+        return;
+    float side = 2.0 * sizeAlpha.x * light.w;
+    vec3 flux = tint * (sPointShare * side * side);
+    uint index = atomicAdd(points.head.w, 1u);
+    if (index >= sPointRecords)
+        return;
+    // Every 256th point opens an inject group.
+    if (index % gl_WorkGroupSize.x == 0u)
+        atomicAdd(points.head.x, 1u);
+    points.points[index]
+        = GlowPatch(vec4(point, 0.0), vec4(vec3(0.0), flux.r), vec4(vec3(0.0), flux.g), vec4(vec3(0.0), flux.b));
+}
+
+void main()
+{
+    if (sunRays == sPointGather)
+    {
+        gatherPoints();
+        return;
+    }
+    if (sunRays >= sGlowPoints)
+    {
+        pointInject(int(sunRays - sGlowPoints));
+        return;
+    }
+    if (sunRays >= sGlowRays)
+    {
+        glowInject(int(sunRays - sGlowRays));
+        return;
+    }
+    if (sunRays != 0u)
+    {
+        sunInject();
+        return;
+    }
+    uint lightIndex = gl_WorkGroupID.x;
+    uint word = 1u + sFixtureLights * sFixtureWords + sWorldRecords * sWorldWords + lightIndex;
+    if (word >= uint(gpuLightMasks.length()) || lightIndex >= uint(pointLight.length()))
+        return;
+    uint record = (gpuLightMasks[word] >> uint(@localShadowSlots)) & 0x3fu;
+    if (record == 0u)
+        return;
+    PointLight light = pointLight[lightIndex];
+    // Negative lights return nothing.
+    if (dot(light.diffuse.xyz, vec3(1.0)) <= 0.0)
+        return;
+    uint base = 1u + sFixtureLights * sFixtureWords + (record - 1u) * sWorldWords;
+    cubeOrigin = vec3(uintBitsToFloat(gpuLightMasks[base]), uintBitsToFloat(gpuLightMasks[base + 1u]),
+        uintBitsToFloat(gpuLightMasks[base + 2u]));
+    cubeScale = uintBitsToFloat(gpuLightMasks[base + 3u]);
+    cubeBias = uintBitsToFloat(gpuLightMasks[base + 4u]);
+    uint layerWord = gpuLightMasks[base + 5u];
+    uint open = gpuLightMasks[base + 6u];
+    cubeFine = layerWord >= sWorldFineLayer;
+    cubeLayer = layerWord & ~sWorldFineLayer;
+    cubeSize = cubeFine ? textureSize(worldFineDepth, 0).xy : textureSize(worldShadowDepth, 0).xy;
+    uint perFace = sSampleSide * sSampleSide;
+    uint index = gl_WorkGroupID.y * gl_WorkGroupSize.x + gl_LocalInvocationID.x;
+    uint face = index / perFace;
+    if ((open & (1u << face)) != 0u)
+        return;
+    ivec2 spot = ivec2(index % perFace % sSampleSide, index % perFace / sSampleSide);
+    vec3 surface = surfaceAt(face, spot);
+    vec3 away = surface - cubeOrigin;
+    float dist = length(away);
+    vec3 grid = voxelOrigin();
+    ivec3 voxel = ivec3(floor((surface - grid) / sVoxelSize));
+    uint slot = gl_LocalInvocationID.x;
+    uint id = dist < light.radius && dist >= 1.0 && voxelInside(voxel) ? uint(voxelIndex(voxel)) : sNoVoxel;
+    if (id != sNoVoxel && clearing == 0u)
+    {
+        vec3 normal
+            = cross(surfaceStep(face, spot, ivec2(1, 0), surface), surfaceStep(face, spot, ivec2(0, 1), surface));
+        float length2 = dot(normal, normal);
+        if (length2 < 1e-12)
+            id = sNoVoxel;
+        // The lit side faces the light.
+        normal *= dot(normal, away) > 0.0 ? -inversesqrt(length2) : inversesqrt(length2);
+        // The sample's solid angle, as its share of a face.
+        vec2 ratio = (vec2(spot) + 0.5) * sSampleSpan - sWorldTan;
+        float squared = 1.0 + dot(ratio, ratio);
+        float solid = sSampleSpan * sSampleSpan / (squared * sqrt(squared));
+        vec3 flux = light.diffuse.xyz * cubeHue(face, spot)
+            * (sAlbedo * calcAttenuation(light, dist) * solid * dist * dist);
+        uvec3 held = uvec3(flux * sVoxelLightScale);
+        // The surface's place in its voxel, by the light it holds.
+        vec3 inside = (surface - grid) / sVoxelSize - vec3(voxel);
+        uvec3 place = uvec3(inside * (sVoxelPlaceScale * float(held.r + held.g + held.b)));
+        // Signed sums wrap as unsigned ones do.
+        uvec3 facing = uvec3(ivec3(normal * sVoxelNormalScale));
+        uint words = slot * sVoxelWords;
+        runWords[words] = held.r;
+        runWords[words + 1u] = held.g;
+        runWords[words + 2u] = held.b;
+        runWords[words + 3u] = facing.x;
+        runWords[words + 4u] = facing.y;
+        runWords[words + 5u] = facing.z;
+        runWords[words + 6u] = place.x;
+        runWords[words + 7u] = place.y;
+        runWords[words + 8u] = place.z;
+    }
+    runVoxel[slot] = id;
+    barrier();
+    addRun(slot, id, 0u);
+}
+#else
+void main() {}
+#endif

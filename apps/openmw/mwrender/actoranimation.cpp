@@ -16,6 +16,7 @@
 #include <components/sceneutil/lightcommon.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/lightutil.hpp>
+#include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/visitor.hpp>
 
 #include <components/misc/resourcehelpers.hpp>
@@ -36,6 +37,7 @@
 #include "../mwworld/ptr.hpp"
 
 #include "actorutil.hpp"
+#include "gpuscene.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
@@ -63,6 +65,7 @@ namespace MWRender
 
     ActorAnimation::~ActorAnimation()
     {
+        detachGpuRigs();
         removeFromSceneImpl();
     }
 
@@ -74,6 +77,7 @@ namespace MWRender
             return nullptr;
 
         osg::ref_ptr<osg::Node> instance = mResourceSystem->getSceneManager()->getInstance(model, parent);
+        markAttachedPart(*instance);
 
         const NodeMap& nodeMap = getNodeMap();
         NodeMap::const_iterator found = nodeMap.find(bonename);
@@ -83,6 +87,8 @@ namespace MWRender
         if (glowColor != nullptr)
             mGlowUpdater = SceneUtil::addEnchantedGlow(instance, mResourceSystem, *glowColor);
 
+        // New parts un-hide their holster bones.
+        pruneBareBones();
         return std::make_unique<PartHolder>(instance, model);
     }
 
@@ -95,14 +101,19 @@ namespace MWRender
         auto found = nodeMap.find(bonename);
         if (found == nodeMap.end())
             throw std::runtime_error("Can't find attachment node " + std::string{ bonename });
+        osg::ref_ptr<osg::Node> attached;
         if (isLight)
         {
             osg::Quat rotation(osg::DegreesToRadians(-90.f), osg::Vec3f(1, 0, 0));
-            return SceneUtil::attach(
+            attached = SceneUtil::attach(
                 templateNode, mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager(), &rotation);
         }
-        return SceneUtil::attach(
-            std::move(templateNode), mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager());
+        else
+            attached = SceneUtil::attach(
+                templateNode, mObjectRoot, bonefilter, found->second, mResourceSystem->getSceneManager());
+        markAttachedPart(*attached);
+        pruneBareBones();
+        return attached;
     }
 
     VFS::Path::Normalized ActorAnimation::getShieldMesh(const MWWorld::ConstPtr& shield, bool female) const
@@ -244,6 +255,7 @@ namespace MWRender
         if (shieldNode && !shieldNode->getNumChildren())
         {
             osg::ref_ptr<osg::Node> fallbackNode = mResourceSystem->getSceneManager()->getInstance(mesh, shieldNode);
+            markAttachedPart(*fallbackNode);
             if (isEnchanted)
                 SceneUtil::addEnchantedGlow(shieldNode, mResourceSystem, glowColor);
         }
@@ -394,6 +406,7 @@ namespace MWRender
             {
                 osg::ref_ptr<osg::Node> fallbackNode
                     = mResourceSystem->getSceneManager()->getInstance(mesh, weaponNode);
+                markAttachedPart(*fallbackNode);
 
                 if (weaponClass == ESM::WeaponType::Ranged)
                     resetControllers(fallbackNode);
@@ -482,6 +495,7 @@ namespace MWRender
         {
             osg::ref_ptr<osg::Group> arrowNode = ammoNode->getChild(i)->asGroup();
             osg::ref_ptr<osg::Node> arrow = mResourceSystem->getSceneManager()->getInstance(model, arrowNode);
+            markAttachedPart(*arrow);
             if (!ammo->getClass().getEnchantment(*ammo).empty())
                 mGlowUpdater = SceneUtil::addEnchantedGlow(std::move(arrow), mResourceSystem, glowColor);
         }
@@ -593,8 +607,52 @@ namespace MWRender
 
     void ActorAnimation::removeFromScene()
     {
+        detachGpuRigs();
+        // The unref thread may destroy it after the scene.
+        mCaptureScene = nullptr;
         removeFromSceneImpl();
         Animation::removeFromScene();
+    }
+
+    void ActorAnimation::markAttachedPart(osg::Node& part)
+    {
+        if (mObjectRoot != nullptr)
+            SceneUtil::markAttachedPart(part, *mObjectRoot, Mask_ParticleSystem);
+    }
+
+    void ActorAnimation::refreshGpuInstances()
+    {
+        // Parts changed: mark their particle-only branches.
+        if (mObjectRoot != nullptr)
+            SceneUtil::maskParticleBranches(*mObjectRoot, Mask_ParticleSystem);
+        auto* actor = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        if (mCaptureScene == nullptr || actor == nullptr)
+        {
+            Animation::refreshGpuInstances();
+            return;
+        }
+
+        mCaptureScene->removeActor(*actor);
+        if (mObjectRoot != nullptr)
+        {
+            if (mAlpha == 1.f && mObjectRoot->getNodeMask() != Mask_FirstPerson)
+                mCaptureScene->captureActor(*mObjectRoot, *actor, mCaptureRoot);
+            else
+                mCaptureScene->capture(*mObjectRoot, GpuProducer::Actor, ~0u, mCaptureRoot);
+        }
+        pruneBareBones();
+    }
+
+    void ActorAnimation::detachGpuRigs()
+    {
+        if (mCaptureScene == nullptr)
+            return;
+        auto* actor = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(mInsert.get());
+        if (actor == nullptr)
+            return;
+        mCaptureScene->removeActor(*actor);
+        mCaptureScene->setActorFade(*actor, 1.f);
+        pruneBareBones();
     }
 
     void ActorAnimation::removeFromSceneImpl()

@@ -1,30 +1,33 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_vertex.glsl"
 
 #include "lib/core/vertex.h.glsl"
 
-uniform vec3 color;
-uniform vec3 trans;
-uniform vec3 scale;
-uniform bool useNormalAsColor;
-uniform bool useAdvancedShader = false;
+osg_ParamsBegin(DebugVertexParams, 2, 23)
+osg_Param(vec3, color)
+osg_Param(vec3, trans)
+osg_Param(vec3, scale)
+osg_Param(bool, useNormalAsColor)
+osg_ParamInit(bool, useAdvancedShader, false)
+osg_ParamsEnd
 
-centroid varying vec4 passColor;
-varying vec3 vertexNormal;
+osg_VaryingCentroid(vec4, passColor)
+osg_Varying(vec3, vertexNormal)
 
 void main()
 {
     if(!useAdvancedShader)
     {
-        gl_Position = modelToClip( vec4(gl_Vertex));
+        gl_Position = modelToClip( vec4(osg_Vertex));
         vertexNormal = vec3(1., 1., 1.);
-        passColor  = gl_Color;
+        passColor  = osg_Color;
     }
     else
     {
-        gl_Position = modelToClip( vec4(gl_Vertex.xyz * scale + trans,1));
+        gl_Position = modelToClip( vec4(osg_Vertex.xyz * scale + trans,1));
 
-        vertexNormal = useNormalAsColor ? vec3(1., 1., 1.) : gl_Normal.xyz;
-        vec3 colorOut = useNormalAsColor? gl_Normal.xyz : color;
+        vertexNormal = useNormalAsColor ? vec3(1., 1., 1.) : osg_Normal.xyz;
+        vec3 colorOut = useNormalAsColor? osg_Normal.xyz : color;
         passColor = vec4(colorOut, 1.);
     }
 }

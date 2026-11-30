@@ -1252,7 +1252,7 @@ namespace NifOsg
             osg::Group* attachTo, osgParticle::ParticleSystem* partsys,
             osgParticle::ParticleProcessor::ReferenceFrame rf) const
         {
-            osgParticle::ModularProgram* program = new osgParticle::ModularProgram;
+            osgParticle::ModularProgram* program = new ParticleProgram;
             attachTo->addChild(program);
             program->setParticleSystem(partsys);
             program->setReferenceFrame(rf);
@@ -1273,7 +1273,7 @@ namespace NifOsg
                 else if (modifier->mRecordType == Nif::RC_NiParticleBomb)
                 {
                     auto bomb = static_cast<const Nif::NiParticleBomb*>(modifier.getPtr());
-                    osg::ref_ptr<osgParticle::ModularProgram> bombProgram(new osgParticle::ModularProgram);
+                    osg::ref_ptr<osgParticle::ModularProgram> bombProgram(new ParticleProgram);
                     attachTo->addChild(bombProgram);
                     bombProgram->setParticleSystem(partsys);
                     bombProgram->setReferenceFrame(rf);

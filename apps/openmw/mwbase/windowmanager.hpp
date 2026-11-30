@@ -21,6 +21,7 @@ namespace LuaUi
 {
     struct Element;
 }
+struct SDL_Window;
 
 namespace ESM
 {
@@ -62,6 +63,11 @@ namespace MWWorld
 {
     class CellStore;
     class Ptr;
+}
+
+namespace Settings
+{
+    enum class RendererEntry;
 }
 
 namespace MWGui
@@ -203,6 +209,9 @@ namespace MWBase
         virtual void setFocusObjectScreenCoords(float x, float y) = 0;
 
         virtual void setCursorVisible(bool visible) = 0;
+
+        /// Shows the trace watermark; empty text hides it.
+        virtual void setCaptureWatermark(const std::string& text) = 0;
         virtual void setCursorActive(bool active) = 0;
         virtual void setCursorInteractionEnabled(bool enabled) = 0;
         virtual void getMousePosition(int& x, int& y) = 0;
@@ -394,6 +403,9 @@ namespace MWBase
         void windowResized(int x, int y) override = 0;
         void windowClosed() override = 0;
         virtual bool isWindowVisible() const = 0;
+        /// Null without a window.
+        virtual SDL_Window* getSDLWindow() const = 0;
+        virtual void requestRenderer(Settings::RendererEntry entry, int device) = 0;
 
         virtual void watchActor(const MWWorld::Ptr& ptr) = 0;
         virtual MWWorld::Ptr getWatchedActor() const = 0;

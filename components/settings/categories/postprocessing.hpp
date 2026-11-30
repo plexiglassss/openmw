@@ -23,6 +23,15 @@ namespace Settings
         SettingValue<float> mAutoExposureSpeed{ mIndex, "Post Processing", "auto exposure speed",
             makeMaxStrictSanitizerFloat(0.0001f) };
         SettingValue<bool> mTransparentPostpass{ mIndex, "Post Processing", "transparent postpass" };
+        SettingValue<bool> mToneMapping{ mIndex, "Post Processing", "tone mapping" };
+        SettingValue<float> mToneMappingExposure{ mIndex, "Post Processing", "tone mapping exposure",
+            makeClampSanitizerFloat(0.1f, 10.f) };
+        SettingValue<float> mToneMappingThreshold{ mIndex, "Post Processing", "tone mapping desaturation threshold",
+            makeClampSanitizerFloat(0.f, 2.f) };
+        SettingValue<float> mToneMappingRate{ mIndex, "Post Processing", "tone mapping desaturation rate",
+            makeClampSanitizerFloat(0.f, 1.f) };
+        SettingValue<float> mToneMappingWhitePoint{ mIndex, "Post Processing", "tone mapping white point",
+            makeClampSanitizerFloat(1.f, 16.f) };
     };
 }
 

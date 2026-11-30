@@ -1,5 +1,8 @@
 #include "stateupdater.hpp"
 
+#include <algorithm>
+#include <cstring>
+
 #include <osg/BufferIndexBinding>
 #include <osg/BufferObject>
 
@@ -12,6 +15,16 @@ namespace Fx
     StateUpdater::StateUpdater(bool useUBO)
         : mUseUBO(useUBO)
     {
+    }
+
+    void StateUpdater::copyData(std::span<std::byte> bytes, const osg::Matrixf& projection) const
+    {
+        UniformData data = mData;
+        data.get<ProjectionMatrix>() = projection;
+        data.get<InvProjectionMatrix>() = osg::Matrixf::inverse(projection);
+        UniformData::BufferType buffer{};
+        data.copyTo(buffer);
+        std::memcpy(bytes.data(), buffer.data(), std::min(bytes.size(), buffer.size()));
     }
 
     void StateUpdater::setDefaults(osg::StateSet* stateset)

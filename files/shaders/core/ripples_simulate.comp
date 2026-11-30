@@ -1,7 +1,20 @@
-#version 440 core
+#version @glslVersion
 
+#if __VERSION__ >= 450
+#extension GL_EXT_samplerless_texture_functions : require
+layout(set = 3, binding = 0) uniform texture2D imageIn;
+layout(set = 3, binding = 1, rgba16f) restrict writeonly uniform image2D imageOut;
+
+// Reads past the edge are zero, as on OpenGL.
+vec4 loadInside(ivec2 texel)
+{
+    return all(lessThan(uvec2(texel), uvec2(textureSize(imageIn, 0)))) ? texelFetch(imageIn, texel, 0) : vec4(0.0);
+}
+#define imageLoad(image, texel) loadInside(texel)
+#else
 layout (binding = 0, rgba16f) restrict writeonly uniform image2D imageOut;
 layout (binding = 1, rgba16f) restrict readonly uniform image2D imageIn;
+#endif
 
 layout (local_size_x=16, local_size_y=16) in;
 

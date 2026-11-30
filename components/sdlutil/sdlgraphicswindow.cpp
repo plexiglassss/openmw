@@ -194,7 +194,8 @@ namespace SDLUtil
         if (!mValid)
             return false;
 
-        SDL_ShowWindow(mWindow);
+        if ((SDL_GetWindowFlags(mWindow) & SDL_WINDOW_HIDDEN) == 0)
+            SDL_ShowWindow(mWindow);
 
         getEventQueue()->syncWindowRectangleWithGraphicsContext();
 

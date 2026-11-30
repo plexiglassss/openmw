@@ -1,14 +1,501 @@
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
+#include <cstdint>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
 
+#include "apps/openmw/mwbase/environment.hpp"
 #include "apps/openmw/mwworld/timestamp.hpp"
 #include "apps/openmw/mwworld/weather.hpp"
+
+#include "components/diagnostics/identity.hpp"
+#include "components/esm3/loadregn.hpp"
+#include "components/fallback/fallback.hpp"
+#include "components/misc/rng.hpp"
+#include "components/resource/resourcesystem.hpp"
+#include "components/settings/values.hpp"
+#include "components/vfs/manager.hpp"
 
 namespace MWWorld
 {
     namespace
     {
+        TEST(MWWorldWeatherTest, clearAirVisibilityFollowsTheWeather)
+        {
+            // Clear, cloudy, foggy, overcast, rain, thunderstorm, ash, blight, snow, blizzard.
+            constexpr std::array<float, 10> expected{ 40000.f, 25000.f, 10000.f, 15000.f, 10000.f, 10000.f, 10000.f,
+                10000.f, 10000.f, 10000.f };
+            EXPECT_EQ(sWeatherVisibility, expected);
+        }
+
+        TEST(MWWorldWeatherTest, lightningFollowsFade)
+        {
+            EXPECT_FLOAT_EQ(decayFlash(1.f, 4.f, 0.f), 1.f);
+            EXPECT_FLOAT_EQ(decayFlash(1.f, 4.f, 0.0625f), 0.75f);
+            EXPECT_FLOAT_EQ(decayFlash(0.25f, 4.f, 0.0625f), 0.f);
+            EXPECT_FLOAT_EQ(decayFlash(0.25f, 4.f, 1.f), 0.f);
+        }
+
+        TEST(MWWorldWeatherTest, lightningTailOutlastsFlash)
+        {
+            // Vanilla's decrement of 4, a channel lit half a second.
+            const auto pulseAt = [](float peak, float seconds) {
+                const LightningStrokes strokes = seconds < 0.5f ? LightningStrokes{ 1.f, 1.f } : LightningStrokes{};
+                return lightningPulse(osg::Vec3f(0.f, 0.f, 1.f), decayFlash(peak, 4.f, seconds), peak,
+                    decayFlash(sLightningPulse, 4.f, seconds), strokes);
+            };
+            EXPECT_EQ(pulseAt(1.f, 0.f).mBolt, 1.f);
+            float previous = 1.f;
+            for (int step = 0; step <= 112; ++step)
+            {
+                const float seconds = static_cast<float>(step) / 64.f;
+                const MWRender::Lightning pulse = pulseAt(1.f, seconds);
+                // The whole strike while the channel glows, past vanilla's flash.
+                if (seconds < 0.5f)
+                {
+                    EXPECT_EQ(pulse.mBolt, 1.f) << seconds;
+                    EXPECT_EQ(pulse.mTail, 0.f) << seconds;
+                }
+                EXPECT_LE(pulse.mBolt, previous) << seconds;
+                previous = pulse.mBolt;
+                // Overlapping strikes stay under vanilla's combined flash.
+                EXPECT_LE(pulseAt(1.75f, seconds).mBolt, 1.75f) << seconds;
+            }
+            EXPECT_EQ(pulseAt(1.f, 0.5f).mBrightness, 0.f);
+            // The tail keeps fading after the channel ends.
+            EXPECT_NEAR(pulseAt(1.f, 0.75f).mBolt, 1.f / 6.f, 1e-6f);
+            EXPECT_EQ(pulseAt(1.f, 0.75f).mTail, pulseAt(1.f, 0.75f).mBolt);
+            EXPECT_EQ(pulseAt(1.f, 0.75f).mHold, 1.f);
+            EXPECT_EQ(pulseAt(1.f, 0.75f).mDirect, 1.f);
+            EXPECT_GT(pulseAt(1.75f, 0.875f).mBolt, 0.f);
+            EXPECT_LT(pulseAt(1.75f, 0.875f).mBolt, pulseAt(1.75f, 0.75f).mBolt);
+            EXPECT_EQ(pulseAt(1.f, 0.875f).mDirect, 0.f);
+            EXPECT_EQ(pulseAt(1.f, 0.875f).mTurn, 1.f);
+            // Dark, it turns back to the sun, then fades in.
+            for (const float peak : { 1.f, 1.75f })
+            {
+                EXPECT_EQ(pulseAt(peak, 1.f).mBolt, 0.f);
+                EXPECT_EQ(pulseAt(peak, 1.f).mHold, 0.f);
+                EXPECT_EQ(pulseAt(peak, 1.f).mTurn, 0.f);
+                EXPECT_EQ(pulseAt(peak, 1.f).mDirect, 0.f);
+            }
+            EXPECT_NEAR(pulseAt(1.f, 1.25f).mDirect, 0.5f, 1e-6f);
+            EXPECT_EQ(pulseAt(1.f, 1.5f).mDirect, 1.f);
+            EXPECT_EQ(pulseAt(1.f, 1.5f).mTurn, 0.f);
+        }
+
+        TEST(MWWorldWeatherTest, returnStrokesFlickerThenEnd)
+        {
+            for (std::uint32_t seed = 0; seed < 200; ++seed)
+            {
+                EXPECT_EQ(lightningStrokes(seed, 0.f).mTrunk, 1.f) << seed;
+                std::vector<float> starts{ 0.f };
+                float previous = 1.f;
+                for (int step = 1; step <= 700; ++step)
+                {
+                    const float seconds = static_cast<float>(step) / 1000.f;
+                    const float level = lightningStrokes(seed, seconds).mTrunk;
+                    if (level > previous)
+                        starts.push_back(seconds);
+                    previous = level;
+                }
+                // Three to five strokes tens of milliseconds apart.
+                EXPECT_GE(starts.size(), 3u) << seed;
+                EXPECT_LE(starts.size(), 5u) << seed;
+                for (std::size_t stroke = 1; stroke < starts.size(); ++stroke)
+                {
+                    EXPECT_GE(starts[stroke] - starts[stroke - 1], 0.029f) << seed;
+                    EXPECT_LE(starts[stroke] - starts[stroke - 1], 0.071f) << seed;
+                }
+                // A short afterglow, dark by 0.7 s.
+                EXPECT_GT(lightningStrokes(seed, starts.back() + 0.1f).mTrunk, 0.f) << seed;
+                EXPECT_EQ(previous, 0.f) << seed;
+            }
+        }
+
+        TEST(MWWorldWeatherTest, branchesFadeBeforeTheTrunk)
+        {
+            for (std::uint32_t seed = 0; seed < 200; ++seed)
+            {
+                EXPECT_EQ(lightningStrokes(seed, 0.f).mBranches, 1.f) << seed;
+                float previous = 1.f;
+                float branchesEnd = 0.f;
+                float trunkEnd = 0.f;
+                for (int step = 1; step <= 700; ++step)
+                {
+                    const float seconds = static_cast<float>(step) / 1000.f;
+                    const LightningStrokes strokes = lightningStrokes(seed, seconds);
+                    // Later strokes follow the trunk alone.
+                    EXPECT_LE(strokes.mBranches, previous) << seed << ' ' << seconds;
+                    previous = strokes.mBranches;
+                    branchesEnd = strokes.mBranches > 0.f ? seconds : branchesEnd;
+                    trunkEnd = strokes.mTrunk > 0.f ? seconds : trunkEnd;
+                }
+                // Long enough to catch, gone before the trunk.
+                EXPECT_GE(branchesEnd, 0.25f) << seed;
+                EXPECT_LE(branchesEnd, 0.3f) << seed;
+                EXPECT_GT(trunkEnd, branchesEnd) << seed;
+            }
+        }
+
+        TEST(MWWorldWeatherTest, channelAndLightShareTheStrokes)
+        {
+            for (std::uint32_t seed = 0; seed < 100; ++seed)
+            {
+                const auto pulseAt = [seed](float seconds) {
+                    return lightningPulse(osg::Vec3f(0.f, 0.f, 1.f), decayFlash(1.f, 4.f, seconds), 1.f,
+                        decayFlash(sLightningPulse, 4.f, seconds), lightningStrokes(seed, seconds));
+                };
+                MWRender::Lightning previous = pulseAt(0.f);
+                EXPECT_EQ(previous.mChannel, 1.f) << seed;
+                EXPECT_EQ(previous.mBranches, 1.f) << seed;
+                EXPECT_EQ(previous.mCloud, 1.f) << seed;
+                EXPECT_EQ(previous.mBolt, 1.f) << seed;
+                int lit = 0;
+                for (int step = 1; step <= 1750; ++step)
+                {
+                    const float seconds = static_cast<float>(step) / 1000.f;
+                    const MWRender::Lightning pulse = pulseAt(seconds);
+                    const float trunk = lightningStrokes(seed, seconds).mTrunk;
+                    if (trunk > lightningStrokes(seed, seconds - 0.001f).mTrunk)
+                    {
+                        // Each stroke lights the channel, and the scene early on.
+                        EXPECT_GT(pulse.mChannel, previous.mChannel) << seed << ' ' << seconds;
+                        lit += pulse.mBolt > previous.mBolt ? 1 : 0;
+                    }
+                    else
+                    {
+                        EXPECT_LE(pulse.mChannel, previous.mChannel) << seed << ' ' << seconds;
+                        EXPECT_LE(pulse.mBolt, previous.mBolt) << seed << ' ' << seconds;
+                        EXPECT_LE(pulse.mCloud, previous.mCloud) << seed << ' ' << seconds;
+                    }
+                    EXPECT_EQ(pulse.mChannel, trunk) << seed << ' ' << seconds;
+                    // The clouds glow at least while the light lasts.
+                    EXPECT_TRUE(pulse.mCloud > 0.f || pulse.mBolt <= 0.f) << seed << ' ' << seconds;
+                    EXPECT_GE(pulse.mCloud, pulse.mChannel) << seed << ' ' << seconds;
+                    previous = pulse;
+                }
+                EXPECT_GE(lit, 1) << seed;
+                // The channel is dark long before the tail ends.
+                EXPECT_EQ(pulseAt(0.75f).mChannel, 0.f) << seed;
+                EXPECT_NEAR(pulseAt(0.75f).mCloud, 1.f / 6.f, 1e-6f) << seed;
+                EXPECT_NEAR(pulseAt(0.75f).mBolt, 1.f / 6.f, 1e-6f) << seed;
+                // The clouds fade on through the light's return.
+                EXPECT_EQ(pulseAt(1.f).mBolt, 0.f) << seed;
+                EXPECT_GT(pulseAt(1.125f).mCloud, 0.f) << seed;
+                EXPECT_LT(pulseAt(1.125f).mCloud, pulseAt(0.75f).mCloud) << seed;
+                EXPECT_EQ(pulseAt(1.5f).mCloud, 0.f) << seed;
+            }
+            // Overlapping flashes add light but draw one bolt.
+            const MWRender::Lightning overlapping
+                = lightningPulse(osg::Vec3f(0.f, 0.f, 1.f), 1.75f, 1.75f, sLightningPulse, lightningStrokes(0, 0.f));
+            EXPECT_EQ(overlapping.mBolt, 1.75f);
+            EXPECT_EQ(overlapping.mChannel, 1.f);
+            EXPECT_EQ(overlapping.mBranches, 1.f);
+            EXPECT_EQ(overlapping.mCloud, 1.f);
+        }
+
+        TEST(MWWorldWeatherTest, directionPreservesWeatherRng)
+        {
+            Misc::Rng::Generator prng(1701);
+            const Misc::Rng::Generator before = prng;
+            const osg::Vec3f first = lightningDirection(prng);
+            const osg::Vec3f second = lightningDirection(prng);
+            EXPECT_EQ(lightningSeed(prng), lightningSeed(prng));
+            EXPECT_EQ(prng, before);
+            EXPECT_EQ(first, second);
+            EXPECT_NEAR(first.length(), 1.f, 1e-6f);
+            EXPECT_GE(first.z(), 0.35f);
+            EXPECT_LE(first.z(), 0.8f);
+        }
+
+        /// Vanilla thunderstorm keys only; restores fallbacks, entry and strength.
+        struct ScopedThunder
+        {
+            using Floats = std::map<std::string, float, std::less<>>;
+            using Strings = std::map<std::string, std::string, std::less<>>;
+            Floats& mFloats = const_cast<Floats&>(Fallback::Map::getFloatFallbackMap());
+            Strings& mStrings = const_cast<Strings&>(Fallback::Map::getNonNumericFallbackMap());
+            Floats mSavedFloats;
+            Strings mSavedStrings;
+            std::string mEntry = Diagnostics::runtime().mRendererEntry;
+            float mStrength = Settings::weather().mLightningStrength.get();
+            bool mUpgrades = Settings::weather().mUpgrades.get();
+            // Weather corrects its cloud path through the VFS.
+            VFS::Manager mVfs;
+            Resource::ResourceSystem mResources{ &mVfs, 0, nullptr };
+            MWBase::Environment mEnvironment;
+
+            ScopedThunder()
+            {
+                Settings::weather().mUpgrades.set(true);
+                mEnvironment.setResourceSystem(mResources);
+                mSavedFloats.swap(mFloats);
+                mSavedStrings.swap(mStrings);
+                Fallback::Map::init({ { "Weather_Thunderstorm_Thunder_Frequency", ".4" },
+                    { "Weather_Thunderstorm_Thunder_Threshold", "0.6" },
+                    { "Weather_Thunderstorm_Flash_Decrement", "4" },
+                    { "Weather_Thunderstorm_Thunder_Sound_ID_0", "Thunder0" },
+                    { "Weather_Thunderstorm_Thunder_Sound_ID_1", "Thunder1" },
+                    { "Weather_Thunderstorm_Thunder_Sound_ID_2", "Thunder2" },
+                    { "Weather_Thunderstorm_Thunder_Sound_ID_3", "Thunder3" } });
+            }
+
+            ~ScopedThunder()
+            {
+                mSavedFloats.swap(mFloats);
+                mSavedStrings.swap(mStrings);
+                Diagnostics::runtime().mRendererEntry = mEntry;
+                Settings::weather().mLightningStrength.set(mStrength);
+                Settings::weather().mUpgrades.set(mUpgrades);
+            }
+
+            ScopedThunder(const ScopedThunder&) = delete;
+            ScopedThunder& operator=(const ScopedThunder&) = delete;
+        };
+
+        Weather makeWeather(const std::string& name)
+        {
+            Weather weather;
+            weather.blank();
+            weather.mName = name;
+            const std::string prefix = "Weather_" + name + "_";
+            weather.mThunderFrequency = Fallback::Map::getFloat(prefix + "Thunder_Frequency");
+            weather.mThunderThreshold = Fallback::Map::getFloat(prefix + "Thunder_Threshold");
+            weather.mFlashDecrement = Fallback::Map::getFloat(prefix + "Flash_Decrement");
+            for (std::size_t i = 0; i < weather.mThunderSoundID.size(); ++i)
+                weather.mThunderSoundID[i]
+                    = ESM::RefId::stringRefId(Fallback::Map::getString(prefix + "Thunder_Sound_ID_" + std::to_string(i)));
+            return weather;
+        }
+
+        TEST(MWWorldWeatherTest, regionQueryLeavesTheRoll)
+        {
+            const ScopedThunder scope;
+            const std::array<std::string, ESM::Weather::Length> names{ "Clear", "Cloudy", "Foggy", "Overcast", "Rain",
+                "Thunderstorm", "Ashstorm", "Blight", "Snow", "Blizzard" };
+            // West Gash odds.
+            const std::array<uint8_t, ESM::Weather::Length> chances{ 15, 30, 15, 20, 10, 10, 0, 0, 0, 0 };
+            WeatherStore store;
+            ESM::Region record;
+            for (int index = 0; index < ESM::Weather::Length; ++index)
+            {
+                const ESM::RefId id = ESM::Weather::indexToRefId(index);
+                Weather weather = makeWeather(names[index]);
+                weather.mId = id;
+                weather.mScriptId = index;
+                store.insertStatic(std::move(weather));
+                record.mData.mProbabilities[id] = chances[index];
+            }
+            RegionWeather region(record);
+            Misc::Rng::Generator prng(1701);
+            const ESM::RefId rolled = region.getWeather(store, prng);
+            ASSERT_NE(region.findWeather(store), nullptr);
+            EXPECT_EQ(region.findWeather(store)->mId, rolled);
+
+            // The update timer expires every region's weather.
+            region.setWeather({});
+            const Misc::Rng::Generator before = prng;
+            EXPECT_EQ(region.findWeather(store), nullptr);
+            EXPECT_EQ(prng, before);
+            // The game's next roll draws as if nobody asked.
+            RegionWeather control(record);
+            Misc::Rng::Generator untouched = before;
+            EXPECT_EQ(region.getWeather(store, prng), control.getWeather(store, untouched));
+            EXPECT_EQ(prng, untouched);
+        }
+
+        /// Strikes over ten minutes of 60 Hz frames.
+        int strikes(const Thunder& thunder)
+        {
+            constexpr float step = 1.f / 60.f;
+            Misc::Rng::Generator prng(1701);
+            int count = 0;
+            for (int frame = 0; frame < 36000; ++frame)
+                if (thunder.mFrequency > 0.f && Misc::Rng::rollProbability(prng) <= thunderChance(thunder, 1.f, step))
+                    ++count;
+            return count;
+        }
+
+        TEST(MWWorldWeatherTest, rendererKeepsConfiguredThunder)
+        {
+            const ScopedThunder scope;
+            const Weather thunderstorm = makeWeather("Thunderstorm");
+            for (const std::string name : { "Ashstorm", "Blight" })
+            {
+                Weather storm = makeWeather(name);
+                Diagnostics::runtime().mRendererEntry = "vulkan 1.2";
+                Settings::weather().mLightningStrength.set(1.f);
+                // Renderer upgrades must not add thunder to a record that disables it.
+                EXPECT_EQ(strikes(storm.thunder()), 0) << name;
+                storm.mThunderFrequency = thunderstorm.mThunderFrequency / 2.f;
+                storm.mThunderThreshold = thunderstorm.mThunderThreshold;
+                storm.mFlashDecrement = thunderstorm.mFlashDecrement;
+                storm.mThunderSoundID = thunderstorm.mThunderSoundID;
+                const int vulkan = strikes(storm.thunder());
+                EXPECT_GT(vulkan, 0) << name;
+                EXPECT_LT(vulkan, strikes(thunderstorm.thunder())) << name;
+                EXPECT_EQ(storm.thunder().mSounds, thunderstorm.thunder().mSounds) << name;
+                Settings::weather().mLightningStrength.set(0.f);
+                EXPECT_EQ(strikes(storm.thunder()), vulkan) << name;
+                Settings::weather().mLightningStrength.set(1.f);
+                Diagnostics::runtime().mRendererEntry = "opengl";
+                EXPECT_EQ(strikes(storm.thunder()), vulkan) << name;
+            }
+            // The thunderstorm strikes the same on both entries.
+            const int opengl = strikes(thunderstorm.thunder());
+            Diagnostics::runtime().mRendererEntry = "vulkan 1.2";
+            EXPECT_EQ(strikes(thunderstorm.thunder()), opengl);
+        }
+
+        TEST(MWWorldWeatherTest, stormsFlashInTheirAir)
+        {
+            const ScopedThunder scope;
+            const Weather ash = makeWeather("Ashstorm");
+            const Weather thunderstorm = makeWeather("Thunderstorm");
+            Diagnostics::runtime().mRendererEntry = "vulkan 1.2";
+            Settings::weather().mLightningStrength.set(1.f);
+            EXPECT_TRUE(ash.tintsFlash());
+            EXPECT_FALSE(thunderstorm.tintsFlash());
+            // The air's hue, no channel above the white flash.
+            const osg::Vec3f air(0.49f, 0.29f, 0.23f);
+            const osg::Vec4f tinted = flashColour(0.8f, air, true);
+            EXPECT_NEAR(tinted.r(), 0.8f, 1e-5f);
+            EXPECT_NEAR(tinted.r() / tinted.g(), air.x() / air.y(), 1e-5f);
+            EXPECT_NEAR(tinted.b() / tinted.g(), air.z() / air.y(), 1e-5f);
+            EXPECT_EQ(flashColour(0.8f, air, false), osg::Vec4f(0.8f, 0.8f, 0.8f, 0.f));
+            Settings::weather().mLightningStrength.set(0.f);
+            EXPECT_FALSE(ash.tintsFlash());
+            Settings::weather().mLightningStrength.set(1.f);
+            Diagnostics::runtime().mRendererEntry = "opengl";
+            EXPECT_FALSE(ash.tintsFlash());
+        }
+
+        TEST(MWWorldWeatherTest, skyFlashesWithTheFog)
+        {
+            const ScopedThunder scope;
+            // Vanilla's ash storm at night, blight by day.
+            const auto colour = [](float r, float g, float b) { return osg::Vec4f(r, g, b, 255.f) / 255.f; };
+            MWRender::WeatherResult ash{};
+            ash.mFogColor = ash.mSkyColor = colour(20.f, 21.f, 22.f);
+            ash.mAmbientColor = colour(32.f, 31.f, 30.f);
+            ash.mSunColor = colour(40.f, 38.f, 36.f);
+            MWRender::WeatherResult blight = ash;
+            blight.mFogColor = colour(128.f, 19.f, 19.f);
+            blight.mSkyColor = colour(90.f, 35.f, 35.f);
+            const osg::Vec4f flash = flashColour(0.7f, osg::Vec3f(0.49f, 0.29f, 0.23f), true);
+            const auto struck = [](MWRender::WeatherResult result, const osg::Vec4f& added) {
+                addFlash(result, added);
+                return result;
+            };
+            const auto gap = [](const MWRender::WeatherResult& result) { return result.mFogColor - result.mSkyColor; };
+            Diagnostics::runtime().mRendererEntry = "vulkan 1.2";
+            Settings::weather().mLightningStrength.set(1.f);
+            for (const MWRender::WeatherResult& rest : { ash, blight })
+            {
+                // Fogged terrain meets the sky as it does between strikes.
+                const MWRender::WeatherResult lit = struck(rest, flash);
+                EXPECT_LT((gap(lit) - gap(rest)).length(), 1e-6f);
+                EXPECT_EQ(lit.mSkyColor, rest.mSkyColor + flash);
+            }
+            // Vanilla's flash adds to fog, ambient and sun only.
+            for (const auto& [entry, strength] : { std::pair{ "vulkan 1.2", 0.f }, std::pair{ "opengl", 1.f } })
+            {
+                Diagnostics::runtime().mRendererEntry = entry;
+                Settings::weather().mLightningStrength.set(strength);
+                const MWRender::WeatherResult lit = struck(ash, flash);
+                EXPECT_EQ(lit.mSkyColor, ash.mSkyColor) << entry;
+                EXPECT_EQ(lit.mFogColor, ash.mFogColor + flash) << entry;
+                EXPECT_EQ(lit.mAmbientColor, ash.mAmbientColor + flash) << entry;
+                EXPECT_EQ(lit.mSunColor, ash.mSunColor + flash) << entry;
+            }
+        }
+
+        TEST(MWWorldWeatherTest, contentThunderWins)
+        {
+            const ScopedThunder scope;
+            Fallback::Map::init({ { "Weather_Ashstorm_Thunder_Frequency", "1" },
+                { "Weather_Ashstorm_Flash_Decrement", "4" }, { "Weather_Blight_Thunder_Frequency", "0" } });
+            const Weather ash = makeWeather("Ashstorm");
+            const Weather blight = makeWeather("Blight");
+            Diagnostics::runtime().mRendererEntry = "vulkan 1.2";
+            Settings::weather().mLightningStrength.set(1.f);
+            // Explicit content values survive the renderer change, including zero.
+            EXPECT_FLOAT_EQ(ash.thunder().mFrequency, 1.f);
+            EXPECT_FLOAT_EQ(ash.thunder().mFlashDecrement, 4.f);
+            EXPECT_EQ(strikes(blight.thunder()), 0);
+            // OpenGL strikes at content's frequency too.
+            const int vulkan = strikes(ash.thunder());
+            Diagnostics::runtime().mRendererEntry = "opengl";
+            EXPECT_EQ(strikes(ash.thunder()), vulkan);
+            EXPECT_GT(vulkan, 0);
+        }
+
+        TEST(MWWorldWeatherTest, liveThunderRecordChangesApplyImmediately)
+        {
+            const ScopedThunder scope;
+            Weather weather = makeWeather("Thunderstorm");
+            ASSERT_GT(strikes(weather.thunder()), 0);
+            weather.mThunderFrequency = 0.f;
+            EXPECT_EQ(strikes(weather.thunder()), 0);
+
+            weather.mThunderFrequency = 1.f;
+            weather.mThunderThreshold = 0.25f;
+            weather.mFlashDecrement = 2.f;
+            weather.mThunderSoundID[0] = ESM::RefId::stringRefId("CustomThunder");
+            const Thunder changed = weather.thunder();
+            EXPECT_FLOAT_EQ(changed.mFrequency, 1.f);
+            EXPECT_FLOAT_EQ(changed.mThreshold, 0.25f);
+            EXPECT_FLOAT_EQ(changed.mFlashDecrement, 2.f);
+            EXPECT_EQ(changed.mSounds[0], ESM::RefId::stringRefId("CustomThunder"));
+            EXPECT_GT(strikes(changed), 0);
+        }
+
+        TEST(MWWorldWeatherTest, weatherRecordVisibilityDefaultsAndOverrides)
+        {
+            Weather weather;
+            weather.blank();
+            for (std::size_t i = 0; i < sWeatherVisibility.size(); ++i)
+            {
+                weather.mScriptId = static_cast<int>(i);
+                EXPECT_FLOAT_EQ(weather.visibility(), sWeatherVisibility[i]);
+            }
+            weather.mScriptId = -1;
+            EXPECT_FLOAT_EQ(weather.visibility(), sWeatherVisibility.front());
+            weather.mScriptId = 42;
+            EXPECT_FLOAT_EQ(weather.visibility(), sWeatherVisibility.front());
+            weather.mVisibility = 12345.f;
+            EXPECT_FLOAT_EQ(weather.visibility(), 12345.f);
+            weather.blank();
+            EXPECT_FLOAT_EQ(weather.visibility(), sWeatherVisibility.front());
+        }
+
+        TEST(MWWorldWeatherTest, weatherParticleClassificationUsesTheLiveRecord)
+        {
+            Weather weather;
+            weather.blank();
+            weather.mParticleEffect = VFS::Path::Normalized("meshes/custom/weather.nif");
+            osg::ref_ptr<osgParticle::ParticleSystem> particles = new osgParticle::ParticleSystem;
+            particles->getDefaultParticleTemplate().setSizeRange(osgParticle::rangef(150.f, 150.f));
+            weather.mScriptId = sSnowWeather;
+            EXPECT_TRUE(MWRender::wrapsWeather(*particles, weather.mScriptId, false, false));
+            weather.mScriptId = sBlizzardWeather;
+            EXPECT_TRUE(MWRender::wrapsWeather(*particles, weather.mScriptId, false, true));
+            EXPECT_FALSE(MWRender::wrapsWeather(*particles, weather.mScriptId, false, false));
+            // A custom script index does not silently become snow from its model path.
+            weather.mScriptId = 42;
+            EXPECT_FALSE(MWRender::wrapsWeather(*particles, weather.mScriptId, false, true));
+            EXPECT_TRUE(MWRender::wrapsWeather(*particles, weather.mScriptId, true, true));
+            // Blizzard mist keeps its original placement while flakes wrap.
+            weather.mScriptId = sBlizzardWeather;
+            particles->getDefaultParticleTemplate().setSizeRange(osgParticle::rangef(500.f, 500.f));
+            EXPECT_FALSE(MWRender::wrapsWeather(*particles, weather.mScriptId, false, true));
+        }
+
         TEST(MWWorldWeatherTest, moonPhasesHaveMwscriptCompatibleValues)
         {
             using Phase = MWRender::MoonState::Phase;

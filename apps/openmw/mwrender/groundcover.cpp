@@ -1,6 +1,9 @@
 #include <components/diagnostics/loading.hpp>
 #include "groundcover.hpp"
 
+#include <array>
+#include <cmath>
+#include <limits>
 #include <span>
 
 #include <osg/AlphaFunc>
@@ -9,11 +12,16 @@
 #include <osg/Geometry>
 #include <osg/Program>
 #include <osg/VertexAttribDivisor>
+#include <osgDB/SharedStateManager>
 #include <osgUtil/CullVisitor>
 
+#include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/loadland.hpp>
+#include <components/esm3/loadregn.hpp>
 #include <components/esm3/readerscache.hpp>
+#include <components/fallback/fallback.hpp>
 #include <components/misc/convert.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -24,6 +32,7 @@
 
 #include "../mwworld/groundcoverstore.hpp"
 
+#include "gpuscene.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
@@ -37,6 +46,25 @@ namespace MWRender
         {
             return -((value_type)coord[0] * (value_type)matrix(0, 2) + (value_type)coord[1] * (value_type)matrix(1, 2)
                 + (value_type)coord[2] * (value_type)matrix(2, 2) + matrix(3, 2));
+        }
+
+        // Bounds groundcover.vert's wind and stomp offset.
+        float swayMargin()
+        {
+            float wind = 0.f;
+            for (int i = 0; i < ESM::Weather::Length; ++i)
+            {
+                const std::string name = ESM::Weather::indexToRefId(i).getRefIdString();
+                wind = std::max(wind, std::abs(Fallback::Map::getFloat("Weather_" + name + "_Wind_Speed")));
+            }
+            const float v = std::sqrt(2.f * wind * wind + 1.f);
+            const float harmonics = std::abs(1.f - 0.1f * v) + std::abs(1.f - 0.04f * v) + 2.f + 0.42f * v;
+            // Each axis peaks independently.
+            const float sway = harmonics * (2.f * wind + 0.1f) * std::sqrt(2.f);
+            constexpr std::array<float, 3> stompDistance{ 20.f, 40.f, 60.f };
+            if (Settings::groundcover().mStompMode == 0)
+                return sway;
+            return sway + stompDistance[Settings::groundcover().mStompIntensity];
         }
 
         inline osg::Matrix computeInstanceMatrix(
@@ -292,20 +320,24 @@ namespace MWRender
         class ViewDistanceCallback : public SceneUtil::NodeCallback<ViewDistanceCallback>
         {
         public:
-            ViewDistanceCallback(float dist, const osg::BoundingBox& box)
+            ViewDistanceCallback(float dist, const osg::BoundingBox& box, bool viewPoint)
                 : mViewDistance(dist)
                 , mBox(box)
+                , mViewPoint(viewPoint)
             {
             }
             void operator()(osg::Node* node, osg::NodeVisitor* nv)
             {
-                if (Terrain::distance(mBox, nv->getEyePoint()) <= mViewDistance)
+                // Vulkan shadow cameras keep the player's view point.
+                const osg::Vec3f from = mViewPoint ? nv->getViewPoint() : nv->getEyePoint();
+                if (Terrain::distance(mBox, from) <= mViewDistance)
                     traverse(node, nv);
             }
 
         private:
             float mViewDistance;
             osg::BoundingBox mBox;
+            bool mViewPoint;
         };
 
         inline bool isInChunkBorders(ESM::CellRef& ref, osg::Vec2f& minBound, osg::Vec2f& maxBound)
@@ -346,13 +378,34 @@ namespace MWRender
         }
     }
 
-    Groundcover::Groundcover(
-        Resource::SceneManager* sceneManager, float density, float viewDistance, const MWWorld::GroundcoverStore& store)
+    std::pair<osg::Matrixd, float> Groundcover::GroundcoverEntry::placement() const
+    {
+        const float sinX = std::sin(mPos.rot[0]);
+        const float cosX = std::cos(mPos.rot[0]);
+        const float sinY = std::sin(mPos.rot[1]);
+        const float cosY = std::cos(mPos.rot[1]);
+        const float sinZ = std::sin(mPos.rot[2]);
+        const float cosZ = std::cos(mPos.rot[2]);
+        // Match groundcover_instance.glsl, including its compound rotation.
+        const osg::Matrixd rotation(cosZ * cosY + sinX * sinY * sinZ, -sinZ * cosX, cosZ * sinY + sinZ * sinX * cosY,
+            0., sinZ * cosY + cosZ * sinX * sinY, cosZ * cosX, sinZ * sinY - cosZ * sinX * cosY, 0., -sinY * cosX, sinX,
+            cosX * cosY, 0., 0., 0., 0., 1.);
+        // Bound the extra term in rotation(0, 0).
+        const float stretch = 1.f + std::abs(2.f * sinX * sinY * sinZ);
+        return { osg::Matrixd::scale(mScale, mScale, mScale) * rotation * osg::Matrixd::translate(mPos.asVec3()),
+            stretch };
+    }
+
+    Groundcover::Groundcover(Resource::SceneManager* sceneManager, float density, float viewDistance,
+        const MWWorld::GroundcoverStore& store, GpuScene* gpuScene)
         : Resource::NodeResourceManager<GroundcoverChunkId>(nullptr, Settings::cells().mCacheExpiryDelay)
         , mSceneManager(sceneManager)
         , mDensity(density)
         , mStateset(new osg::StateSet)
         , mGroundcoverStore(store)
+        , mGpuScene(gpuScene)
+        , mViewPoint(Diagnostics::runtime().mRendererEntry != "opengl")
+        , mSwayMargin(swayMargin())
     {
         setViewDistance(viewDistance);
         // MGE uses default alpha settings for groundcover, so we can not rely on alpha properties
@@ -432,29 +485,178 @@ namespace MWRender
         }
     }
 
+    void Groundcover::clearCache()
+    {
+        Resource::NodeResourceManager<GroundcoverChunkId>::clearCache();
+        std::lock_guard<std::mutex> lock(mGpuTemplateMutex);
+        mGpuTemplates.clear();
+    }
+
+    std::vector<VFS::Path::Normalized> Groundcover::listModels() const
+    {
+        std::vector<VFS::Path::Normalized> models;
+        for (const auto& [id, path] : mGroundcoverStore.getModels())
+            models.push_back(path);
+        std::sort(models.begin(), models.end());
+        models.erase(std::unique(models.begin(), models.end()), models.end());
+        return models;
+    }
+
+    std::vector<MaterialRecipe> Groundcover::collectMaterials(
+        VFS::Path::NormalizedView model, Shader::MaterialMode mode, const std::vector<const osg::StateSet*>& inherited)
+    {
+        // Shares as getTemplate does after a cache clear.
+        const osg::ref_ptr<osgDB::SharedStateManager> shared = new osgDB::SharedStateManager;
+        const osg::ref_ptr<osg::Group> root = createModel(*mSceneManager->buildTemplate(model, *shared), shared.get());
+        return MWRender::collectMaterials(*root, mSceneManager->getShaderManager(), mode, false, true, inherited);
+    }
+
+    osg::ref_ptr<osg::Group> Groundcover::createModel(const osg::Node& temp, osgDB::SharedStateManager* shared)
+    {
+        osg::ref_ptr<osg::Node> node
+            = static_cast<osg::Node*>(temp.clone(osg::CopyOp::DEEP_COPY_NODES | osg::CopyOp::DEEP_COPY_DRAWABLES
+                | osg::CopyOp::DEEP_COPY_USERDATA | osg::CopyOp::DEEP_COPY_ARRAYS | osg::CopyOp::DEEP_COPY_PRIMITIVES));
+        osg::ref_ptr<osg::Group> root = new osg::Group;
+        root->setStateSet(mStateset);
+        root->addChild(node);
+        mSceneManager->recreateShaders(root, "groundcover", mProgramTemplate);
+        if (shared != nullptr)
+            shared->share(root);
+        else
+            mSceneManager->shareState(root);
+        return root;
+    }
+
+    Groundcover::GpuModel Groundcover::lookupGpuModel(const osg::Node& temp)
+    {
+        std::lock_guard<std::mutex> lock(mGpuTemplateMutex);
+        const auto found = mGpuTemplates.find(&temp);
+        if (found != mGpuTemplates.end())
+        {
+            osg::ref_ptr<const osg::Node> alive;
+            // Retired materials void the cached ids.
+            if (found->second.mNode.lock(alive) && alive == &temp
+                && (found->second.mTemplate == nullptr || mGpuScene->isTemplateLive(*found->second.mTemplate)))
+                return found->second;
+            mGpuTemplates.erase(found);
+        }
+        GpuModel model;
+        model.mNode = &temp;
+        model.mRoot = createModel(temp);
+        model.mTemplate = mGpuScene->extract(*model.mRoot, ~Mask_UpdateVisitor, false);
+        mGpuTemplates.emplace(&temp, model);
+        return model;
+    }
+
     osg::ref_ptr<osg::Node> Groundcover::createChunk(InstanceMap& instances, const osg::Vec2f& center)
     {
         osg::ref_ptr<osg::Group> group = new osg::Group;
         osg::Vec3f worldCenter = osg::Vec3f(center.x(), center.y(), 0) * ESM::Land::REAL_SIZE;
+        std::vector<GpuScene::Instance> gpuInstances;
+        std::vector<std::pair<osg::ref_ptr<osg::Group>, const std::vector<GroundcoverEntry>*>> gpuRoots;
+        const auto appendModel
+            = [&](const GpuTemplate& gpuTemplate, const std::vector<GroundcoverEntry>& modelEntries) {
+                  for (const GroundcoverEntry& entry : modelEntries)
+                  {
+                      const auto [matrix, stretch] = entry.placement();
+                      const std::size_t first = gpuInstances.size();
+                      mGpuScene->appendInstances(gpuTemplate, matrix, entry.mScale,
+                          { 0.f, std::numeric_limits<float>::max() }, false, gpuInstances);
+                      // Swaying blades must not cull at the frame edge.
+                      for (std::size_t i = first; i < gpuInstances.size(); ++i)
+                          gpuInstances[i].mBounds.radius() = gpuInstances[i].mBounds.radius() * stretch + mSwayMargin;
+                  }
+              };
+        const auto addInstanced = [&](osg::Node& node, const std::vector<GroundcoverEntry>& modelEntries) {
+            InstancingVisitor visitor(modelEntries, worldCenter);
+            node.accept(visitor);
+            group->addChild(&node);
+        };
+        const auto addInstancedCopy = [&](const osg::Node& node, const std::vector<GroundcoverEntry>& modelEntries) {
+            // Shared roots need private copies here.
+            osg::ref_ptr<osg::Node> copy = static_cast<osg::Node*>(node.clone(osg::CopyOp::DEEP_COPY_NODES
+                | osg::CopyOp::DEEP_COPY_DRAWABLES | osg::CopyOp::DEEP_COPY_USERDATA | osg::CopyOp::DEEP_COPY_ARRAYS
+                | osg::CopyOp::DEEP_COPY_PRIMITIVES));
+            addInstanced(*copy, modelEntries);
+        };
         for (const auto& [model, entries] : instances)
         {
-            const osg::Node* temp = mSceneManager->getTemplate(model);
+            // Preload threads build while the main thread prunes the cache.
+            const osg::ref_ptr<const osg::Node> temp = mSceneManager->getTemplate(model);
+            // Keep the original mesh cached.
+            SceneUtil::addTemplateRef(*group, temp);
+
+            if (mGpuScene != nullptr && mGpuScene->isEnabled())
+            {
+                const GpuModel gpuModel = lookupGpuModel(*temp);
+                // Alpha-controlled groundcover stays on the classic path.
+                if (gpuModel.mTemplate != nullptr && !gpuModel.mTemplate->mLegacy && !gpuModel.mTemplate->mCopyRules)
+                {
+                    appendModel(*gpuModel.mTemplate, entries);
+                    gpuRoots.emplace_back(gpuModel.mRoot, &entries);
+                    continue;
+                }
+            }
+
             osg::ref_ptr<osg::Node> node = static_cast<osg::Node*>(temp->clone(osg::CopyOp::DEEP_COPY_NODES
                 | osg::CopyOp::DEEP_COPY_DRAWABLES | osg::CopyOp::DEEP_COPY_USERDATA | osg::CopyOp::DEEP_COPY_ARRAYS
                 | osg::CopyOp::DEEP_COPY_PRIMITIVES));
+            addInstanced(*node, entries);
+        }
 
-            // Keep link to original mesh to keep it in cache
-            SceneUtil::addTemplateRef(*group, temp);
-
-            InstancingVisitor visitor(entries, worldCenter);
-            node->accept(visitor);
-            group->addChild(node);
+        osg::BoundingSphere gpuBound;
+        if (!gpuInstances.empty())
+        {
+            const auto buildChunk = [&] {
+                osg::BoundingSphere localBound;
+                for (const GpuScene::Instance& instance : gpuInstances)
+                    localBound.expandBy(osg::BoundingSphere(
+                        instance.mBounds.center() - worldCenter, static_cast<float>(instance.mBounds.radius())));
+                osg::ref_ptr<osg::Node> chunk = mGpuScene->createChunk(std::move(gpuInstances), localBound,
+                    Settings::groundcover().mPointLighting, GpuProducer::Groundcover, Mask_Groundcover);
+                if (chunk != nullptr)
+                    gpuBound = localBound;
+                return chunk;
+            };
+            osg::ref_ptr<osg::Node> gpuChunk = buildChunk();
+            if (gpuChunk == nullptr)
+            {
+                // A material or mesh retired mid-build.
+                gpuInstances.clear();
+                decltype(gpuRoots) live;
+                for (const auto& [root, modelEntries] : gpuRoots)
+                {
+                    const std::unique_ptr<const GpuTemplate> fresh
+                        = mGpuScene->extract(*root, ~Mask_UpdateVisitor, false);
+                    if (fresh != nullptr && !fresh->mLegacy && !fresh->mCopyRules)
+                    {
+                        appendModel(*fresh, *modelEntries);
+                        live.emplace_back(root, modelEntries);
+                    }
+                    else
+                        addInstancedCopy(*root, *modelEntries);
+                }
+                gpuRoots = std::move(live);
+                if (!gpuInstances.empty())
+                    gpuChunk = buildChunk();
+                if (gpuChunk == nullptr && !gpuRoots.empty())
+                {
+                    Log(Debug::Warning) << "Groundcover GPU chunk failed; drawing plants directly.";
+                    for (const auto& [root, modelEntries] : gpuRoots)
+                        addInstancedCopy(*root, *modelEntries);
+                }
+            }
+            if (gpuChunk != nullptr)
+                group->addChild(gpuChunk);
         }
 
         osg::ComputeBoundsVisitor cbv;
         group->accept(cbv);
         osg::BoundingBox box = cbv.getBoundingBox();
-        group->addCullCallback(new ViewDistanceCallback(getViewDistance(), box));
+        // GPU chunks hold no drawables to measure.
+        if (gpuBound.valid())
+            box.expandBy(gpuBound);
+        group->addCullCallback(new ViewDistanceCallback(getViewDistance(), box, mViewPoint));
 
         group->setStateSet(mStateset);
         group->setNodeMask(Mask_Groundcover);

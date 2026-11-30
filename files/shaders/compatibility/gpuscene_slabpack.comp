@@ -1,0 +1,113 @@
+#version 450
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/drawbuffers.glsl"
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer SlabKeys
+{
+    uint values[];
+};
+
+layout(push_constant) uniform PackParams
+{
+    Commands commands;
+    Spans spans;
+    SlabKeys slabKeys;
+    uint commandCount;
+    uint compactCommand;
+    uint gateCommand;
+    uint bucketCount;
+    uint sourceCommand;
+};
+
+const uint groupSize = 256u;
+const uint sortCap = 1024u;
+
+shared uint sums[2][groupSize];
+shared uint sortKey[sortCap];
+shared uint sortIndex[sortCap];
+shared uint liveCount;
+
+bool less(uint leftKey, uint leftIndex, uint rightKey, uint rightIndex)
+{
+    return leftKey < rightKey || (leftKey == rightKey && leftIndex < rightIndex);
+}
+
+// One group packs a slab's live commands, far meshes first.
+void main()
+{
+    uint bucket = gl_WorkGroupID.x;
+    uint slab = gl_WorkGroupID.y;
+    uint gate = gateCommand + slab * bucketCount + bucket;
+    // An empty slab keeps its zero count.
+    if (commands.values[gate].count == 0u)
+        return;
+    uvec2 span = spans.values[bucket];
+    uint start = slab * commandCount + span.x;
+    uint source = sourceCommand + start;
+    // Each lane owns one run of neighbouring commands.
+    uint lane = gl_LocalInvocationID.x;
+    uint run = (span.y + groupSize - 1u) / groupSize;
+    uint first = min(lane * run, span.y);
+    uint last = min(first + run, span.y);
+    if (lane == 0u)
+        liveCount = 0u;
+    barrier();
+    // Live commands take any free entry; ranks order them.
+    uint live = 0u;
+    for (uint index = first; index < last; ++index)
+    {
+        if (commands.values[source + index].instanceCount == 0u)
+            continue;
+        ++live;
+        uint entry = atomicAdd(liveCount, 1u);
+        if (entry < sortCap)
+        {
+            sortKey[entry] = slabKeys.values[start + index];
+            sortIndex[entry] = index;
+        }
+    }
+    barrier();
+    uint count = liveCount;
+    uint target = compactCommand + start;
+    if (count > sortCap)
+    {
+        // Larger slabs keep command order, placed by prefix sums.
+        uint total = live;
+        uint side = 0u;
+        sums[side][lane] = total;
+        barrier();
+        for (uint stride = 1u; stride < groupSize; stride <<= 1u)
+        {
+            if (lane >= stride)
+                total += sums[side][lane - stride];
+            side ^= 1u;
+            sums[side][lane] = total;
+            barrier();
+        }
+        uint slot = target + total - live;
+        for (uint index = first; index < last; ++index)
+        {
+            Command command = commands.values[source + index];
+            if (command.instanceCount != 0u)
+                commands.values[slot++] = command;
+        }
+    }
+    else
+    {
+        // Far meshes draw first; ties keep command order.
+        for (uint i = lane; i < count; i += groupSize)
+        {
+            uint key = sortKey[i];
+            uint index = sortIndex[i];
+            uint rank = 0u;
+            for (uint j = 0u; j < count; ++j)
+                rank += less(sortKey[j], sortIndex[j], key, index) ? 1u : 0u;
+            commands.values[target + rank] = commands.values[source + index];
+        }
+    }
+    if (lane == 0u)
+        commands.values[gate].count = count;
+}

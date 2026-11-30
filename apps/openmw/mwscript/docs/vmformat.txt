@@ -62,7 +62,10 @@ op 0x2002d: BetaComment
 op 0x2002e: BetaComment, explicit reference
 op 0x2002f: ShowSceneGraph
 op 0x20030: ShowSceneGraph, explicit
-opcodes 0x20031-0x3ffff unused
+op 0x20031: Snapshot
+op 0x20032: Trace
+
+opcodes 0x20033-0x3ffff unused
 
 Segment 4:
 (not implemented yet)
@@ -486,5 +489,7 @@ op 0x2000323: SetPCVisionBonus
 op 0x2000324: ModPCVisionBonus
 op 0x2000325: TestModels, T3D
 op 0x2000326: FillJournal
+op 0x2000327: CaptureStatus
+op 0x2000328: ToggleWireframeDepth, twfd
 
-opcodes 0x2000327-0x3ffffff unused
+opcodes 0x2000329-0x3ffffff unused

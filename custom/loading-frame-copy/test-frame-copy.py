@@ -20,6 +20,8 @@ SIGNATURES = (
     'void LoadingScreen::addFrameCopyCallbacks()',
     'void LoadingScreen::showFrameCopy()',
     'void LoadingScreen::copyNextFrame()',
+    'void LoadingScreen::showScene()',
+    'bool LoadingScreen::freezeScene()',
 )
 
 

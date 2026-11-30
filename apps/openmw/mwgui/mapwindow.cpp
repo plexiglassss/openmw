@@ -570,6 +570,19 @@ namespace MWGui
         mLocalMapRender->requestMap(cell);
     }
 
+    void LocalMapBase::refreshRenderer()
+    {
+        for (MapEntry& entry : mMaps)
+        {
+            entry.mMapWidget->setRenderItemTexture(nullptr);
+            entry.mMapTexture.reset();
+        }
+        // With no cell, the next load requests the maps.
+        if (mActiveCell)
+            updateRequiredMaps();
+        redraw();
+    }
+
     void LocalMapBase::redraw()
     {
         // Redraw children in proper order

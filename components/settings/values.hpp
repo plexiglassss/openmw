@@ -3,6 +3,7 @@
 
 #include "categories/camera.hpp"
 #include "categories/cells.hpp"
+#include "categories/diagnostics.hpp"
 #include "categories/fog.hpp"
 #include "categories/game.hpp"
 #include "categories/general.hpp"
@@ -25,6 +26,7 @@
 #include "categories/terrain.hpp"
 #include "categories/video.hpp"
 #include "categories/water.hpp"
+#include "categories/weather.hpp"
 #include "categories/windows.hpp"
 #include "settingvalue.hpp"
 
@@ -53,6 +55,7 @@ namespace Settings
         SoundCategory mSound{ mIndex };
         VideoCategory mVideo{ mIndex };
         WaterCategory mWater{ mIndex };
+        WeatherCategory mWeather{ mIndex };
         WindowsCategory mWindows{ mIndex };
         NavigatorCategory mNavigator{ mIndex };
         ShadowsCategory mShadows{ mIndex };
@@ -63,6 +66,7 @@ namespace Settings
         StereoCategory mStereo{ mIndex };
         StereoViewCategory mStereoView{ mIndex };
         PostProcessingCategory mPostProcessing{ mIndex };
+        DiagnosticsCategory mDiagnostics{ mIndex };
     };
 
     class StaticValues
@@ -97,6 +101,11 @@ namespace Settings
     inline CameraCategory& camera()
     {
         return values().mCamera;
+    }
+
+    inline DiagnosticsCategory& diagnostics()
+    {
+        return values().mDiagnostics;
     }
 
     inline CellsCategory& cells()
@@ -167,6 +176,11 @@ namespace Settings
     inline WaterCategory& water()
     {
         return values().mWater;
+    }
+
+    inline WeatherCategory& weather()
+    {
+        return values().mWeather;
     }
 
     inline WindowsCategory& windows()

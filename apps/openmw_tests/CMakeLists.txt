@@ -30,6 +30,8 @@ file(GLOB UNITTEST_SRC_FILES
     mwrender/testcellobjectindex.cpp
     mwrender/testsavedglobalmap.cpp
 
+    mwgui/drawframe.cpp
+    mwgui/loadingscreen.cpp
     mwgui/tooltips.cpp
     mwgui/weightedsearch.cpp
     mwgui/test_journaltypography.cpp
@@ -55,11 +57,51 @@ file(GLOB UNITTEST_SRC_FILES
     mwlua/testparallelqueries.cpp
     mwlua/testvfsiterators.cpp
 
+    mwrender/testcapture.cpp
+    mwrender/testgpuscenekeys.cpp
+    mwrender/testgpuresidency.cpp
+    mwrender/testgpumeshpool.cpp
+    mwrender/testgpunightday.cpp
+    mwrender/testgroundcover.cpp
+    mwrender/testrendererswitch.cpp
+
     mwscript/testscripts.cpp
 
     mwsound/testheadcache.cpp
     mwsound/testwarmqueue.cpp
 )
+
+if (OPENMW_USE_VULKAN)
+    list(APPEND UNITTEST_SRC_FILES ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/gpuscenevkfixture.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkcapture.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkcontrollers.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkcull.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkdebug.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkdepth.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkfog.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkframes.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkgui.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevklayers.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevklights.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevklocalshadows.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkmaterials.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkmsaa.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkocclusion.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkparticles.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkpost.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkshadows.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkskinning.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkviews.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkwater.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testgpuscenevkweather.cpp
+        ${CMAKE_SOURCE_DIR}/apps/components_tests/shader/shadertemplates.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testframedump.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testframepacing.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testpipelinetable.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testmaterialcatalog.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testblockrecord.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/testrendererstart.cpp)
+endif()
 
 if (MSVC)
     # these TUs take a lot of memory for codegen
@@ -146,4 +188,30 @@ if (MSVC AND PRECOMPILE_HEADERS_WITH_MSVC)
         <string>
         <vector>
     )
+endif()
+
+if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    if (TARGET openmw)
+        set_target_properties(openmw PROPERTIES ENABLE_EXPORTS ON)
+    endif()
+    add_library(openmw-settings-events MODULE ${PROJECT_SOURCE_DIR}/CI/input/settings.cpp)
+    set_target_properties(openmw-settings-events PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+    target_compile_definitions(openmw-settings-events PRIVATE $<$<BOOL:${OPENMW_USE_VULKAN}>:OPENMW_USE_VULKAN> MYGUI_DONT_USE_OBSOLETE=ON)
+    target_link_libraries(openmw-settings-events PRIVATE SDL2::SDL2 ${MyGUI_LIBRARIES} ${CMAKE_DL_LIBS})
+    add_library(openmw-input-events MODULE ${PROJECT_SOURCE_DIR}/CI/input/events.cpp)
+    set_target_properties(openmw-input-events PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+    target_link_libraries(openmw-input-events PRIVATE SDL2::SDL2 ${CMAKE_DL_LIBS})
+    add_library(openmw-renderer-gl-probe MODULE ${PROJECT_SOURCE_DIR}/CI/rendererglprobe.cpp)
+    set_target_properties(openmw-renderer-gl-probe PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+    target_link_libraries(openmw-renderer-gl-probe PRIVATE SDL2::SDL2 ${CMAKE_DL_LIBS})
+
+    if (OPENMW_USE_VULKAN)
+        add_library(openmw-buffer-failure MODULE ${PROJECT_SOURCE_DIR}/CI/bufferfailure.cpp)
+        set_target_properties(openmw-buffer-failure PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+        target_link_libraries(openmw-buffer-failure PRIVATE Vulkan::Vulkan ${CMAKE_DL_LIBS})
+    endif()
+
+    add_library(openmw-context-failure MODULE ${PROJECT_SOURCE_DIR}/CI/renderer_switch/context.cpp)
+    set_target_properties(openmw-context-failure PROPERTIES DEBUG_POSTFIX "" RELWITHDEBINFO_POSTFIX "")
+    target_link_libraries(openmw-context-failure PRIVATE SDL2::SDL2 ${CMAKE_DL_LIBS})
 endif()

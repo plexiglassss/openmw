@@ -167,6 +167,8 @@ namespace
 
         auto defines = Shader::getDefaultDefines();
 
+        defines["glslVersion"] = "120";
+
         auto shadowDefines = SceneUtil::ShadowManager::getShadowsDisabledDefines();
 
         osg::ref_ptr<SceneUtil::LightManager> lightManager

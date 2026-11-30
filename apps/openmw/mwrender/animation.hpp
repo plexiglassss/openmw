@@ -9,15 +9,20 @@
 #include "../mwworld/movementdirection.hpp"
 #include "../mwworld/ptr.hpp"
 
+#include <osg/StateSet>
+
 #include <components/misc/strings/algorithm.hpp>
 #include <components/sceneutil/animblendrules.hpp>
 #include <components/sceneutil/controller.hpp>
+#include <components/sceneutil/lightutil.hpp>
 #include <components/sceneutil/nodecallback.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 #include <components/sceneutil/util.hpp>
 #include <components/vfs/pathutil.hpp>
 
+#include <array>
 #include <map>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -48,6 +53,13 @@ namespace SceneUtil
 
 namespace MWRender
 {
+    namespace Clockwork
+    {
+        class SurfaceWeather;
+    }
+
+    class GpuScene;
+    struct GpuTemplate;
 
     class ResetAccumRootCallback;
     class RotateController;
@@ -123,6 +135,7 @@ namespace MWRender
         };
 
         void setTextKeyListener(TextKeyListener* listener);
+        void footprints(Clockwork::SurfaceWeather& surface, bool left, float time, const osg::Vec4f& plane);
 
         virtual bool updateCarriedLeftVisible(ESM::RefId weaptype) const { return false; }
 
@@ -218,9 +231,24 @@ namespace MWRender
         mutable NodeMap mNodeMap;
         mutable bool mNodeMapCreated;
 
+        struct FootShape
+        {
+            osg::NodePath mPath;
+            osg::BoundingBox mBounds;
+            bool mLeft = false;
+        };
+        std::vector<FootShape> mFootShapes;
+        bool mFeetReady = false;
+        void findFeet();
+
         MWWorld::Ptr mPtr;
 
         Resource::ResourceSystem* mResourceSystem;
+        GpuScene* mCaptureScene = nullptr;
+        /// The scene root its captures belong to.
+        unsigned int mCaptureRoot = 0;
+        std::vector<osg::ref_ptr<osg::Node>> mBareBones;
+        std::vector<osg::ref_ptr<osg::Node>> mGpuBones;
 
         osg::Vec3f mAccumulate;
 
@@ -248,6 +276,13 @@ namespace MWRender
 
         float mAlpha;
         float mActorFade;
+        float mSpellAlpha = 1.f;
+        float mChameleon = 1.f;
+        float mChameleonTarget = 1.f;
+        float mChameleonTime = 0.f;
+        bool mAlphaInitialized = false;
+
+        void applyAlpha(float actorFade, float alpha);
 
         mutable std::map<std::string, float, std::less<>> mAnimVelocities;
 
@@ -342,6 +377,8 @@ namespace MWRender
         virtual ~Animation();
 
         MWWorld::ConstPtr getPtr() const { return mPtr; }
+        /// The light added last, or null.
+        const SceneUtil::LightSource* getExtraLight() const { return mExtraLightSource.get(); }
 
         MWWorld::Ptr getPtr() { return mPtr; }
 
@@ -459,6 +496,8 @@ namespace MWRender
 
         virtual osg::Vec3f runAnimation(float duration);
 
+        void setGpuScene(GpuScene* scene, unsigned int root = 0);
+
         void setLoopingEnabled(std::string_view groupname, bool enabled);
 
         /// This is typically called as part of runAnimation, but may be called manually if needed.
@@ -489,7 +528,10 @@ namespace MWRender
         virtual void showCarriedLeft(bool show) {}
         virtual void setWeaponGroup(const std::string& group, bool relativeDuration) {}
         virtual void setVampire(bool vampire) {}
-        void setAlpha(float actorFade, float alpha);
+        void setAlpha(float actorFade, float alpha, float chameleon = 1.f);
+        void updateAlpha(float duration);
+        /// The distance fade times the spell alpha.
+        float getOpacity() const { return mActorFade * mAlpha; }
         virtual void setPitchFactor(float factor) {}
         virtual void attachArrow() {}
         virtual void detachArrow() {}
@@ -513,6 +555,17 @@ namespace MWRender
         virtual float getBodyPitchRadians() const { return mBodyPitchRadians; }
 
         virtual void setAccurateAiming(bool enabled) {}
+        virtual void refreshGpuInstances();
+        virtual void flushGpuRefresh() {}
+        /// Keeps drawable-free bone subtrees out of cull.
+        void pruneBareBones();
+        /// Stamps collected bone subtree masks.
+        void maskBareBones();
+        /// Resident GPU instances bake the world matrix.
+        virtual void updateGpuTransform() {}
+        /// False when no resident chunk takes the birth.
+        virtual bool setGpuBirth(float clock) { return false; }
+
         virtual bool canBeHarvested() const { return false; }
         virtual void harvest(const MWWorld::Ptr& ptr) {}
 
@@ -523,14 +576,59 @@ namespace MWRender
         void operator=(Animation&);
     };
 
+    /// Updaters that invalidate static GPU copies.
+    bool hasGeometryUpdaters(const osg::Node& node);
+
     class ObjectAnimation : public Animation
     {
     public:
         ObjectAnimation(const MWWorld::Ptr& ptr, const std::string& model, Resource::ResourceSystem* resourceSystem,
-            bool animated, bool allowLight);
+            bool animated, bool allowLight, bool& refreshPending);
+        ~ObjectAnimation() override;
 
         bool canBeHarvested() const override;
         void harvest(const MWWorld::Ptr& ptr) override;
+        void refreshGpuInstances() override;
+        void updateLightFixture();
+        void scheduleGpuRefresh()
+        {
+            mGpuRefreshPending = true;
+            mObjectRefreshPending = true;
+        }
+        void flushGpuRefresh() override;
+        void updateGpuTransform() override;
+        bool setGpuBirth(float clock) override;
+        osg::Vec3f runAnimation(float duration) override;
+        void removeFromScene() override;
+
+    private:
+        void buildGpuInstances();
+        void registerGpuInstances();
+        void dropGpuInstances();
+        void updateWorldCaster();
+        void parkInsert(osg::Node::NodeMask mask);
+        void parkParticles();
+        void unparkInsert();
+        void placeFixture();
+
+        /// Cone of hidden directions, object frame.
+        SceneUtil::FixtureCone mFixture;
+        /// Parts that shade the fixture's own light.
+        std::vector<const osg::Drawable*> mReach;
+        bool& mObjectRefreshPending;
+        bool mGpuRetry = true;
+        bool mGpuRefreshPending = false;
+        float mGpuBorn = -1.f;
+        /// The scene drawing it into world shadows.
+        GpuScene* mCasterScene = nullptr;
+        osg::ref_ptr<osg::Group> mParked;
+        /// The scene drawing the parked particles from a registry.
+        GpuScene* mParkedScene = nullptr;
+        std::unique_ptr<const GpuTemplate> mGpuHidden;
+        osg::ref_ptr<osg::Node> mGpuChunk;
+        std::unique_ptr<const GpuTemplate> mGpuReachHidden;
+        osg::ref_ptr<osg::Node> mGpuReach;
+        std::vector<std::pair<osg::ref_ptr<osg::Node>, unsigned int>> mHiddenNodes;
     };
 
     class UpdateVfxCallback : public SceneUtil::NodeCallback<UpdateVfxCallback>
@@ -547,9 +645,13 @@ namespace MWRender
         EffectParams mParams;
 
         void operator()(osg::Node* node, osg::NodeVisitor* nv);
+        bool retire(osg::Node& node);
+        bool isRetiring() const { return mRetireStates[0].valid(); }
 
     private:
         double mStartingTime;
+        float mRetireTime = 0.f;
+        std::array<osg::ref_ptr<osg::StateSet>, 2> mRetireStates;
     };
 }
 #endif

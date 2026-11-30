@@ -1,0 +1,1004 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_control_flow_attributes : require
+
+layout(local_size_x = 128) in;
+
+#include "lib/particle/state.glsl"
+
+struct ParticleStep
+{
+    uint action;
+    uint count;
+    uint seed;
+    float dt;
+    mat4 transform;
+    vec4 boxMin;
+    vec4 boxMax;
+    vec4 direction;
+    vec4 speedLife;
+    ParticleState initial;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) coherent buffer StateBuffer
+{
+    ParticleState values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer StepBuffer
+{
+    ParticleStep values[];
+};
+
+// The steps as vec4 words, to read one initial field.
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer StepWords
+{
+    vec4 values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) coherent buffer SlotBuffer
+{
+    uint values[];
+};
+
+struct SimulationTask
+{
+    StateBuffer particles;
+    StepBuffer steps;
+    uint capacity;
+    uint first;
+    uint count;
+    uint slots;
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) readonly buffer TaskBuffer
+{
+    SimulationTask values[];
+};
+
+#if @gridSort
+// Grid sorts keep sorted blocks here between dispatches.
+layout(buffer_reference, std430, buffer_reference_align = 8) buffer SortBuffer
+{
+    uvec2 values[];
+};
+#endif
+
+layout(push_constant) uniform SimulationParams
+{
+    TaskBuffer tasks;
+    uint mode;
+#if @gridSort
+    uint padding;
+    SortBuffer sorted;
+#endif
+} params;
+
+StateBuffer taskParticles;
+StepBuffer taskSteps;
+StepWords stepWords;
+uint taskCapacity;
+uint taskSlots;
+SlotBuffer slots;
+uint orderBase;
+
+shared uvec2 localOrder[2048];
+
+// Steps span 22 words; initial state starts at word 9.
+vec4 initialWord(uint step, uint word)
+{
+    return stepWords.values[step * 22u + 9u + word];
+}
+
+void storeInitial(uint particle, uint step, vec4 positionAge, vec4 velocityLife, vec4 angleAlive)
+{
+    taskParticles.values[particle].positionAge = positionAge;
+    taskParticles.values[particle].velocityLife = velocityLife;
+    taskParticles.values[particle].angleAlive = angleAlive;
+    // One word in flight keeps the copy's registers few.
+    [[dont_unroll]] for (uint word = 3u; word < 13u; ++word)
+    {
+        vec4 value = initialWord(step, word);
+        switch (word)
+        {
+            case 3u: taskParticles.values[particle].angularVelocity = value; break;
+            case 4u: taskParticles.values[particle].previousPosition = value; break;
+            case 5u: taskParticles.values[particle].previousAngle = value; break;
+            case 6u: taskParticles.values[particle].sizeAlpha = value; break;
+            case 7u: taskParticles.values[particle].colorStart = value; break;
+            case 8u: taskParticles.values[particle].colorEnd = value; break;
+            case 9u: taskParticles.values[particle].color = value; break;
+            case 10u: taskParticles.values[particle].current = value; break;
+            case 11u: taskParticles.values[particle].tiles = value; break;
+            default: taskParticles.values[particle].texCoords = value; break;
+        }
+    }
+}
+
+uvec3 loadOrder(uint rank)
+{
+    uvec2 value = uvec2(slots.values[orderBase + rank * 2u], slots.values[orderBase + rank * 2u + 1u]);
+    uint depth = value.y == 0xffffffffu ? 0u : floatBitsToUint(taskParticles.values[value.y].current.w);
+    return uvec3(value, depth);
+}
+
+void storeOrder(uint rank, uvec3 value)
+{
+    slots.values[orderBase + rank * 2u] = value.x;
+    slots.values[orderBase + rank * 2u + 1u] = value.y;
+}
+
+bool lessParticle(uvec3 first, uvec3 second)
+{
+    if (first.y == 0xffffffffu || second.y == 0xffffffffu)
+        return first.y != 0xffffffffu && second.y == 0xffffffffu;
+    float firstDepth = uintBitsToFloat(first.z);
+    float secondDepth = uintBitsToFloat(second.z);
+    bool firstNan = isnan(firstDepth);
+    bool secondNan = isnan(secondDepth);
+    if (firstNan != secondNan)
+        return secondNan;
+    return firstDepth < secondDepth || ((firstDepth == secondDepth || firstNan) && first.x < second.x);
+}
+
+float sortDepth(uint particle, mat4 transform, bool flip)
+{
+    float depth = uintBitsToFloat(0x7f800000u);
+    if (taskParticles.values[particle].angleAlive.w > 0.0)
+    {
+        depth = -(transform * vec4(taskParticles.values[particle].positionAge.xyz, 1.0)).z;
+        if (flip)
+            depth = -depth;
+    }
+    taskParticles.values[particle].current.w = depth;
+    return depth;
+}
+
+// Capacities above 65535 keep the plain global sort.
+void sortWide(mat4 transform, bool flip, uint used, uint count)
+{
+    for (uint rank = gl_LocalInvocationID.x; rank < count; rank += gl_WorkGroupSize.x)
+    {
+        uvec3 value = uvec3(rank, 0xffffffffu, 0u);
+        if (rank < used)
+        {
+            value.y = slots.values[orderBase + rank * 2u + 1u];
+            value.z = floatBitsToUint(sortDepth(value.y, transform, flip));
+        }
+        storeOrder(rank, value);
+    }
+    memoryBarrierBuffer();
+    barrier();
+    for (uint width = 2u; width <= count; width *= 2u)
+    {
+        for (uint stride = width / 2u; stride > 0u; stride /= 2u)
+        {
+            for (uint rank = gl_LocalInvocationID.x; rank < count; rank += gl_WorkGroupSize.x)
+            {
+                uint other = rank ^ stride;
+                if (other <= rank)
+                    continue;
+                uvec3 first = loadOrder(rank);
+                uvec3 second = loadOrder(other);
+                bool ascending = (rank & width) == 0u;
+                if (ascending ? lessParticle(second, first) : lessParticle(first, second))
+                {
+                    storeOrder(rank, second);
+                    storeOrder(other, first);
+                }
+            }
+            memoryBarrierBuffer();
+            barrier();
+        }
+    }
+}
+
+// Packed entries: depth bits, then rank << 16 | slot.
+uvec3 unpackOrder(uvec2 entry)
+{
+    uint slot = entry.y & 0xffffu;
+    return uvec3(entry.y >> 16u, slot == 0xffffu ? 0xffffffffu : slot, entry.x);
+}
+
+bool lessPacked(uvec2 first, uvec2 second)
+{
+    return lessParticle(unpackOrder(first), unpackOrder(second));
+}
+
+// Pair p of a stride: its lower rank.
+uint pairRank(uint pair, uint stride)
+{
+    return ((pair & ~(stride - 1u)) << 1u) | (pair & (stride - 1u));
+}
+
+void mergeLocal(uint base, uint block, uint width, uint firstStride)
+{
+    for (uint stride = firstStride; stride > 0u; stride /= 2u)
+    {
+        for (uint pair = gl_LocalInvocationID.x; pair < block / 2u; pair += gl_WorkGroupSize.x)
+        {
+            uint rank = pairRank(pair, stride);
+            uvec2 first = localOrder[rank];
+            uvec2 second = localOrder[rank | stride];
+            bool ascending = ((base + rank) & width) == 0u;
+            if (ascending ? lessPacked(second, first) : lessPacked(first, second))
+            {
+                localOrder[rank] = second;
+                localOrder[rank | stride] = first;
+            }
+        }
+        barrier();
+    }
+}
+
+void mergeGlobal(uint size, uint width, uint stride)
+{
+    for (uint pair = gl_LocalInvocationID.x; pair < size / 2u; pair += gl_WorkGroupSize.x)
+    {
+        uint rank = pairRank(pair, stride);
+        uint other = rank | stride;
+        uvec2 first = uvec2(slots.values[orderBase + rank * 2u], slots.values[orderBase + rank * 2u + 1u]);
+        uvec2 second = uvec2(slots.values[orderBase + other * 2u], slots.values[orderBase + other * 2u + 1u]);
+        bool ascending = (rank & width) == 0u;
+        if (ascending ? lessPacked(second, first) : lessPacked(first, second))
+        {
+            slots.values[orderBase + rank * 2u] = second.x;
+            slots.values[orderBase + rank * 2u + 1u] = second.y;
+            slots.values[orderBase + other * 2u] = first.x;
+            slots.values[orderBase + other * 2u + 1u] = first.y;
+        }
+    }
+    memoryBarrierBuffer();
+    barrier();
+}
+
+void loadBlock(uint base, uint block)
+{
+    for (uint rank = gl_LocalInvocationID.x; rank < block; rank += gl_WorkGroupSize.x)
+        localOrder[rank] = uvec2(
+            slots.values[orderBase + (base + rank) * 2u], slots.values[orderBase + (base + rank) * 2u + 1u]);
+    barrier();
+}
+
+// The last pass stores rank and slot unpacked.
+void storeBlock(uint base, uint block, bool last)
+{
+    for (uint rank = gl_LocalInvocationID.x; rank < block; rank += gl_WorkGroupSize.x)
+    {
+        uvec2 entry = localOrder[rank];
+        if (last)
+            entry = unpackOrder(entry).xy;
+        slots.values[orderBase + (base + rank) * 2u] = entry.x;
+        slots.values[orderBase + (base + rank) * 2u + 1u] = entry.y;
+    }
+    memoryBarrierBuffer();
+    barrier();
+}
+
+// Ranks from the used count on hold empty slots already.
+void sortParticles(uint step)
+{
+    mat4 transform = taskSteps.values[step].transform;
+    bool flip = taskSteps.values[step].count == 1u;
+    uint used = slots.values[taskSlots];
+    uint count = slots.values[taskSlots + 2u];
+    if (taskCapacity > 0xffffu)
+    {
+        sortWide(transform, flip, used, count);
+        return;
+    }
+    uint size = used <= 1u ? 1u : 1u << uint(findMSB(used - 1u) + 1);
+    uint block = min(size, 2048u);
+    // Blocks sort in shared memory; wider strides merge globally.
+    for (uint base = 0u; base < size; base += block)
+    {
+        for (uint rank = gl_LocalInvocationID.x; rank < block; rank += gl_WorkGroupSize.x)
+        {
+            uint index = base + rank;
+            uvec2 entry = uvec2(0u, (index << 16u) | 0xffffu);
+            if (index < used)
+            {
+                uint particle = slots.values[orderBase + index * 2u + 1u];
+                entry = uvec2(floatBitsToUint(sortDepth(particle, transform, flip)), (index << 16u) | particle);
+            }
+            localOrder[rank] = entry;
+        }
+        barrier();
+        for (uint width = 2u; width <= block; width *= 2u)
+            mergeLocal(base, block, width, width / 2u);
+        storeBlock(base, block, size == block);
+    }
+    for (uint width = block * 2u; width <= size; width *= 2u)
+    {
+        for (uint stride = width / 2u; stride >= block; stride /= 2u)
+            mergeGlobal(size, width, stride);
+        for (uint base = 0u; base < size; base += block)
+        {
+            loadBlock(base, block);
+            mergeLocal(base, block, width, block / 2u);
+            storeBlock(base, block, width == size);
+        }
+    }
+}
+
+#if @gridSort
+// Grid sort blocks; one workgroup sorts each block.
+const uint sGridBlock = 512u;
+
+void sortGridBlock(uint step)
+{
+    uint used = slots.values[taskSlots];
+    uint base = gl_WorkGroupID.x * sGridBlock;
+    if (base >= used)
+        return;
+    mat4 transform = taskSteps.values[step].transform;
+    bool flip = taskSteps.values[step].count == 1u;
+    uint valid = min(used - base, sGridBlock);
+    uint block = 1u << uint(findMSB(max(valid, 2u) - 1u) + 1);
+    for (uint rank = gl_LocalInvocationID.x; rank < block; rank += gl_WorkGroupSize.x)
+    {
+        uint index = base + rank;
+        uvec2 entry = uvec2(0u, (index << 16u) | 0xffffu);
+        if (rank < valid)
+        {
+            uint particle = slots.values[orderBase + index * 2u + 1u];
+            entry = uvec2(floatBitsToUint(sortDepth(particle, transform, flip)), (index << 16u) | particle);
+        }
+        localOrder[rank] = entry;
+    }
+    barrier();
+    for (uint width = 2u; width <= block; width *= 2u)
+        mergeLocal(0u, block, width, width / 2u);
+    for (uint rank = gl_LocalInvocationID.x; rank < valid; rank += gl_WorkGroupSize.x)
+        params.sorted.values[base + rank] = localOrder[rank];
+}
+
+// Rank = own block position plus lower bounds in other blocks.
+void placeGridEntry(uint used)
+{
+    uint index = gl_GlobalInvocationID.x;
+    if (index >= used)
+    {
+        uint size = used <= 1u ? 1u : 1u << uint(findMSB(used - 1u) + 1);
+        if (index < size)
+            storeOrder(index, uvec3(index, 0xffffffffu, 0u));
+        return;
+    }
+    uvec2 entry = params.sorted.values[index];
+    uint own = index / sGridBlock;
+    uint rank = index - own * sGridBlock;
+    uint blocks = (used + sGridBlock - 1u) / sGridBlock;
+    // Eight searches advance together to overlap their loads.
+    for (uint first = 0u; first < blocks; first += 8u)
+    {
+        uint position[8];
+        uint count[8];
+        [[unroll]] for (uint k = 0u; k < 8u; ++k)
+        {
+            uint other = first + k;
+            count[k] = other < blocks && other != own ? min(used - other * sGridBlock, sGridBlock) : 0u;
+            position[k] = 0u;
+        }
+        [[dont_unroll]] for (uint stride = sGridBlock / 2u; stride > 0u; stride /= 2u)
+        {
+            [[unroll]] for (uint k = 0u; k < 8u; ++k)
+            {
+                uint probe = position[k] + stride;
+                if (probe <= count[k]
+                    && lessPacked(params.sorted.values[(first + k) * sGridBlock + probe - 1u], entry))
+                    position[k] = probe;
+            }
+        }
+        [[unroll]] for (uint k = 0u; k < 8u; ++k)
+        {
+            if (position[k] < count[k]
+                && lessPacked(params.sorted.values[(first + k) * sGridBlock + position[k]], entry))
+                ++position[k];
+            rank += position[k];
+        }
+    }
+    uvec3 value = unpackOrder(entry);
+    slots.values[orderBase + rank * 2u] = value.x;
+    slots.values[orderBase + rank * 2u + 1u] = value.y;
+}
+#endif
+
+uint randomWord(inout uint seed)
+{
+    seed = seed * 747796405u + 2891336453u;
+    uint word = ((seed >> ((seed >> 28u) + 4u)) ^ seed) * 277803737u;
+    return (word >> 22u) ^ word;
+}
+
+float randomValue(inout uint seed)
+{
+    return float(randomWord(seed) >> 8u) / 16777215.0;
+}
+
+vec3 spawnVertex(uint first, uint count, inout uint seed)
+{
+    uint threshold = (0u - count) % count;
+    uint word;
+    do
+        word = randomWord(seed);
+    while (word < threshold);
+    uint index = word % count;
+    return initialWord(first + index / 13u, index % 13u).xyz;
+}
+
+// The generator's state after the given number of draws.
+uint skipSeed(uint seed, uint draws)
+{
+    uint multiplier = 747796405u;
+    uint increment = 2891336453u;
+    for (; draws != 0u; draws >>= 1u)
+    {
+        if ((draws & 1u) != 0u)
+            seed = seed * multiplier + increment;
+        increment *= multiplier + 1u;
+        multiplier *= multiplier;
+    }
+    return seed;
+}
+
+// Vertex births redraw rejected words, so lane 0 takes them.
+void spawnParticles(uint step, uint first, uint lane)
+{
+    uint action = taskSteps.values[step].action;
+    uint vertices = action == 10u ? floatBitsToUint(taskSteps.values[step].boxMin.w) : 0u;
+    if (action == 10u && vertices == 0u)
+        return;
+    uint used = slots.values[taskSlots];
+    uint freeCount = slots.values[taskSlots + 1u];
+    uint count = min(taskSteps.values[step].count, freeCount + (taskCapacity - used));
+    uint draws = 7u;
+    if (action == 13u)
+        draws = taskSteps.values[step].boxMin.w != 0.0 ? 4u : 3u;
+    uint stride = vertices != 0u ? 1u : gl_WorkGroupSize.x;
+    uint seed = taskSteps.values[step].seed;
+    for (uint birth = vertices != 0u ? (lane == 0u ? 0u : count) : lane; birth < count; birth += stride)
+    {
+        uint particleSlot;
+        if (birth < freeCount)
+            particleSlot = slots.values[taskSlots + 3u + freeCount - birth];
+        else
+        {
+            particleSlot = used + (birth - freeCount);
+            slots.values[orderBase + particleSlot * 2u + 1u] = particleSlot;
+        }
+        if (vertices == 0u)
+            seed = skipSeed(taskSteps.values[step].seed, birth * draws);
+        vec3 point;
+        if (vertices != 0u)
+            point = spawnVertex(first, vertices, seed);
+        else
+        {
+            vec3 boxMin = taskSteps.values[step].boxMin.xyz;
+            vec3 boxMax = taskSteps.values[step].boxMax.xyz;
+            point.x = mix(boxMin.x, boxMax.x, randomValue(seed));
+            point.y = mix(boxMin.y, boxMax.y, randomValue(seed));
+            point.z = mix(boxMin.z, boxMax.z, randomValue(seed));
+        }
+        mat4 transform = taskSteps.values[step].transform;
+        if (action == 13u)
+        {
+            vec4 positionAge = initialWord(step, 0u);
+            vec4 velocityLife = initialWord(step, 1u);
+            vec3 position = (transform * vec4(point, 1.0)).xyz;
+            vec3 velocity = mat3(transform) * velocityLife.xyz;
+            if (taskSteps.values[step].boxMin.w != 0.0)
+            {
+                mat4 previous = taskSteps.values[first].transform;
+                float ratio = randomValue(seed);
+                position = position * ratio + (previous * vec4(point, 1.0)).xyz * (1.0 - ratio);
+                velocity = velocity * ratio + (mat3(previous) * velocityLife.xyz) * (1.0 - ratio);
+            }
+            storeInitial(particleSlot, step, vec4(position, positionAge.w), vec4(velocity, velocityLife.w),
+                initialWord(step, 2u));
+        }
+        else
+        {
+            vec4 direction = taskSteps.values[step].direction;
+            vec4 speedLife = taskSteps.values[step].speedLife;
+            float horizontal = direction.x + direction.y * (2.0 * randomValue(seed) - 1.0);
+            float vertical = direction.z + direction.w * (2.0 * randomValue(seed) - 1.0);
+            float speed = mix(speedLife.x, speedLife.y, randomValue(seed));
+            vec3 heading = vec3(sin(vertical) * cos(horizontal), sin(vertical) * sin(horizontal), cos(vertical));
+            vec3 position = (transform * vec4(point, 1.0)).xyz;
+            vec3 velocity = mat3(transform) * (heading * speed);
+            float life = max(1.192092896e-7, speedLife.z + speedLife.w * randomValue(seed));
+            storeInitial(particleSlot, step, vec4(position, 0.0), vec4(velocity, life),
+                vec4(initialWord(step, 2u).xyz, 1.0));
+        }
+    }
+    memoryBarrierBuffer();
+    barrier();
+    if (lane == 0u)
+    {
+        uint reused = min(count, freeCount);
+        slots.values[taskSlots] = used + (count - reused);
+        slots.values[taskSlots + 1u] = freeCount - reused;
+    }
+}
+
+void emitParticle(uint step)
+{
+    uint count = taskSteps.values[step].count;
+    if (count == 0u)
+        return;
+    uint used = slots.values[taskSlots];
+    uint freeCount = slots.values[taskSlots + 1u];
+    uint selected = 0xffffffffu;
+    float oldest = 0.0;
+    if (used - freeCount > count)
+        for (uint rank = 0u; rank < used; ++rank)
+        {
+            uint index = slots.values[orderBase + rank * 2u + 1u];
+            float age = taskParticles.values[index].positionAge.w;
+            if (taskParticles.values[index].angleAlive.w > 0.0 && (selected == 0xffffffffu || age > oldest))
+            {
+                selected = index;
+                oldest = age;
+            }
+        }
+    if (selected == 0xffffffffu)
+    {
+        if (freeCount != 0u)
+            selected = slots.values[taskSlots + 4u + --freeCount];
+        else if (used < taskCapacity)
+        {
+            selected = used;
+            slots.values[orderBase + used * 2u + 1u] = used;
+            ++used;
+        }
+        else
+            return;
+    }
+    storeInitial(selected, step, initialWord(step, 0u), initialWord(step, 1u), initialWord(step, 2u));
+    slots.values[taskSlots] = used;
+    slots.values[taskSlots + 1u] = freeCount;
+}
+
+// Reads and writes only the fields an update changes.
+void updateParticle(uint index, float dt, uint seed)
+{
+    if (taskParticles.values[index].angleAlive.w <= 0.0)
+        return;
+    if (taskParticles.values[index].angularVelocity.w != 0.0)
+    {
+        taskParticles.values[index].angleAlive.w = 0.0;
+        return;
+    }
+    vec4 positionAge = taskParticles.values[index].positionAge;
+    float age = positionAge.w;
+    float life = taskParticles.values[index].velocityLife.w;
+    float ratio = life > 0.0 ? age / life : 0.0;
+    positionAge.w += dt;
+    if (ratio > 1.0)
+    {
+        taskParticles.values[index].positionAge.w = positionAge.w;
+        taskParticles.values[index].angleAlive.w = 0.0;
+        return;
+    }
+    if (life > 0.0 || age == 0.0)
+    {
+        bool random = life <= 0.0;
+        float sizeShare = random ? randomValue(seed) : ratio;
+        float alphaShare = random ? randomValue(seed) : ratio;
+        float colorShare = random ? randomValue(seed) : ratio;
+        vec4 sizeAlpha = taskParticles.values[index].sizeAlpha;
+        taskParticles.values[index].current.xy
+            = vec2(mix(sizeAlpha.x, sizeAlpha.y, sizeShare), mix(sizeAlpha.z, sizeAlpha.w, alphaShare));
+        taskParticles.values[index].color
+            = mix(taskParticles.values[index].colorStart, taskParticles.values[index].colorEnd, colorShare);
+    }
+    taskParticles.values[index].previousPosition.xyz = positionAge.xyz;
+    positionAge.xyz += taskParticles.values[index].velocityLife.xyz * dt;
+    taskParticles.values[index].positionAge = positionAge;
+    vec4 tiles = taskParticles.values[index].tiles;
+    float tile = tiles.z + trunc(ratio * (tiles.w - tiles.z + 1.0));
+    taskParticles.values[index].current.z = tile;
+    taskParticles.values[index].texCoords = vec4(tiles.x * (tile - trunc(tile * tiles.x) / tiles.x),
+        1.0 - tiles.y * (trunc(tile * tiles.y) + 1.0), tiles.xy);
+    vec3 angle = taskParticles.values[index].angleAlive.xyz;
+    taskParticles.values[index].previousAngle.xyz = angle;
+    angle += taskParticles.values[index].angularVelocity.xyz * dt;
+    for (uint axis = 0u; axis < 3u; ++axis)
+    {
+        if (angle[axis] > 6.283185307)
+            angle[axis] -= 6.283185307;
+        if (angle[axis] < -6.283185307)
+            angle[axis] += 6.283185307;
+    }
+    taskParticles.values[index].angleAlive.xyz = angle;
+}
+
+vec3 unitVector(vec3 value)
+{
+    float magnitude = length(value);
+    return magnitude > 0.0 ? value / magnitude : value;
+}
+
+struct ColorKey
+{
+    vec4 value;
+    vec4 inTangent;
+    vec4 outTangent;
+    float time;
+};
+
+// Key k keeps value and tangents from word 3k.
+ColorKey colorKey(uint first, uint index)
+{
+    uint step = first + index / 4u;
+    uint lane = index % 4u;
+    ColorKey result;
+    result.time = initialWord(step, 12u)[lane];
+    result.value = initialWord(step, lane * 3u);
+    result.inTangent = initialWord(step, lane * 3u + 1u);
+    result.outTangent = initialWord(step, lane * 3u + 2u);
+    return result;
+}
+
+vec4 particleColor(float time, uint step, uint first)
+{
+    uint count = taskSteps.values[step].count;
+    uint mode = taskSteps.values[step].seed;
+    if (count == 0u)
+        return taskSteps.values[step].boxMin;
+    ColorKey low = colorKey(first, 0u);
+    if (time <= low.time)
+        return low.value;
+    for (uint index = 1u; index < count; ++index)
+    {
+        ColorKey high = colorKey(first, index);
+        if (time <= high.time)
+        {
+            if (high.time == low.time)
+                return low.value;
+            float t = (time - low.time) / (high.time - low.time);
+            if (mode == 5u)
+                return t > 0.5 ? high.value : low.value;
+            if (mode == 2u || mode == 3u)
+            {
+                float t2 = t * t;
+                float t3 = t2 * t;
+                return low.value * (2.0 * t3 - 3.0 * t2 + 1.0)
+                    + high.value * (-2.0 * t3 + 3.0 * t2)
+                    + low.outTangent * (t3 - 2.0 * t2 + t) + high.inTangent * (t3 - t2);
+            }
+            return low.value + (high.value - low.value) * t;
+        }
+        low = high;
+    }
+    return low.value;
+}
+
+// C's fmod, whatever rounding the division takes.
+float exactFmod(float value, float range)
+{
+    float rest = value - trunc(value / range) * range;
+    if (value >= 0.0)
+        return rest >= range ? rest - range : (rest < 0.0 ? rest + range : rest);
+    return rest <= -range ? rest + range : (rest > 0.0 ? rest - range : rest);
+}
+
+vec3 wrapPosition(vec3 position, uint step, uint first)
+{
+    vec3 point = (taskSteps.values[step].transform * vec4(position, 1.0)).xyz - taskSteps.values[step].boxMax.xyz;
+    vec3 ranges = taskSteps.values[step].boxMin.xyz;
+    vec3 halfRange = ranges * 0.5;
+    for (uint axis = 0u; axis < 3u; ++axis)
+    {
+        float range = ranges[axis];
+        if (point[axis] < -halfRange[axis])
+            point[axis] = halfRange[axis] + exactFmod(point[axis] - halfRange[axis], range);
+        else if (point[axis] > halfRange[axis])
+            point[axis] = exactFmod(point[axis] + halfRange[axis], range) - halfRange[axis];
+    }
+    return (taskSteps.values[first].transform * vec4(point, 1.0)).xyz;
+}
+
+void operateWeather(uint index, uint wrap, uint first, float alpha)
+{
+    float alive = taskParticles.values[index].angleAlive.w;
+    vec3 position = wrapPosition(taskParticles.values[index].positionAge.xyz, wrap, first);
+    taskParticles.values[index].positionAge.xyz = position;
+    if (alive > 0.0)
+        taskParticles.values[index].sizeAlpha.zw = vec2(alpha);
+}
+
+// Each operator reads and writes only the fields it uses.
+void operateParticle(uint index, uint step, uint first)
+{
+    uint action = taskSteps.values[step].action;
+    if (action == 11u)
+    {
+        vec3 position = wrapPosition(taskParticles.values[index].positionAge.xyz, step, first);
+        taskParticles.values[index].positionAge.xyz = position;
+        return;
+    }
+    if (taskParticles.values[index].angleAlive.w <= 0.0)
+        return;
+    if (action == 12u)
+    {
+        taskParticles.values[index].sizeAlpha.zw = vec2(taskSteps.values[step].boxMin.x);
+        return;
+    }
+    if (action == 2u)
+    {
+        vec4 fade = taskSteps.values[step].boxMin;
+        float size = fade.z;
+        float age = taskParticles.values[index].positionAge.w;
+        float remaining = taskParticles.values[index].velocityLife.w - age;
+        if (age < fade.x && fade.x != 0.0)
+            size *= age / fade.x;
+        if (remaining < fade.y && fade.y != 0.0)
+            size *= remaining / fade.y;
+        taskParticles.values[index].sizeAlpha.xy = vec2(size);
+        return;
+    }
+    if (action == 4u)
+    {
+        vec4 color = particleColor(
+            taskParticles.values[index].positionAge.w / taskParticles.values[index].velocityLife.w, step, first);
+        taskParticles.values[index].colorStart = vec4(color.rgb, 1.0);
+        taskParticles.values[index].colorEnd = vec4(color.rgb, 1.0);
+        taskParticles.values[index].sizeAlpha.zw = vec2(color.a);
+        return;
+    }
+    if (action != 3u && action != 5u && action != 6u && action != 7u)
+        return;
+    vec3 position = taskParticles.values[index].positionAge.xyz;
+    vec3 velocity = taskParticles.values[index].velocityLife.xyz;
+    vec4 box = taskSteps.values[step].boxMin;
+    vec4 axis = taskSteps.values[step].direction;
+    float dt = taskSteps.values[step].dt;
+    if (action == 3u)
+    {
+        uint kind = taskSteps.values[step].count;
+        vec3 direction = axis.xyz;
+        float distance = 0.0;
+        if (kind == 0u)
+            distance = abs(dot(direction, position - box.xyz));
+        else if (kind == 1u)
+        {
+            direction = box.xyz - position;
+            distance = length(direction);
+            direction = unitVector(direction);
+        }
+        else
+            return;
+        float decay = box.w == 0.0 ? 1.0 : exp(-box.w * distance);
+        velocity += direction * axis.w * dt * decay * 1.6;
+    }
+    else if (action == 5u)
+    {
+        uint kind = taskSteps.values[step].count;
+        uint shape = taskSteps.values[step].seed;
+        vec3 direction = position - box.xyz;
+        float distance = length(direction);
+        direction = unitVector(direction);
+        float decay = 1.0;
+        if (kind == 1u)
+            decay = 1.0 - distance / box.w;
+        else if (kind == 2u)
+            decay = exp(-distance / box.w);
+        if (decay <= 0.0)
+            return;
+        vec3 explosion = vec3(0.0);
+        if (shape == 0u)
+            explosion = direction;
+        else if (shape == 1u)
+            explosion = unitVector(direction - axis.xyz * dot(axis.xyz, direction));
+        else if (shape == 2u)
+        {
+            explosion = axis.xyz;
+            if (dot(explosion, direction) < 0.0)
+                explosion = -explosion;
+        }
+        velocity += explosion * axis.w * decay * dt;
+    }
+    else if (action == 6u)
+    {
+        vec4 plane = taskSteps.values[step].speedLife;
+        vec3 normal = plane.xyz;
+        float distance = dot(normal, position) + plane.w;
+        float speed = dot(velocity, normal);
+        if (distance * speed >= 0.0 || distance * (distance + speed * dt) > 0.0)
+            return;
+        vec4 side = taskSteps.values[step].boxMax;
+        vec3 relative = position - box.xyz;
+        float x = dot(relative, side.xyz);
+        float y = dot(relative, axis.xyz);
+        if (-side.w > x || side.w < x || -axis.w > y || axis.w < y)
+            return;
+        velocity = (velocity - normal * (2.0 * speed)) * box.w;
+    }
+    else
+    {
+        vec3 center = position - box.xyz;
+        bool insideSphere = dot(center, center) <= box.w;
+        if (!insideSphere && dot(center, velocity) >= 0.0)
+            return;
+        float speed2 = dot(velocity, velocity);
+        float b = -dot(center, velocity) / speed2;
+        vec3 u = center + velocity * b;
+        if (!insideSphere && dot(u, u) >= box.w)
+            return;
+        float d = (box.w - dot(u, u)) / speed2;
+        float k = insideSphere ? sqrt(d) + b : b - sqrt(d);
+        if (!(k < dt))
+            return;
+        vec3 normal = unitVector(position + velocity * k - box.xyz);
+        velocity = (velocity - normal * (2.0 * dot(velocity, normal))) * axis.w;
+    }
+    taskParticles.values[index].velocityLife.xyz = velocity;
+}
+
+// Steps that touch only the particle at each rank.
+bool operatorStep(uint action)
+{
+    return action != 0u && action != 1u && action != 8u && action != 9u && action != 10u && action != 13u;
+}
+
+bool rankStep(uint action)
+{
+    return action == 1u || operatorStep(action);
+}
+
+void collectDead(uint used, uint lane)
+{
+    uint width = used / gl_WorkGroupSize.x;
+    uint extra = used % gl_WorkGroupSize.x;
+    uint first = lane * width + min(lane, extra);
+    uint last = first + width + uint(lane < extra);
+    uint count = 0u;
+    for (uint rank = first; rank < last; ++rank)
+        count += slots.values[orderBase + rank * 2u];
+    localOrder[lane].x = count;
+    barrier();
+    if (lane == 0u)
+    {
+        uint freeCount = slots.values[taskSlots + 1u];
+        // Parts past the used count hold no ranks.
+        for (uint part = 0u; part < min(gl_WorkGroupSize.x, used); ++part)
+        {
+            uint partCount = localOrder[part].x;
+            localOrder[part].x = freeCount;
+            freeCount += partCount;
+        }
+        slots.values[taskSlots + 1u] = freeCount;
+    }
+    barrier();
+    uint offset = localOrder[lane].x;
+    for (uint rank = first; rank < last; ++rank)
+        if (slots.values[orderBase + rank * 2u] != 0u)
+            slots.values[taskSlots + 4u + offset++] = slots.values[orderBase + rank * 2u + 1u];
+}
+
+void main()
+{
+    uint taskIndex = params.mode == 0u ? gl_WorkGroupID.x : 0u;
+    // Separate buffer references avoid AMD miscompilation.
+    taskParticles = params.tasks.values[taskIndex].particles;
+    taskSteps = params.tasks.values[taskIndex].steps;
+    stepWords = StepWords(taskSteps);
+    taskCapacity = params.tasks.values[taskIndex].capacity;
+    uint taskFirst = params.tasks.values[taskIndex].first;
+    uint taskCount = params.tasks.values[taskIndex].count;
+    taskSlots = params.tasks.values[taskIndex].slots;
+    slots = SlotBuffer(taskParticles);
+    orderBase = taskSlots + 4u + ((taskCapacity + 1u) & ~1u);
+    uint lane = gl_LocalInvocationID.x;
+#if @gridSort
+    // Collection and block sorts touch different words.
+    if (params.mode == 3u)
+    {
+        if (gl_WorkGroupID.x + 1u == gl_NumWorkGroups.x)
+            collectDead(slots.values[taskSlots], lane);
+        else
+            sortGridBlock(taskFirst);
+    }
+    else
+        placeGridEntry(slots.values[taskSlots]);
+#else
+    if (params.mode == 1u)
+    {
+        uint rank = gl_GlobalInvocationID.x;
+        uint used = slots.values[taskSlots];
+        if (rank < used)
+        {
+            uint particle = slots.values[orderBase + rank * 2u + 1u];
+            bool alive = taskParticles.values[particle].angleAlive.w > 0.0;
+            updateParticle(particle, taskSteps.values[taskFirst].dt, taskSteps.values[taskFirst].seed ^ rank);
+            slots.values[orderBase + rank * 2u]
+                = uint(alive && taskParticles.values[particle].angleAlive.w <= 0.0);
+        }
+        return;
+    }
+    if (params.mode == 2u)
+    {
+        collectDead(slots.values[taskSlots], lane);
+        memoryBarrierBuffer();
+        barrier();
+        if (taskSteps.values[taskFirst].count != 0u)
+            sortParticles(taskFirst);
+        return;
+    }
+    uint end = taskFirst + taskCount;
+    for (uint index = taskFirst; index < end; ++index)
+    {
+        uint action = taskSteps.values[index].action;
+        uint count = taskSteps.values[index].count;
+        uint dataCount = action == 4u ? count / 4u + uint(count % 4u != 0u) : 0u;
+        if (action == 10u)
+        {
+            uint vertices = floatBitsToUint(taskSteps.values[index].boxMin.w);
+            dataCount = vertices / 13u + uint(vertices % 13u != 0u);
+        }
+        if (action == 11u || action == 13u)
+            dataCount = 1u;
+        if (dataCount > end - index - 1u)
+            return;
+        bool weatherPair = false;
+        if (action == 11u && end - index > 2u)
+            weatherPair = taskSteps.values[index + 2u].action == 12u;
+        if (action == 0u || action == 10u || action == 13u)
+            spawnParticles(index, index + 1u, lane);
+        else if (action == 1u)
+        {
+            float dt = taskSteps.values[index].dt;
+            uint seed = taskSteps.values[index].seed;
+            uint used = slots.values[taskSlots];
+            for (uint rank = lane; rank < used; rank += gl_WorkGroupSize.x)
+            {
+                uint particle = slots.values[orderBase + rank * 2u + 1u];
+                bool alive = taskParticles.values[particle].angleAlive.w > 0.0;
+                updateParticle(particle, dt, seed ^ rank);
+                slots.values[orderBase + rank * 2u]
+                    = uint(alive && taskParticles.values[particle].angleAlive.w <= 0.0);
+            }
+            memoryBarrierBuffer();
+            barrier();
+            collectDead(used, lane);
+        }
+        else if (action == 8u)
+        {
+            if (lane == 0u)
+                emitParticle(index);
+        }
+        else if (action == 9u)
+        {
+            uint used = slots.values[taskSlots];
+            for (uint particle = lane; particle < used; particle += gl_WorkGroupSize.x)
+                taskParticles.values[particle].angularVelocity.w = 1.0;
+        }
+        else
+        {
+            uint used = slots.values[taskSlots];
+            float alpha = 0.0;
+            if (weatherPair)
+                alpha = taskSteps.values[index + 2u].boxMin.x;
+            for (uint rank = lane; rank < used; rank += gl_WorkGroupSize.x)
+            {
+                uint particle = slots.values[orderBase + rank * 2u + 1u];
+                if (weatherPair)
+                    operateWeather(particle, index, index + 1u, alpha);
+                else
+                    operateParticle(particle, index, index + 1u);
+            }
+        }
+        index += dataCount + uint(weatherPair);
+        // Operators keep each rank on one lane until the update.
+        if (!operatorStep(action) || index + 1u >= end || !rankStep(taskSteps.values[index + 1u].action))
+        {
+            memoryBarrierBuffer();
+            barrier();
+        }
+        if (action == 1u && count != 0u)
+            sortParticles(index);
+    }
+#endif
+}

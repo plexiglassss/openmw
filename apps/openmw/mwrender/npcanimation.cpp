@@ -7,6 +7,7 @@
 #include <osgUtil/RenderBin>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 
 #include <components/misc/rng.hpp>
 
@@ -20,6 +21,7 @@
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/keyframe.hpp>
 #include <components/sceneutil/lightcommon.hpp>
+#include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/textkeymap.hpp>
 #include <components/sceneutil/userdata.hpp>
 #include <components/sceneutil/visitor.hpp>
@@ -306,8 +308,15 @@ namespace MWRender
             mPtr, mPtr.getCellRef().getScale(), true); // apply race height after view change
 
         mAmmunition.reset();
+        if (viewChange && mCaptureScene != nullptr)
+        {
+            // GPU surface paths cache StateSet identity.
+            if (const osg::StateSet* state = mObjectRoot->getStateSet())
+                mObjectRoot->setStateSet(new osg::StateSet(*state, osg::CopyOp::SHALLOW_COPY));
+        }
         rebuild();
-        setRenderBin();
+        if (Diagnostics::runtime().mRendererEntry == "opengl")
+            setRenderBin();
 
         if (viewChange && Settings::game().mShieldSheathing)
         {
@@ -338,7 +347,12 @@ namespace MWRender
         {
             osg::State* state = renderInfo.getState();
 
-            PostProcessor* postProcessor = static_cast<PostProcessor*>(renderInfo.getCurrentCamera()->getUserData());
+            PostProcessor* postProcessor = dynamic_cast<PostProcessor*>(renderInfo.getCurrentCamera()->getUserData());
+            if (postProcessor == nullptr)
+            {
+                bin->drawImplementation(renderInfo, previous);
+                return;
+            }
 
             state->applyAttribute(mDepth);
 
@@ -525,6 +539,20 @@ namespace MWRender
 
         setObjectRoot(smodel, true, true, false);
 
+        const auto setFirstPerson = [&] {
+            if (!is1stPerson)
+                return;
+            mObjectRoot->setNodeMask(Mask_FirstPerson);
+            mObjectRoot->addCullCallback(new OverrideFieldOfViewCallback(
+                mFirstPersonFieldOfView, MWBase::Environment::get().getWorld()->getRenderingManager()));
+        };
+        // Vulkan captures parts with their first-person state.
+        const bool vulkan = Diagnostics::runtime().mRendererEntry != "opengl";
+        if (vulkan)
+        {
+            setFirstPerson();
+            setRenderBin();
+        }
         updateParts();
 
         if (!base.empty())
@@ -554,12 +582,8 @@ namespace MWRender
                 loadAdditionalAnimations(VFS::Path::toNormalized(smodel), smodel, directory);
         }
 
-        if (is1stPerson)
-        {
-            mObjectRoot->setNodeMask(Mask_FirstPerson);
-            mObjectRoot->addCullCallback(new OverrideFieldOfViewCallback(
-                mFirstPersonFieldOfView, MWBase::Environment::get().getWorld()->getRenderingManager()));
-        }
+        if (!vulkan)
+            setFirstPerson();
 
         mWeaponAnimationTime->updateStartTime();
     }
@@ -597,6 +621,8 @@ namespace MWRender
 
     void NpcAnimation::updateParts()
     {
+        mFootShapes.clear();
+        mFeetReady = false;
         if (!mObjectRoot.get())
             return;
 
@@ -680,7 +706,10 @@ namespace MWRender
                 addOrReplaceIndividualPart(ESM::PRT_Hair, -1, 1, mHairModel);
         }
         if (mViewMode == VM_HeadOnly)
+        {
+            refreshGpuInstances();
             return;
+        }
 
         if (mPartPriorities[ESM::PRT_Shield] < 1)
         {
@@ -692,7 +721,10 @@ namespace MWRender
                 addOrReplaceIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1,
                     Misc::ResourceHelpers::correctMeshPath(light->mModel.getNormalized()), false, nullptr, true);
                 if (mObjectParts[ESM::PRT_Shield])
+                {
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(), SceneUtil::LightCommon(*light));
+                    mExtraLightSource->setFirstPerson(mViewMode == VM_FirstPerson);
+                }
             }
         }
 
@@ -716,6 +748,7 @@ namespace MWRender
 
         if (wasArrowAttached)
             attachArrow();
+        refreshGpuInstances();
     }
 
     PartHolderPtr NpcAnimation::insertBoundedPart(VFS::Path::NormalizedView model, std::string_view bonename,
@@ -970,6 +1003,7 @@ namespace MWRender
 
     void NpcAnimation::showWeapons(bool showWeapon)
     {
+        const bool changed = showWeapon != mShowWeapons;
         mShowWeapons = showWeapon;
         mAmmunition.reset();
         if (showWeapon)
@@ -1005,6 +1039,8 @@ namespace MWRender
 
         updateHolsteredWeapon(!mShowWeapons);
         updateQuiver();
+        if (changed)
+            refreshGpuInstances();
     }
 
     bool NpcAnimation::updateCarriedLeftVisible(ESM::RefId weaptype) const
@@ -1034,6 +1070,7 @@ namespace MWRender
 
     void NpcAnimation::showCarriedLeft(bool show)
     {
+        const bool changed = show != mShowCarriedLeft;
         mShowCarriedLeft = show;
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         MWWorld::ConstContainerStoreIterator iter = inv.getSlot(MWWorld::InventoryStore::Slot_CarriedLeft);
@@ -1054,19 +1091,26 @@ namespace MWRender
                 if (mesh.empty())
                     reserveIndividualPart(ESM::PRT_Shield, MWWorld::InventoryStore::Slot_CarriedLeft, 1);
                 if (iter->getType() == ESM::Light::sRecordId && mObjectParts[ESM::PRT_Shield])
+                {
                     addExtraLight(mObjectParts[ESM::PRT_Shield]->getNode()->asGroup(),
                         SceneUtil::LightCommon(*iter->get<ESM::Light>()->mBase));
+                    mExtraLightSource->setFirstPerson(mViewMode == VM_FirstPerson);
+                }
             }
         }
         else
             removeIndividualPart(ESM::PRT_Shield);
 
         updateHolsteredShield(mShowCarriedLeft);
+        if (changed)
+            refreshGpuInstances();
     }
 
     void NpcAnimation::attachArrow()
     {
         WeaponAnimation::attachArrow(mPtr);
+        if (mAmmunition != nullptr)
+            markAttachedPart(*mAmmunition->getNode());
 
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         MWWorld::ConstContainerStoreIterator ammo = inv.getSlot(MWWorld::InventoryStore::Slot_Ammunition);
@@ -1079,6 +1123,7 @@ namespace MWRender
         }
 
         updateQuiver();
+        refreshGpuInstances();
     }
 
     void NpcAnimation::detachArrow()

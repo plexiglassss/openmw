@@ -7,9 +7,11 @@
         <Property key="Resolution" value="58"/>
         <Codes>
             <Code range="33 126"/>
+            <Code range="160 191"/>
             <Code range="192 382"/>
             <Code range="1025 1105"/>
             <Code range="8470"/>
+            <Code range="9472 9727"/>
             <Code hide="128"/>
             <Code hide="1026 1039"/>
             <Code hide="1104"/>

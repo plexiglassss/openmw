@@ -3,6 +3,7 @@
 
 #include <components/lua/luastate.hpp>
 #include <components/lua/utilpackage.hpp>
+#include <components/misc/finitevalues.hpp>
 #include <components/testing/expecterror.hpp>
 
 namespace
@@ -31,6 +32,24 @@ namespace
     std::string getAsString(sol::state_view& lua, std::string luaCode)
     {
         return LuaUtil::toString(lua.safe_script("return " + luaCode));
+    }
+
+    TEST_F(LuaUtilPackageTest, FiniteValueBindingsAcceptNumbersAndVectors)
+    {
+        sol::state_view lua = mLuaState.unsafeState();
+        lua["finitePoint"] = [](Misc::FiniteFloat scale, Misc::FiniteVec3f point, float offset) {
+            return point.mValue * scale.mValue + osg::Vec3f(offset, offset, offset);
+        };
+        EXPECT_TRUE(get<bool>(lua, "finitePoint(2, util.vector3(1, 2, 3), 4) == util.vector3(6, 8, 10)"));
+        const sol::table values = lua.create_table_with("scale", 1.5f);
+        EXPECT_FLOAT_EQ(values["scale"].get_or<Misc::FiniteFloat>(1.f).mValue, 1.5f);
+        EXPECT_FLOAT_EQ(values["missing"].get_or<Misc::FiniteFloat>(1.f).mValue, 1.f);
+        EXPECT_ERROR(lua.safe_script("finitePoint(math.huge, util.vector3(1, 2, 3), 4)"),
+            "Value must be a finite number");
+        EXPECT_ERROR(lua.safe_script("finitePoint(0/0, util.vector3(1, 2, 3), 4)"),
+            "Value must be a finite number");
+        EXPECT_ERROR(lua.safe_script("finitePoint(2, util.vector3(1, math.huge, 3), 4)"),
+            "Vector must contain finite numbers");
     }
 
     TEST_F(LuaUtilPackageTest, Vector2)

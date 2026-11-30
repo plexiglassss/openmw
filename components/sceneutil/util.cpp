@@ -12,6 +12,7 @@
 #include <osgUtil/RenderStage>
 #include <osgViewer/Renderer>
 
+#include <components/misc/osguservalues.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/texturetype.hpp>
@@ -90,6 +91,7 @@ namespace SceneUtil
     void GlowUpdater::removeTexture(osg::StateSet* stateset)
     {
         stateset->removeTextureAttribute(mTexUnit, osg::StateAttribute::TEXTURE);
+        stateset->removeTextureAttribute(mTexUnit, TextureType::AttributeType);
         stateset->removeUniform("envMapColor");
 
         osg::StateSet::TextureAttributeList& list = stateset->getTextureAttributeList();
@@ -232,6 +234,7 @@ namespace SceneUtil
         writableStateSet->setTextureAttribute(texUnit, textures.front(), osg::StateAttribute::ON);
         writableStateSet->setTextureAttribute(texUnit, new TextureType("envMap"), osg::StateAttribute::ON);
         writableStateSet->addUniform(new osg::Uniform("envMapColor", glowColor));
+        writableStateSet->setUserValue(Misc::OsgUserValues::sGlow, true);
         resourceSystem->getSceneManager()->recreateShaders(std::move(node));
 
         return glowUpdater;

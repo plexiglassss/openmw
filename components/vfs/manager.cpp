@@ -14,6 +14,39 @@
 
 namespace VFS
 {
+    thread_local FileDependencies* FileDependencies::sCurrent = nullptr;
+
+    FileDependencies::FileDependencies(const Manager& manager)
+        : mManager(manager)
+        , mPrevious(sCurrent)
+    {
+        sCurrent = this;
+    }
+
+    FileDependencies::~FileDependencies()
+    {
+        sCurrent = mPrevious;
+    }
+
+    void Manager::recordDependency(std::string_view name) const
+    {
+        if (FileDependencies* dependencies = FileDependencies::sCurrent;
+            dependencies != nullptr && &dependencies->mManager == this && dependencies->mComplete)
+        {
+            if (dependencies->mPaths.size() < 4096)
+                dependencies->mPaths.emplace(name);
+            else
+                dependencies->mComplete = false;
+        }
+    }
+
+    void Manager::discardDependencies() const
+    {
+        if (FileDependencies* dependencies = FileDependencies::sCurrent;
+            dependencies != nullptr && &dependencies->mManager == this)
+            dependencies->mComplete = false;
+    }
+
     Manager::Manager() = default;
 
     Manager::~Manager() = default;
@@ -86,11 +119,13 @@ namespace VFS
 
     bool Manager::exists(const Path::Normalized& name) const
     {
+        recordDependency(name.value());
         return mIndex.find(name) != mIndex.end();
     }
 
     bool Manager::exists(Path::NormalizedView name) const
     {
+        recordDependency(name.value());
         return mIndex.find(name) != mIndex.end();
     }
 
@@ -110,6 +145,14 @@ namespace VFS
         if (found == mIndex.end())
             throw std::runtime_error("Resource '" + std::string(name.value()) + "' not found");
         return found->second->getLastModified();
+    }
+
+    const std::filesystem::path& Manager::getSourcePath(VFS::Path::NormalizedView name) const
+    {
+        const auto found = mIndex.find(name);
+        if (found == mIndex.end())
+            throw std::runtime_error("Resource '" + std::string(name.value()) + "' not found");
+        return found->second->getSourcePath();
     }
 
     std::string Manager::getStem(VFS::Path::NormalizedView name) const
@@ -152,6 +195,7 @@ namespace VFS
     Files::IStreamPtr Manager::findNormalized(std::string_view normalizedPath) const
     {
         assert(Path::isNormalized(normalizedPath));
+        recordDependency(normalizedPath);
         const auto it = mIndex.find(normalizedPath);
         if (it == mIndex.end())
             return nullptr;

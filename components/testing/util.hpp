@@ -68,8 +68,11 @@ namespace TestingOpenMW
 
         std::string getStem() const override { return "TestFile"; }
 
+        const std::filesystem::path& getSourcePath() const override { return mSourcePath; }
+
     private:
         const std::string mContent;
+        const std::filesystem::path mSourcePath;
     };
 
     struct VFSTestData : public VFS::Archive

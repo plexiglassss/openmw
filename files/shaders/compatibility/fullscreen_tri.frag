@@ -1,10 +1,11 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
-varying vec2 uv;
+osg_Varying(vec2, uv)
 
 #include "lib/core/fragment.h.glsl"
 
 void main()
 {
-    gl_FragColor = samplerLastShader(uv);
+    osg_FragColor = samplerLastShader(uv);
 }

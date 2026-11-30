@@ -1,4 +1,4 @@
-#version 430 core
+#version @glslVersion
 
 layout(local_size_x = @workGroupSize, local_size_y = 1, local_size_z = 1) in;
 
@@ -10,21 +10,106 @@ shared uint g_Count;
 shared uint g_Offset;
 shared uint g_List[@maxLightsPerCluster];
 
+#if __VERSION__ >= 450
+// Clusters past the cap depth keep a capped list.
+layout(push_constant) uniform LightCullParams
+{
+    /// Lights, first capped cluster, cap, mask words before lights.
+    uvec4 capShape;
+    /// Longest list the depth pass skips, then tiles per slice.
+    uvec2 boundShape;
+    /// Score ratio a light fades over, as log2.
+    float capBand;
+};
+
+// Tiles with a long list, for the depth pass.
+layout(std430, set = 0, binding = 47) restrict buffer BoundWorkBuffer
+{
+    /// Indirect dispatch: listed tiles, one, one.
+    uint boundGroups[4];
+    /// Hits per tile, then the listed tiles.
+    uint boundTiles[];
+};
+
+layout(std430, set = 0, binding = 35) restrict buffer LightMaskBuffer
+{
+    uint gpuLightMasks[];
+};
+
+shared float g_Score[@maxLightsPerCluster];
+shared float g_Threshold;
+shared uint g_Kept;
+
+// Brightness times projected area at the box's depth.
+float capScore(PointLight light, vec3 boxMin, vec3 boxMax)
+{
+    vec3 closest = clamp(light.position.xyz, boxMin, boxMax);
+    // calcAttenuation's edge fade peaks at the nearest box point.
+    float reach = distance(closest, light.position.xyz) / max(light.radius, 1e-3);
+    float edge = clamp((reach - 0.75) / 0.25, 0.0, 1.0);
+    edge = (1.0 - edge * edge) * (1.0 - edge * edge);
+    float size = light.radius / max(clamp(-light.position.z, -boxMax.z, -boxMin.z), 1.0);
+    vec3 colour = abs(light.diffuse.rgb) + abs(light.ambient.rgb) + abs(light.specular.rgb);
+    return dot(colour, vec3(0.2126, 0.7152, 0.0722)) * size * size * edge;
+}
+
+// Keeps the highest scores; those near the cut fade.
+void capCluster()
+{
+    uint count = min(g_Count, uint(@maxLightsPerCluster));
+    uint cap = capShape.z;
+    if (gl_WorkGroupID.x < capShape.y || count <= cap)
+        return;
+    // One candidate per invocation.
+    uint slot = gl_LocalInvocationIndex;
+    bool listed = slot < count;
+    uint light = listed ? g_List[slot] : 0u;
+    PointLight source = pointLight[light];
+    float score = capScore(source, g_cluster.minPoint.xyz, g_cluster.maxPoint.xyz);
+    if (listed)
+        g_Score[slot] = score;
+    if (slot == 0u)
+        g_Kept = 0u;
+    barrier();
+    // Equal scores rank by light index.
+    uint rank = 0u;
+    if (listed)
+        for (uint i = 0u; i < count; ++i)
+            rank += uint(g_Score[i] > score || (g_Score[i] == score && g_List[i] < light));
+    if (listed && rank == cap)
+        g_Threshold = score;
+    barrier();
+    float threshold = g_Threshold;
+    bool kept = listed && rank < cap && score > threshold;
+    float weight = threshold > 0.0 ? smoothstep(0.0, 1.0, log2(score / threshold) / capBand) : 1.0;
+    uint entry = light;
+    if (kept && weight < 1.0)
+    {
+        // Faded copies follow the lights, cap per cluster.
+        entry = capShape.x + (gl_WorkGroupID.x - capShape.y) * cap + rank;
+        source.diffuse *= weight;
+        source.ambient *= weight;
+        // The fourth word holds the unmultiplied radius.
+        source.specular.rgb *= weight;
+        pointLight[entry] = source;
+        if (capShape.w != ~0u)
+            gpuLightMasks[capShape.w + entry] = gpuLightMasks[capShape.w + light];
+    }
+    if (kept)
+        atomicAdd(g_Kept, 1u);
+    // Every rank loop has read the list.
+    barrier();
+    if (kept)
+        g_List[rank] = entry;
+    if (slot == 0u)
+        g_Count = g_Kept;
+}
+#endif
+
 bool sphereAABBIntersection(vec3 center, float radius, vec3 aabbMin, vec3 aabbMax)
 {
     vec3 closestPoint = clamp(center, aabbMin, aabbMax);
     return dot(closestPoint - center, closestPoint - center) <= radius * radius;
-}
-
-bool testSphereAABB(int i, Cluster cluster)
-{
-    vec3 center = pointLight[i].position.xyz;
-    float radius = pointLight[i].radius;
-
-    vec3 aabbMin = cluster.minPoint.xyz;
-    vec3 aabbMax = cluster.maxPoint.xyz;
-
-    return sphereAABBIntersection(center, radius, aabbMin, aabbMax);
 }
 
 void main()
@@ -38,8 +123,17 @@ void main()
 
     uint index = 0;
 
+#if __VERSION__ >= 450
+    for (uint i = gl_LocalInvocationIndex; i < capShape.x; i += @workGroupSize) {
+#else
     for (uint i = gl_LocalInvocationIndex; i < pointLight.length(); i += @workGroupSize) {
+#endif
         PointLight light = pointLight[i];
+#if __VERSION__ >= 450
+        // Negative lights shade from their own list.
+        if (negativeLight(light))
+            continue;
+#endif
 
         vec3 center = light.position.xyz;
         float radius = light.radius;
@@ -58,7 +152,25 @@ void main()
 
     barrier();
 
+#if __VERSION__ >= 450
+    capCluster();
+    // An uncapped cluster returns early; the count must settle.
+    barrier();
+#endif
+
     if (gl_LocalInvocationIndex == 0) {
+#if __VERSION__ >= 450
+        // Every invocation counts before it breaks.
+        g_Count = min(g_Count, uint(@maxLightsPerCluster));
+        uint tiles = boundShape.y;
+        // A tile's first long list queues it once.
+        if (g_Count > boundShape.x && atomicAdd(boundTiles[gl_WorkGroupID.x % tiles], 1u) == 0u)
+        {
+            boundTiles[tiles + atomicAdd(boundGroups[0], 1u)] = gl_WorkGroupID.x % tiles;
+            boundGroups[1] = 1u;
+            boundGroups[2] = 1u;
+        }
+#endif
         g_Offset = atomicAdd(globalLightIndexCount, g_Count);
         lightGrid[gl_WorkGroupID.x] = LightGrid(g_Offset, g_Count);
     }

@@ -19,6 +19,10 @@
 
 #include "mwshadowtechnique.hpp"
 
+#include "farshadow.hpp"
+#include "localshadows.hpp"
+#include "worldshadows.hpp"
+
 #include <osgShadow/ShadowedScene>
 #include <osg/CullFace>
 #include <osg/Geometry>
@@ -26,8 +30,12 @@
 #include <osg/Depth>
 #include <osg/ClipControl>
 
+#include <algorithm>
 #include <sstream>
 #include <vector>
+
+#include <components/diagnostics/identity.hpp>
+#include <components/diagnostics/scope.hpp>
 
 #include "glextensions.hpp"
 #include "shadowsbin.hpp"
@@ -888,6 +896,11 @@ void SceneUtil::MWShadowTechnique::disableDebugHUD()
     _debugHud = nullptr;
 }
 
+const osg::Vec3Array* SceneUtil::MWShadowTechnique::getDebugFrustum(unsigned int traversalNumber) const
+{
+    return _debugHud ? _debugHud->getFrustumVertices(traversalNumber) : nullptr;
+}
+
 void SceneUtil::MWShadowTechnique::setSplitPointUniformLogarithmicRatio(double ratio)
 {
     _splitPointUniformLogRatio = ratio;
@@ -967,16 +980,46 @@ void SceneUtil::MWShadowTechnique::setupCastingShader(Shader::ShaderManager & sh
 {
     // This can't be part of the constructor as OSG mandates that there be a trivial constructor available
 
-    osg::ref_ptr<osg::Shader> castingVertexShader = shaderManager.getShader("shadowcasting.vert");
-    std::string useGPUShader4 = SceneUtil::getGLExtensions().isGpuShader4Supported ? "1" : "0";
+    const bool vulkan = Diagnostics::runtime().mRendererEntry != "opengl";
+    osg::ref_ptr<osg::Shader> castingVertexShader = vulkan ? nullptr : shaderManager.getShader("shadowcasting.vert");
+    std::string useGPUShader4
+        = SceneUtil::glExtensionsReady() && SceneUtil::getGLExtensions().isGpuShader4Supported ? "1" : "0";
+    const auto twin = [&](const Shader::ShaderManager::DefineMap& defines) {
+        return shaderManager.getProgram(shaderManager.getShader("shadowcasting.vert", defines),
+            shaderManager.getShader("shadowcasting.frag", defines), nullptr, {},
+            Shader::ProgramCapability::Instanced | Shader::ProgramCapability::ArrayMaterial);
+    };
     for (int alphaFunc = GL_NEVER; alphaFunc <= GL_ALWAYS; ++alphaFunc)
     {
+        Shader::ShaderManager::DefineMap defines{ { "alphaFunc", std::to_string(alphaFunc) },
+            { "alphaToCoverage", "0" }, { "adjustCoverage", "1" }, { "useGPUShader4", useGPUShader4 } };
         auto& program = _castingPrograms[alphaFunc - GL_NEVER];
-        program = shaderManager.getProgram(castingVertexShader,
-            shaderManager.getShader("shadowcasting.frag",
-                { { "alphaFunc", std::to_string(alphaFunc) }, { "alphaToCoverage", "0" }, { "adjustCoverage", "1" },
-                    { "useGPUShader4", useGPUShader4 } }));
+        // Vulkan twins take one define map for both stages.
+        program = shaderManager.getProgram(
+            vulkan ? shaderManager.getShader("shadowcasting.vert", defines) : castingVertexShader,
+            shaderManager.getShader("shadowcasting.frag", defines), nullptr, {},
+            Shader::ProgramCapability::Instanced | Shader::ProgramCapability::ArrayMaterial);
+        if (!vulkan)
+            continue;
+        Shader::ShaderManager::DefineMap grass = defines;
+        grass["groundcoverCaster"] = "1";
+        _grassPrograms[alphaFunc - GL_NEVER] = twin(grass);
+        // Only passes the bounce samples write colour cells.
+        Shader::ShaderManager::DefineMap colour = defines;
+        colour["casterColour"] = "1";
+        grass["casterColour"] = "1";
+        _colourPrograms[alphaFunc - GL_NEVER] = twin(colour);
+        _grassColourPrograms[alphaFunc - GL_NEVER] = twin(grass);
+        defines["cascadeBlocker"] = "1";
+        _blockerPrograms[alphaFunc - GL_NEVER] = twin(defines);
     }
+}
+
+SceneUtil::CasterPrograms SceneUtil::MWShadowTechnique::getCasterPrograms() const
+{
+    const auto list = [](const auto& family) { return std::vector(family.begin(), family.end()); };
+    return { list(_castingPrograms), list(_blockerPrograms), list(_grassPrograms), list(_colourPrograms),
+        list(_grassColourPrograms) };
 }
 
 MWShadowTechnique::ViewDependentData* MWShadowTechnique::createViewDependentData(osgUtil::CullVisitor* /*cv*/)
@@ -1062,6 +1105,31 @@ void MWShadowTechnique::update(osg::NodeVisitor& nv)
 {
     OSG_INFO<<"MWShadowTechnique::update(osg::NodeVisitor& "<<&nv<<")"<<std::endl;
     _shadowedScene->osg::Group::traverse(nv);
+    // Slots read the cubes of this frame.
+    if (mWorldShadows && nv.getFrameStamp())
+        mWorldShadows->update(nv.getTraversalNumber(), nv.getFrameStamp()->getSimulationTime());
+    if (mLocalShadows && nv.getFrameStamp())
+        mLocalShadows->update(nv.getTraversalNumber(), nv.getFrameStamp()->getSimulationTime());
+}
+
+void MWShadowTechnique::setLocalShadows(std::unique_ptr<LocalShadowManager> shadows)
+{
+    mLocalShadows = std::move(shadows);
+}
+
+void MWShadowTechnique::setWorldShadows(std::unique_ptr<WorldShadowManager> shadows)
+{
+    mWorldShadows = std::move(shadows);
+}
+
+void MWShadowTechnique::setFarShadows(std::unique_ptr<FarShadowMap> shadows)
+{
+    mFarShadows = std::move(shadows);
+}
+
+void MWShadowTechnique::setGiSun(std::unique_ptr<FarShadowMap> map)
+{
+    mGiSun = std::move(map);
 }
 
 void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
@@ -1069,6 +1137,12 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
     if (!_enableShadows)
     {
+        // Local maps still cast with the sun pass off indoors.
+        if (_shadowCastingStateSet && mLocalShadows && mLocalShadows->getMode())
+            mLocalShadows->cullSlots(cv, *_shadowCastingStateSet, *getOrCreateShadowsBinStateSet());
+        if (_shadowCastingStateSet && mWorldShadows && mWorldShadows->getMode())
+            mWorldShadows->cullFaces(cv, *_shadowCastingStateSet, *getOrCreateShadowsBinStateSet());
+
         if (mSetDummyStateWhenDisabled)
         {
             osg::ref_ptr<osg::StateSet> dummyState = new osg::StateSet();
@@ -1101,6 +1175,12 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
         _shadowedScene->osg::Group::traverse(cv);
         return;
     }
+
+    if (mLocalShadows && mLocalShadows->getMode())
+        mLocalShadows->cullSlots(cv, *_shadowCastingStateSet, *getOrCreateShadowsBinStateSet());
+
+    if (mWorldShadows && mWorldShadows->getMode())
+        mWorldShadows->cullFaces(cv, *_shadowCastingStateSet, *getOrCreateShadowsBinStateSet());
 
     ViewDependentData* vdd = getViewDependentData(&cv);
 
@@ -1236,6 +1316,13 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
     //    create a list of light sources + their matrices to place them
     selectActiveLights(&cv, vdd);
 
+    if (mFarShadows && !vdd->getLightDataList().empty())
+        mFarShadows->cull(cv, vdd->getLightDataList().front()->lightDir, *_shadowCastingStateSet,
+            *getOrCreateShadowsBinStateSet());
+    if (mGiSun && !vdd->getLightDataList().empty())
+        mGiSun->cull(cv, vdd->getLightDataList().front()->lightDir, *_shadowCastingStateSet,
+            *getOrCreateShadowsBinStateSet());
+
 
     unsigned int pos_x = 0;
     unsigned int textureUnit = settings->getBaseShadowTextureUnit();
@@ -1280,7 +1367,9 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
         // if we are using multiple shadow maps and CastShadowTraversalMask is being used
         // traverse the scene to compute the extents of the objects
-        if (/*numShadowMapsPerLight>1 &&*/ (_shadowedScene->getCastsShadowTraversalMask() & _worldMask) == 0)
+        // Vulkan actors are proxies; the view alone fits the maps.
+        if (/*numShadowMapsPerLight>1 &&*/ (_shadowedScene->getCastsShadowTraversalMask() & _worldMask) == 0
+            && Diagnostics::runtime().mRendererEntry == "opengl")
         {
             // osg::ElapsedTime timer;
 
@@ -1414,6 +1503,12 @@ void MWShadowTechnique::cull(osgUtil::CullVisitor& cv)
 
             osg::ref_ptr<osg::Camera> camera = sd->_camera;
 
+            // The Vulkan frame driver reads the cascade here.
+            if (Diagnostics::runtime().mRendererEntry != "opengl")
+            {
+                camera->setUserValue("clockworkShadowMap", static_cast<int>(sm_i));
+                camera->setUserValue("clockworkSunBlockers", mSunBlockers != 0);
+            }
             camera->setProjectionMatrix(projectionMatrix);
             camera->setViewMatrix(viewMatrix);
 
@@ -1931,7 +2026,7 @@ bool MWShadowTechnique::computeShadowCameraSettings(Frustum& frustum, LightData&
     const ShadowSettings* settings = getShadowedScene()->getShadowSettings();
 
     double dotProduct_v = positionedLight.lightDir * frustum.frustumCenterLine;
-    double gamma_v = acos(dotProduct_v);
+    double gamma_v = acos(std::clamp(dotProduct_v, -1.0, 1.0));
     if (gamma_v<osg::DegreesToRadians(settings->getPerspectiveShadowMapCutOffAngle()) || gamma_v>osg::DegreesToRadians(180.0-settings->getPerspectiveShadowMapCutOffAngle()))
     {
         OSG_INFO<<"View direction and Light direction below tolerance"<<std::endl;
@@ -2177,6 +2272,9 @@ struct ConvexHull
                 if (vertex != testVertex)
                     testVertices.push_back(testVertex);
             }
+            // A lone direction cannot enclose an internal edge.
+            if (testVertices.empty())
+                continue;
             std::vector<double> bearings;
             for (const auto& testVertex : testVertices)
             {
@@ -2964,7 +3062,7 @@ bool MWShadowTechnique::adjustPerspectiveShadowMapCameraSettings(osgUtil::Render
     osg::Vec3d viewdir_v = center_v-eye_v; viewdir_v.normalize();
 
     double dotProduct_v = lightdir * viewdir_v;
-    double gamma_v = acos(dotProduct_v);
+    double gamma_v = acos(std::clamp(dotProduct_v, -1.0, 1.0));
     if (gamma_v<osg::DegreesToRadians(settings->getPerspectiveShadowMapCutOffAngle()) || gamma_v>osg::DegreesToRadians(180-settings->getPerspectiveShadowMapCutOffAngle()))
     {
         // OSG_NOTICE<<"Light and view vectors near parallel - use standard shadow map."<<std::endl;
@@ -3174,6 +3272,8 @@ void MWShadowTechnique::assignShadowStateSettings(osgUtil::CullVisitor& cv, osg:
 void SceneUtil::MWShadowTechnique::assignValidRegionSettings(osgUtil::CullVisitor & cv, osg::Camera* camera, unsigned int sm_i, Uniforms & uniforms)
 {
     osg::Matrix validRegionMatrix = osg::Matrix::inverse(*cv.getModelViewMatrix()) *  camera->getViewMatrix() * camera->getProjectionMatrix();
+    // Vulkan picks cascades by this unwarped projection too.
+    camera->setUserValue("clockworkValidProjection", camera->getProjectionMatrix());
 
     std::string validRegionUniformName = "validRegionMatrix" + std::to_string(sm_i);
     osg::ref_ptr<osg::Uniform> validRegionUniform;
@@ -3214,12 +3314,16 @@ void MWShadowTechnique::cullShadowReceivingScene(osgUtil::CullVisitor* cv) const
 
 void MWShadowTechnique::cullShadowCastingScene(osgUtil::CullVisitor* cv, osg::Camera* camera) const
 {
+    CLOCKWORK_SCOPE("clockwork.cull.cascades");
     OSG_INFO<<"cullShadowCastingScene()"<<std::endl;
 
     // record the traversal mask on entry so we can reapply it later.
     unsigned int traversalMask = cv->getTraversalMask();
 
-    cv->setTraversalMask( traversalMask & _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask() );
+    unsigned int castsMask = _shadowedScene->getShadowSettings()->getCastsShadowTraversalMask();
+    // The blocker pass draws walls and floors behind the casters.
+    castsMask |= mSunBlockers;
+    cv->setTraversalMask( traversalMask & castsMask );
 
         if (camera) camera->accept(*cv);
 
@@ -3429,6 +3533,11 @@ void SceneUtil::MWShadowTechnique::DebugHUD::releaseGLObjects(osg::State* state)
 void SceneUtil::MWShadowTechnique::DebugHUD::setFrustumVertices(osg::ref_ptr<osg::Vec3Array> vertices, unsigned int traversalNumber)
 {
     mFrustumGeometries[traversalNumber % 2]->setVertexArray(vertices);
+}
+
+const osg::Vec3Array* SceneUtil::MWShadowTechnique::DebugHUD::getFrustumVertices(unsigned int traversalNumber) const
+{
+    return dynamic_cast<const osg::Vec3Array*>(mFrustumGeometries[traversalNumber % 2]->getVertexArray());
 }
 
 void SceneUtil::MWShadowTechnique::DebugHUD::addAnotherShadowMap()

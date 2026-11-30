@@ -55,6 +55,12 @@ namespace Shader
 
         void setWeatherParticleOcclusion(bool value) { mWeatherParticleOcclusion = value; }
 
+        /// Material discovery reads no tangents.
+        void setGenerateTangents(bool generate) { mGenerateTangents = generate; }
+
+        /// Material discovery reads no material uniforms.
+        void setMaterialUniforms(bool add) { mMaterialUniforms = add; }
+
         void apply(osg::Node& node) override;
 
         void apply(osg::Drawable& drawable) override;
@@ -80,6 +86,8 @@ namespace Shader
 
         bool mSupportsNormalsRT;
         bool mWeatherParticleOcclusion = false;
+        bool mGenerateTangents = true;
+        bool mMaterialUniforms = true;
 
         ShaderManager& mShaderManager;
         Resource::ImageManager& mImageManager;

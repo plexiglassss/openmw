@@ -14,8 +14,11 @@ namespace MWRender
         Render_NavMesh,
         Render_ActorsPaths,
         Render_RecastMesh,
+        Render_WireframeDepth,
+        Render_ShadowTerm,
+        Render_GIOnly,
+        Render_GIRaymarchOnly,
     };
-
 }
 
 #endif

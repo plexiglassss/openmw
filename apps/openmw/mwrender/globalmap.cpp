@@ -45,6 +45,8 @@
 
 namespace
 {
+    constexpr int sDiffuseMapUnit = 0;
+    constexpr int sAlphaMapUnit = 1;
 
     using MapClock = std::chrono::steady_clock;
     double elapsedMs(MapClock::time_point start)
@@ -362,7 +364,7 @@ namespace MWRender
         dummyTex->setFilter(osg::Texture2D::MAG_FILTER, osg::Texture2D::NEAREST);
         dummyTex->setInternalFormat(GL_ALPHA);
 
-        mRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("alphaMap", 1));
+        mRoot->getOrCreateStateSet()->addUniform(new osg::Uniform("alphaMap", sAlphaMapUnit));
         mRoot->getOrCreateStateSet()->setTextureAttribute(1, dummyTex);
     }
 
@@ -483,7 +485,7 @@ namespace MWRender
             osg::StateSet* stateset = geom->getOrCreateStateSet();
             stateset->setAttribute(depth);
             stateset->setTextureAttribute(0, texture, osg::StateAttribute::ON);
-            stateset->addUniform(new osg::Uniform("diffuseMap", 0));
+            stateset->addUniform(new osg::Uniform("diffuseMap", sDiffuseMapUnit));
             stateset->setMode(GL_DEPTH_TEST, osg::StateAttribute::OFF);
 
             if (mAlphaTexture)
@@ -505,7 +507,9 @@ namespace MWRender
 
             auto& shaderManager = MWBase::Environment::get().getResourceSystem()->getSceneManager()->getShaderManager();
 
-            geom->getOrCreateStateSet()->setAttributeAndModes(shaderManager.getProgram("globalmap"));
+            geom->getOrCreateStateSet()->setAttributeAndModes(shaderManager.getProgram("globalmap",
+                { { "diffuseMapUnit", std::to_string(sDiffuseMapUnit) },
+                    { "alphaMapUnit", std::to_string(sAlphaMapUnit) } }));
 
             camera->addChild(geom);
         }
@@ -806,6 +810,9 @@ namespace MWRender
                 ++it;
                 return false;
             }
+            // A readback still in flight has no pixels yet.
+            if (imageDest.mImage->data() == nullptr)
+                return false;
 
             mOverlayImage->copySubImage(imageDest.mX, imageDest.mY, 0, imageDest.mImage);
             if (camera == mRestoreCamera)

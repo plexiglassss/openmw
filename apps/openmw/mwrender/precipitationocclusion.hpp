@@ -21,6 +21,9 @@ namespace MWRender
 
         void updateRange(const osg::Vec3f range);
 
+        /// Keeps a finer, wider map for marked surfaces.
+        void setCover(bool enabled);
+
     private:
         osg::Group* mSkyNode;
         osg::Group* mSceneNode;
@@ -30,6 +33,8 @@ namespace MWRender
         osg::ref_ptr<osg::Camera> mSceneCamera;
         osg::ref_ptr<osg::Texture2D> mDepthTexture;
         std::optional<osg::Vec3f> mRange;
+        bool mCover = false;
+        bool mParticles = false;
     };
 }
 

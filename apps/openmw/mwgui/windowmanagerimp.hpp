@@ -35,6 +35,7 @@
 #include <MyGUI_KeyCode.h>
 #include <MyGUI_Types.h>
 #include <filesystem>
+#include <functional>
 
 namespace MyGUI
 {
@@ -72,6 +73,11 @@ namespace osg
 namespace osgViewer
 {
     class Viewer;
+}
+
+namespace MWRender
+{
+    class RenderingManager;
 }
 
 namespace Resource
@@ -123,6 +129,10 @@ namespace MWGui
     class ControllerButtonsOverlay;
     class InventoryTabsOverlay;
 
+    /// Draws outside the loop; engineFrame draws before World::init.
+    void drawFrame(
+        osgViewer::Viewer& viewer, MWRender::RenderingManager* rendering, const std::function<bool()>& engineFrame);
+
     class WindowManager : public MWBase::WindowManager
     {
     public:
@@ -133,7 +143,8 @@ namespace MWGui
             Resource::ResourceSystem* resourceSystem, const std::shared_ptr<SceneUtil::WorkQueue>& workQueue,
             const std::filesystem::path& logpath, bool consoleOnlyScripts, Translation::Storage& translationDataStorage,
             ToUTF8::FromType encoding, bool exportFonts, const std::string& versionDescription,
-            Files::ConfigurationManager& cfgMgr);
+            Files::ConfigurationManager& cfgMgr, std::function<void(Settings::RendererEntry, int)> rendererRequest,
+            std::function<bool()> engineFrame);
         virtual ~WindowManager();
 
         /// Set the ESMStore to use for retrieving of GUI-related strings.
@@ -306,6 +317,10 @@ namespace MWGui
         void windowResized(int x, int y) override;
         void windowClosed() override;
         bool isWindowVisible() const override;
+        SDL_Window* getSDLWindow() const override { return mWindow; }
+        void requestRenderer(Settings::RendererEntry entry, int device) override;
+        void setWindow(SDL_Window* window);
+        void rendererReady();
 
         void watchActor(const MWWorld::Ptr& ptr) override;
         MWWorld::Ptr getWatchedActor() const override;
@@ -505,6 +520,7 @@ namespace MWGui
         std::unique_ptr<CharacterCreation> mCharGen;
 
         MyGUI::Widget* mInputBlocker;
+        MyGUI::TextBox* mCaptureWatermark = nullptr;
 
         bool mHudEnabled;
         bool mCursorVisible;
@@ -514,6 +530,8 @@ namespace MWGui
         int mPlayerBounty;
 
         void setCursorVisible(bool visible) override;
+
+        void setCaptureWatermark(const std::string& text) override;
 
         std::unique_ptr<MyGUI::Gui> mGui; // Gui
 
@@ -534,6 +552,8 @@ namespace MWGui
         std::map<GuiMode, GuiModeState> mGuiModeStates;
         // The currently active stack of GUI modes (top mode is the one we are in).
         std::vector<GuiMode> mGuiModes;
+        /// Widgets a hidden-frame label hid.
+        std::vector<MyGUI::Widget*> mCovered;
         // The active window for controller mode for each GUI mode.
         std::map<GuiMode, size_t> mActiveControllerWindows;
         // Current tooltip visibility state (can be disabled by mouse movement)
@@ -564,6 +584,9 @@ namespace MWGui
 
         void updateVisible(); // Update visibility of all windows based on mode, shown and allowed settings
 
+        /// Hides the windows a loading mode hides, or restores them.
+        void coverWindows(bool covered);
+
         void updateMap();
 
         ToUTF8::FromType mEncoding;
@@ -571,12 +594,15 @@ namespace MWGui
         std::string mVersionDescription;
 
         bool mWindowVisible;
+        SDL_Window* mWindow;
 
         MWGui::TextColours mTextColours;
 
         std::unique_ptr<KeyboardNavigation> mKeyboardNavigation;
 
         std::unique_ptr<SDLUtil::VideoWrapper> mVideoWrapper;
+        std::function<void(Settings::RendererEntry, int)> mRendererRequest;
+        std::function<bool()> mEngineFrame;
 
         float mScalingFactor;
 
@@ -618,6 +644,10 @@ namespace MWGui
         void onVideoKeyPressed(MyGUI::Widget* sender, MyGUI::KeyCode key, MyGUI::Char value);
 
         void sizeVideo(int screenWidth, int screenHeight);
+
+        /// Draws one frame outside the engine's loop.
+        void renderFrame();
+        void runUpdateTraversal();
 
         void onClipboardChanged(std::string_view type, std::string_view data);
         void onClipboardRequested(std::string_view type, std::string& data);

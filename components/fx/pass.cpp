@@ -1,8 +1,15 @@
 #include "pass.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cstdint>
+#include <format>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 
 #include <osg/BindImageTexture>
 #include <osg/FrameBufferObject>
@@ -17,6 +24,7 @@
 #include <components/stereo/multiview.hpp>
 #include <components/version/version.hpp>
 
+#include "dialect.hpp"
 #include "stateupdater.hpp"
 #include "technique.hpp"
 
@@ -47,22 +55,7 @@ void main()
     omw_TexCoord = omw_Position.xy * 0.5 + 0.5;
 })GLSL";
 
-}
-
-namespace Fx
-{
-    Pass::Pass(Pass::Type type, Pass::Order order, bool ubo)
-        : mCompiled(false)
-        , mType(type)
-        , mOrder(order)
-        , mLegacyGLSL(true)
-        , mUBO(ubo)
-    {
-    }
-
-    std::string Pass::getPassHeader(Technique& technique, std::string_view preamble, bool fragOut)
-    {
-        std::string header = R"GLSL(
+    constexpr char sPassHeader[] = R"GLSL(
 #version @version @profile
 @extensions
 
@@ -264,19 +257,97 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
     }
 )GLSL";
 
+    // Spellings older techniques use.
+    constexpr char sLegacySpellings[] = R"GLSL(
+#define texture1D texture
+#define texture2D texture
+#define texture3D texture
+#define texture2DArray texture
+#define texture2DLod textureLod
+#define texture2DProj textureProj
+)GLSL";
+
+    /// Opt-in: these overloads hide the converting built-in ones.
+    constexpr char sBoolMix[] = R"GLSL(
+#ifdef OMW_BOOL_MIX
+vec2 mix(vec2 x, vec2 y, bool a) { return a ? y : x; }
+vec3 mix(vec3 x, vec3 y, bool a) { return a ? y : x; }
+vec4 mix(vec4 x, vec4 y, bool a) { return a ? y : x; }
+#endif
+)GLSL";
+
+    constexpr char sVulkanVertex[] = R"GLSL(
+#define varying out
+#define attribute in
+#define gl_Vertex omw_Vertex
+
+vec4 _omw_FullscreenVertex()
+{
+    return vec4(float((gl_VertexIndex & 1) << 2) - 1.0, float((gl_VertexIndex & 2) << 1) - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+    constexpr char sVulkanFragment[] = R"GLSL(
+layout(location = 0) out vec4 omw_FragColor;
+#define gl_FragColor omw_FragColor
+#define varying in
+)GLSL";
+
+    using Defines = std::vector<std::pair<std::string, std::string>>;
+
+    std::string substitute(std::string header, const Defines& defines)
+    {
+        for (const auto& [define, value] : defines)
+            for (size_t pos = header.find(define); pos != std::string::npos; pos = header.find(define))
+                header.replace(pos, define.size(), value);
+        return header;
+    }
+
+    std::string extensionBlock(const Fx::Technique& technique)
+    {
         std::stringstream extBlock;
         for (const auto& extension : technique.getGLSLExtensions())
             extBlock << "#ifdef " << extension << '\n'
                      << "\t#extension " << extension << ": enable" << '\n'
                      << "#endif" << '\n';
+        return extBlock.str();
+    }
 
-        const std::vector<std::pair<std::string, std::string>> defines
+    std::string binding(std::uint32_t slot)
+    {
+        return std::format("layout(set = 0, binding = {}) ", slot);
+    }
+
+    /// Prefixes a declaration the template makes.
+    void bindUniform(std::string& header, std::string_view declaration, std::string_view layout)
+    {
+        const std::size_t at = header.find(declaration);
+        if (at == std::string::npos)
+            throw std::logic_error(std::format("The pass header lacks '{}'", declaration));
+        header.insert(at, layout);
+    }
+}
+
+namespace Fx
+{
+    Pass::Pass(Pass::Type type, Pass::Order order, bool ubo)
+        : mCompiled(false)
+        , mType(type)
+        , mOrder(order)
+        , mLegacyGLSL(true)
+        , mUBO(ubo)
+    {
+    }
+
+    std::string Pass::getPassHeader(Technique& technique, std::string_view preamble, bool fragOut)
+    {
+        const Defines defines
             = { { "@pointLightCount", std::to_string(SceneUtil::PPLightBuffer::sMaxPPLightsArraySize) },
                   { "@apiVersion", std::to_string(Version::getPostprocessingApiRevision()) },
                   { "@version", std::to_string(technique.getGLSLVersion()) },
                   { "@multiview", Stereo::getMultiview() ? "1" : "0" },
                   { "@builtinSampler", Stereo::getMultiview() ? "sampler2DArray" : "sampler2D" },
-                  { "@profile", technique.getGLSLProfile() }, { "@extensions", extBlock.str() },
+                  { "@profile", technique.getGLSLProfile() }, { "@extensions", extensionBlock(technique) },
                   { "@uboStruct", StateUpdater::getStructDefinition() }, { "@ubo", mUBO ? "1" : "0" },
                   { "@normals", technique.getNormals() ? "1" : "0" },
                   { "@reverseZ", SceneUtil::AutoDepth::isReversed() ? "1" : "0" },
@@ -295,9 +366,7 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
                   { "@useBindings", mLegacyGLSL ? "0" : "1" },
                   { "@fragBinding", mLegacyGLSL ? "" : "out vec4 omw_FragColor;" } };
 
-        for (const auto& [define, value] : defines)
-            for (size_t pos = header.find(define); pos != std::string::npos; pos = header.find(define))
-                header.replace(pos, define.size(), value);
+        std::string header = substitute(sPassHeader, defines);
 
         for (const auto& target : mRenderTargets)
             header.append("uniform sampler2D " + target + ";");
@@ -309,6 +378,74 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
         header.append(preamble);
 
         return header;
+    }
+
+    std::string Pass::getVulkanSource(Technique& technique, osg::Shader::Type stage) const
+    {
+        const bool vertex = stage == osg::Shader::VERTEX;
+        const int version = std::max(technique.getGLSLVersion(), 330);
+        std::string extensions = extensionBlock(technique);
+        // Explicit bindings need 4.20 or this.
+        if (version < 420)
+            extensions += "#extension GL_ARB_shading_language_420pack : require\n";
+        const std::string lights = std::to_string(SceneUtil::PPLightBuffer::sMaxPPLightsArraySize);
+        const Defines defines = { { "@pointLightCount", lights },
+            { "@apiVersion", std::to_string(Version::getPostprocessingApiRevision()) },
+            { "@version", std::to_string(version) }, { "@multiview", "0" }, { "@builtinSampler", "sampler2D" },
+            { "@profile", "" }, { "@extensions", extensions }, { "@uboStruct", StateUpdater::getStructDefinition() },
+            { "@ubo", "1" }, { "@normals", technique.getNormals() ? "1" : "0" }, { "@reverseZ", "1" },
+            { "@radialFog", Settings::fog().mRadialFog ? "1" : "0" },
+            { "@exponentialFog", Settings::fog().mExponentialFog ? "1" : "0" },
+            { "@hdr", technique.getHDR() ? "1" : "0" }, { "@in", "in" }, { "@out", "out" },
+            { "@position", "gl_Position" }, { "@texture1D", "texture" }, { "@texture2DArray", "texture" },
+            { "@texture2D", "texture" }, { "@texture3D", "texture" }, { "@vertex", "_omw_FullscreenVertex()" },
+            { "@fragColor", "_omw_FragColor" }, { "@useBindings", "0" },
+            { "@fragBinding", std::string(vertex ? sVulkanVertex : sVulkanFragment) + sLegacySpellings + sBoolMix } };
+
+        std::string header = substitute(sPassHeader, defines);
+        bindUniform(header, "uniform sampler2D omw_SamplerLastShader;", binding(VulkanBinding::sLastShader));
+        bindUniform(header, "uniform sampler2D omw_SamplerLastPass;", binding(VulkanBinding::sLastPass));
+        bindUniform(header, "uniform sampler2D omw_SamplerDepth;", binding(VulkanBinding::sDepth));
+        bindUniform(header, "uniform sampler2D omw_SamplerNormals;", binding(VulkanBinding::sNormals));
+        bindUniform(header, "uniform sampler2D omw_SamplerDistortion;", binding(VulkanBinding::sDistortion));
+        bindUniform(header, "uniform sampler2D omw_EyeAdaptation;", binding(VulkanBinding::sEyeAdaptation));
+        bindUniform(header, "uniform _data", binding(VulkanBinding::sData));
+        const std::string pointLights
+            = "uniform vec4 omw_PointLights[" + lights + "];\nuniform int omw_PointLightsCount;";
+        const std::size_t at = header.find(pointLights);
+        if (at == std::string::npos)
+            throw std::logic_error("The pass header lacks its point lights");
+        header.replace(at, pointLights.size(),
+            std::format("layout(std140, set = 0, binding = {}) uniform _omw_lights\n{{\n    vec4 omw_PointLights[{}];\n"
+                        "    int omw_PointLightsCount;\n}};",
+                VulkanBinding::sLights, lights));
+
+        std::string block;
+        for (const PassSampler& sampler : passSamplers(technique, *this))
+        {
+            constexpr std::array<std::string_view, 3> types = { "sampler1D", "sampler2D", "sampler3D" };
+            header += std::format("{}uniform {} {};\n", binding(sampler.mBinding), types[sampler.mType], sampler.mName);
+        }
+        for (const auto& uniform : technique.getUniformMap())
+        {
+            if (uniform->mSamplerType)
+                continue;
+            if (!uniform->isLoose())
+            {
+                header += uniform->getGLSL().value_or("");
+                continue;
+            }
+            const std::size_t count = uniform->getNumElements();
+            const bool array = std::visit([](auto&& arg) { return arg.isArray(); }, uniform->mData);
+            block += std::format("    {} {}{};\n", uniform->getGLSLType(), uniform->mName,
+                array ? std::format("[{}]", count) : std::string());
+        }
+        if (!block.empty())
+            header += std::format("\nlayout(std140, set = 0, binding = {}) uniform _omw_uniforms\n{{\n{}}};\n",
+                VulkanBinding::sUniforms, block);
+
+        header += mPreamble;
+        return header.append(vertex ? mVertexSource : mFragmentSource);
     }
 
     void Pass::prepareStateSet(osg::StateSet* stateSet, const std::string& name) const
@@ -365,6 +502,9 @@ float omw_EstimateFogCoverageFromUV(vec2 uv)
                 mVertex = new osg::Shader(
                     osg::Shader::VERTEX, Stereo::getMultiview() ? s_DefaultVertexMultiview : s_DefaultVertex);
 
+            mPreamble = preamble;
+            mVertexSource = mVertex->getShaderSource();
+            mFragmentSource = mFragment->getShaderSource();
             mVertex->setShaderSource(getPassHeader(technique, preamble).append(mVertex->getShaderSource()));
             mFragment->setShaderSource(getPassHeader(technique, preamble, true).append(mFragment->getShaderSource()));
 

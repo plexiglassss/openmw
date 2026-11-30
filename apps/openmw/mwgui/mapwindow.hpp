@@ -92,6 +92,8 @@ namespace MWGui
 
         void onFrame(float dt);
 
+        void refreshRenderer();
+
         bool toggleFogOfWar();
         void refreshDoorIcons();
 

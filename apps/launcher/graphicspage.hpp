@@ -3,6 +3,7 @@
 
 #include "ui_graphicspage.h"
 
+#include <components/settings/renderers.hpp>
 #include <components/settings/windowmode.hpp>
 
 namespace Files
@@ -19,7 +20,7 @@ namespace Launcher
         Q_OBJECT
 
     public:
-        explicit GraphicsPage(QWidget* parent = nullptr);
+        explicit GraphicsPage(const Files::ConfigurationManager& cfgMgr, QWidget* parent = nullptr);
 
         void saveSettings();
         bool loadSettings();
@@ -32,8 +33,18 @@ namespace Launcher
         void slotStandardToggled(bool checked);
         void slotFramerateLimitToggled(bool checked);
 
+    protected:
+        void showEvent(QShowEvent* event) override;
+
     private:
         QVector<QStringList> mResolutionsPerScreen;
+        std::filesystem::path mRendererStatusPath;
+        bool mRendererReady = false;
+        bool mRendererChanged = false;
+        bool mDeviceChanged = false;
+
+        void updateRenderers();
+        void updateDevices();
 
         static QStringList getAvailableResolutions(int screen);
         static QRect getMaximumResolution();

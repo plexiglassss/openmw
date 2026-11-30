@@ -52,6 +52,11 @@ namespace MWInput
 
     InputManager::~InputManager() {}
 
+    void InputManager::setWindow(SDL_Window* window)
+    {
+        mInputWrapper->setWindow(window);
+    }
+
     void InputManager::update(float dt, bool disableControls, bool disableEvents)
     {
         mControlsDisabled = disableControls;

@@ -1,0 +1,17 @@
+# Keep the pinned Recast source and arithmetic, using the C++ finite predicate.
+# C++ implementations need not expose isfinite in the global namespace.
+set(_header "Detour/Include/DetourMath.h")
+set(_broken "return isfinite(x);")
+set(_fixed "return std::isfinite(x);")
+file(READ "${_header}" _text)
+string(FIND "${_text}" "${_fixed}" _done)
+if (_done EQUAL -1)
+    string(FIND "${_text}" "${_broken}" _found)
+    string(FIND "${_text}" "#include <math.h>" _include)
+    if (_found EQUAL -1 OR _include EQUAL -1)
+        message(FATAL_ERROR "Recast finite predicate patch no longer applies")
+    endif()
+    string(REPLACE "#include <math.h>" "#include <math.h>\n#include <cmath>" _text "${_text}")
+    string(REPLACE "${_broken}" "${_fixed}" _text "${_text}")
+    file(WRITE "${_header}" "${_text}")
+endif()

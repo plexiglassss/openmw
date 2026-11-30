@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_CRASHCATCHER_WINDOWSCRASHCATCHER_HPP
 
 #include <filesystem>
+#include <span>
 
 #include <components/misc/windows.hpp>
 
@@ -38,6 +39,8 @@ namespace Crash
         void updateDumpPath(const std::filesystem::path& dumpPath);
 
         void updateDumpNames(const std::filesystem::path& crashDumpName, const std::filesystem::path& freezeDumpName);
+
+        void updateArena(std::span<const char> bytes);
 
     private:
         static CrashCatcher* sInstance;

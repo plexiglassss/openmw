@@ -1,19 +1,48 @@
 #include "shadow.hpp"
 
 #include <limits>
+#include <numbers>
 
 #include <osgShadow/ShadowSettings>
 #include <osgShadow/ShadowedScene>
 
+#include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/settings/categories/shadows.hpp>
+#include <components/settings/shading.hpp>
+#include <components/settings/values.hpp>
 #include <components/stereo/stereomanager.hpp>
+#include <components/terrain/horizon.hpp>
+#include <components/vulkan/bindings.hpp>
 
+#include "farshadow.hpp"
+#include "localshadows.hpp"
 #include "mwshadowtechnique.hpp"
+#include "worldshadows.hpp"
+
+namespace
+{
+    // Texels across the far sun map.
+    constexpr int sFarMapSize = 4096;
+    // The GI sun map: about six units a texel.
+    constexpr int sGiSunSize = 2048;
+
+    /// Low detail keeps the horizon term alone.
+    bool farShadows(const Settings::ShadowsCategory& settings, const Settings::EffectiveShading& shading)
+    {
+        return shading.mDistantObjectShadows && settings.mMaximumShadowMapDistance > 0
+            && Terrain::Horizon::highDetail(settings.mDistantTerrainShadowQuality.get());
+    }
+}
 
 namespace SceneUtil
 {
     using namespace osgShadow;
+
+    static_assert(LocalShadowManager::sMaxSlots == Vulkan::Bindings::sShadowSlots);
+    static_assert(LocalShadowManager::sColumns == Vulkan::Bindings::sShadowColumns);
+    static_assert(LocalShadowManager::sPasses == Vulkan::Bindings::sShadowPasses);
 
     ShadowManager* ShadowManager::sInstance = nullptr;
 
@@ -37,11 +66,79 @@ namespace SceneUtil
 
         mShadowSettings->setReceivesShadowTraversalMask(~0u);
 
-        const int numberOfShadowMapsPerLight = settings.mNumberOfShadowMaps;
+        int numberOfShadowMapsPerLight = settings.mNumberOfShadowMaps;
+        const int cascadeLimit = static_cast<int>(Vulkan::Bindings::sShadowCascades);
+        if (Diagnostics::runtime().mRendererEntry != "opengl" && numberOfShadowMapsPerLight > cascadeLimit)
+        {
+            Log(Debug::Warning) << "Vulkan draws at most " << cascadeLimit << " shadow cascades";
+            numberOfShadowMapsPerLight = cascadeLimit;
+        }
 
         mShadowSettings->setNumShadowMapsPerLight(numberOfShadowMapsPerLight);
         mShadowSettings->setBaseShadowTextureUnit(shaderManager.reserveGlobalTextureUnits(
             Shader::ShaderManager::Slot::ShadowMaps, numberOfShadowMapsPerLight));
+
+        const Settings::EffectiveShading shading = Settings::effectiveShading();
+        if (LocalShadowManager* const local = getLocalShadows())
+            local->configure(LocalShadowManager::Settings{
+                .mCasters = settings.mIndoorShadowCasters,
+                .mMapSize = settings.mIndoorShadowMapSize,
+                .mLights = settings.mIndoorShadowLights,
+                .mReach = settings.mIndoorShadowReach,
+                .mFloorMargin = settings.mIndoorShadowFloorMargin,
+                .mDistance = settings.mMaximumShadowMapDistance > 0.f ? settings.mMaximumShadowMapDistance : 4096.f,
+                .mBlockers = shading.mSunBlockers,
+                .mExtendedReach = settings.mIndoorShadowExtendedReach,
+                .mReachMultiplier = settings.mIndoorShadowReachMultiplier,
+                .mSourceRadius = settings.mLocalShadowSourceRadius,
+                .mCarriedSourceRadius = settings.mCarriedLightShadowSourceRadius,
+            });
+
+        if (WorldShadowManager* const world = getWorldShadows())
+        {
+            const Diagnostics::Runtime& device = Diagnostics::runtime();
+            const int lights = worldShadowLights(
+                settings.mLocalWorldShadowLights, device.mDeviceMemory, device.mDiscrete, device.mMaxArrayLayers);
+            if (lights != settings.mLocalWorldShadowLights)
+                Log(Debug::Info) << "World shadow lights sized from the device: " << lights;
+            const int fine = worldFineSlots(settings.mLocalWorldShadowMapSize, device.mDeviceMemory, device.mDiscrete);
+            Log(Debug::Info) << "World shadow cubes for moving lights: " << fine;
+            const int cache = worldCacheLayers(
+                settings.mLocalWorldShadowMapSize, device.mDeviceBudget, device.mDiscrete, device.mMaxArrayLayers);
+            if (device.mRendererEntry != "opengl" && settings.mLocalWorldShadowMovingRate > 0)
+            {
+                if (cache == 0)
+                    Log(Debug::Info) << "Moving objects cast no world shadows without a discrete GPU";
+                else
+                    Log(Debug::Info) << "World shadow cache faces for moving objects: " << cache;
+            }
+            world->configure(WorldShadowManager::Settings{
+                .mEnabled = shading.mWorldCubes,
+                .mLights = lights,
+                .mMapSize = settings.mLocalWorldShadowMapSize,
+                .mDistance = settings.mMaximumShadowMapDistance > 0.f ? settings.mMaximumShadowMapDistance : 4096.f,
+                .mSourceRadius = settings.mLocalShadowSourceRadius,
+                .mCarriedSourceRadius = settings.mCarriedLightShadowSourceRadius,
+                .mFine = fine,
+                .mMovingRate = settings.mLocalWorldShadowMovingRate,
+                .mCacheLayers = cache,
+                .mGrowth = worldAtlasStep(settings.mLocalWorldShadowMapSize, device.mDeviceBudget),
+            });
+        }
+
+        if (FarShadowMap* const far = getFarShadows())
+            far->configure({ .mMapSize = farShadows(settings, shading) ? sFarMapSize : 0,
+                .mReach = Settings::camera().mViewingDistance,
+                .mShadowDistance = settings.mMaximumShadowMapDistance });
+        // Small sun steps keep each redraw's bounce change faint.
+        if (FarShadowMap* const gi = getGiSun())
+            gi->configure({ .mMapSize = sGiSunSize,
+                .mReach = 0.f,
+                .mSunStep = 0.125 * std::numbers::pi / 180.,
+                .mRecentre = 1. / 8.,
+                .mBelow = 3072.f,
+                .mAbove = 6144.f,
+                .mGap = 1. });
 
         const float maximumShadowMapDistance = settings.mMaximumShadowMapDistance;
         if (maximumShadowMapDistance > 0)
@@ -102,6 +199,11 @@ namespace SceneUtil
         mShadowTechnique->setupCastingShader(shaderManager);
     }
 
+    CasterPrograms ShadowManager::getCasterPrograms() const
+    {
+        return mShadowTechnique->getCasterPrograms();
+    }
+
     void ShadowManager::disableShadowsForStateSet(osg::StateSet& stateset) const
     {
         osg::ref_ptr<osg::Image> fakeShadowMapImage = new osg::Image();
@@ -125,7 +227,7 @@ namespace SceneUtil
         stateset.addUniform(new osg::Uniform("shadowFadeStart", 0.0f));
     }
 
-    ShadowManager::ShadowManager(osg::ref_ptr<osg::Group> sceneRoot, osg::ref_ptr<osg::Group> rootNode,
+    ShadowManager::ShadowManager(const osg::ref_ptr<LightManager>& sceneRoot, const osg::ref_ptr<osg::Group>& rootNode,
         unsigned int outdoorShadowCastingMask, unsigned int indoorShadowCastingMask, unsigned int worldMask,
         const Settings::ShadowsCategory& settings, Shader::ShaderManager& shaderManager)
         : mShadowedScene(new osgShadow::ShadowedScene)
@@ -146,6 +248,15 @@ namespace SceneUtil
         mShadowedScene->setNodeMask(sceneRoot->getNodeMask());
 
         mShadowSettings = mShadowedScene->getShadowSettings();
+        // The classic entry has no local shadows.
+        if (Diagnostics::runtime().mRendererEntry != "opengl")
+        {
+            mShadowTechnique->setLocalShadows(std::make_unique<LocalShadowManager>(*sceneRoot, worldMask));
+            mShadowTechnique->setWorldShadows(std::make_unique<WorldShadowManager>(*sceneRoot, worldMask));
+            mShadowTechnique->setFarShadows(std::make_unique<FarShadowMap>());
+            if (Settings::shaders().mIndirectLight > 0.f)
+                mShadowTechnique->setGiSun(std::make_unique<FarShadowMap>(sGiSunTag));
+        }
         setupShadowSettings(settings, shaderManager);
 
         mShadowTechnique->setWorldMask(worldMask);
@@ -153,6 +264,31 @@ namespace SceneUtil
         enableOutdoorMode();
 
         sInstance = this;
+    }
+
+    const osg::Vec3Array* ShadowManager::getDebugFrustum(unsigned int traversalNumber) const
+    {
+        return mShadowTechnique->getDebugFrustum(traversalNumber);
+    }
+
+    LocalShadowManager* ShadowManager::getLocalShadows()
+    {
+        return mShadowTechnique->getLocalShadows();
+    }
+
+    WorldShadowManager* ShadowManager::getWorldShadows()
+    {
+        return mShadowTechnique->getWorldShadows();
+    }
+
+    FarShadowMap* ShadowManager::getFarShadows()
+    {
+        return mShadowTechnique->getFarShadows();
+    }
+
+    FarShadowMap* ShadowManager::getGiSun()
+    {
+        return mShadowTechnique->getGiSun();
     }
 
     ShadowManager::~ShadowManager()
@@ -188,6 +324,22 @@ namespace SceneUtil
 
         definesWithShadows["limitShadowMapDistance"] = settings.mMaximumShadowMapDistance > 0 ? "1" : "0";
 
+        const Settings::EffectiveShading shading = Settings::effectiveShading();
+        const bool worldShadows = shading.mLocalWorldShadows;
+        const bool localShadows = shading.mLocalActorShadows || shading.mLightFixtureShadows || worldShadows;
+        definesWithShadows["localShadows"] = localShadows ? "1" : "0";
+        definesWithShadows["localWorldShadows"] = worldShadows ? "1" : "0";
+        const float strength = localShadows ? settings.mLocalShadowStrength.get() : 0.f;
+        definesWithShadows["localShadowStrength"] = strength > 0.f ? "1" : "0";
+        definesWithShadows["localShadowStrengthValue"] = std::to_string(strength);
+        const int faceSize = settings.mLocalWorldShadowMapSize;
+        definesWithShadows["localWorldFaceSize"] = std::to_string(faceSize);
+        definesWithShadows["localWorldFaceTan"] = std::to_string(worldFaceTangent(faceSize));
+        definesWithShadows["sunShadowSoftness"] = shading.mSunShadowSoftness > 0.f ? "1" : "0";
+        const bool distant = shading.mDistantTerrainShadows && settings.mMaximumShadowMapDistance > 0;
+        definesWithShadows["distantShadows"] = distant ? "1" : "0";
+        definesWithShadows["farShadows"] = farShadows(settings, shading) ? "1" : "0";
+
         return definesWithShadows;
     }
 
@@ -209,11 +361,31 @@ namespace SceneUtil
 
         definesWithoutShadows["limitShadowMapDistance"] = "0";
 
+        definesWithoutShadows["localShadows"] = "0";
+
+        definesWithoutShadows["localWorldShadows"] = "0";
+
+        definesWithoutShadows["localShadowStrength"] = "0";
+        definesWithoutShadows["localShadowStrengthValue"] = "0.0";
+
+        definesWithoutShadows["localWorldFaceSize"] = "256";
+
+        definesWithoutShadows["localWorldFaceTan"] = std::to_string(worldFaceTangent(256));
+
+        definesWithoutShadows["sunShadowSoftness"] = "0";
+
+        definesWithoutShadows["distantShadows"] = "0";
+        definesWithoutShadows["farShadows"] = "0";
+
         return definesWithoutShadows;
     }
 
     void ShadowManager::enableIndoorMode(const Settings::ShadowsCategory& settings)
     {
+        // Floors and walls stop the Vulkan interior sun.
+        const LocalShadowManager* const local = getLocalShadows();
+        mShadowTechnique->setSunBlockers(
+            local != nullptr && Settings::effectiveShading().mSunBlockers ? local->getBlockerMask() : 0u);
         if (settings.mEnableIndoorShadows)
             mShadowSettings->setCastsShadowTraversalMask(mIndoorShadowCastingMask);
         else
@@ -222,6 +394,7 @@ namespace SceneUtil
 
     void ShadowManager::enableOutdoorMode()
     {
+        mShadowTechnique->setSunBlockers(0u);
         if (mEnableShadows)
             mShadowTechnique->enableShadows();
         mShadowSettings->setCastsShadowTraversalMask(mOutdoorShadowCastingMask);

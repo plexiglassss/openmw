@@ -1,0 +1,111 @@
+#version 450
+
+layout(local_size_x = 256) in;
+
+#include "lib/core/gpuscene_types.glsl"
+
+#include "lib/core/drawcommand.glsl"
+
+struct OrderedInstance
+{
+    uint instance;
+    uint view;
+};
+
+layout(std430, binding = 8) restrict readonly buffer InstanceBuffer { Instance instances[]; };
+layout(std430, binding = 9) restrict readonly buffer BatchBuffer { Batch batches[]; };
+layout(std430, binding = 11) restrict readonly buffer CountBuffer { uint counts[]; };
+layout(std430, binding = 12) restrict writeonly buffer VisibleBuffer { uint visibleInstances[]; };
+layout(std430, binding = 13) restrict buffer CommandBuffer { Command commands[]; };
+layout(std430, binding = 15) restrict readonly buffer ViewBuffer { View views[]; };
+layout(std430, binding = 18) restrict readonly buffer OrderBuffer { OrderedInstance orderedInstances[]; };
+
+layout(push_constant) uniform CommandParams
+{
+    uint viewBase;
+    uint viewCount;
+    uint slotCount;
+    uint batchCount;
+    uint commandCount;
+    uint instanceCount;
+    uint visibilityOffset;
+    uint orderedVisible;
+    uint orderedCommand;
+    uint orderedCount;
+    uint splitCommand;
+    uint splitView;
+    int splitPass;
+    uint seedCommand;
+    uint gateCommand;
+    uint bucketCount;
+    uint fadeCountOffset;
+    uint fadeCommand;
+    uint fadeGate;
+};
+
+// gpuscene_cull.comp's flag for views without the prepass.
+const uint viewSplitsFades = 2u;
+
+// A live command lets its bucket's span draw.
+void raiseCount(uint row, Batch batch)
+{
+    if (batch.bucket < bucketCount)
+        commands[gateCommand + row * bucketCount + batch.bucket].count = batch.bucketCommands;
+}
+
+void main()
+{
+    uint b = gl_GlobalInvocationID.x;
+    uint v = gl_GlobalInvocationID.y;
+    if (b < batchCount && v < viewCount)
+    {
+        Batch batch = batches[b];
+        if (batch.command != 0xffffffffu)
+        {
+            uint region = viewBase + v;
+            uint total = counts[region * batchCount + b];
+            uint base = region * slotCount + batch.firstSlot;
+            commands[region * commandCount + batch.command]
+                = Command(batch.indexCount, total, batch.firstIndex, batch.baseVertex, base);
+            // Row zero holds the split commands' counts.
+            if (total != 0u)
+                raiseCount(region + 1u, batch);
+            // Fading statics sit at the top of the slots.
+            if ((views[v].meta.w & viewSplitsFades) != 0u)
+            {
+                uint fading = counts[fadeCountOffset + region * batchCount + b];
+                commands[fadeCommand + region * commandCount + batch.command] = Command(
+                    batch.indexCount, fading, batch.firstIndex, batch.baseVertex, base + batch.slots - fading);
+                if (fading != 0u && batch.bucket < bucketCount)
+                    commands[fadeGate + region * bucketCount + batch.bucket].count = batch.bucketCommands;
+            }
+            if (splitPass == 1 && v == splitView)
+            {
+                commands[splitCommand + batch.command]
+                    = Command(batch.indexCount, total, batch.firstIndex, batch.baseVertex, base);
+                if (total != 0u)
+                    raiseCount(0u, batch);
+            }
+            // The seed's count starts the rest.
+            else if (splitPass == 2 && v == splitView)
+            {
+                uint seeded = commands[splitCommand + batch.command].instanceCount;
+                commands[seedCommand + batch.command]
+                    = Command(batch.indexCount, seeded, batch.firstIndex, batch.baseVertex, base);
+                commands[splitCommand + batch.command] = Command(
+                    batch.indexCount, total - seeded, batch.firstIndex, batch.baseVertex, base + seeded);
+                if (total != seeded)
+                    raiseCount(0u, batch);
+            }
+        }
+    }
+    if (v != 0u || b >= orderedCount)
+        return;
+    OrderedInstance item = orderedInstances[b];
+    Instance inst = instances[item.instance];
+    Batch batch = batches[inst.meta.x & 0xffffffu];
+    uint visible = counts[visibilityOffset + item.view * instanceCount + item.instance];
+    visibleInstances[orderedVisible + b] = item.instance | (visible & 0xff000000u);
+    commands[orderedCommand + b]
+        = Command(batch.indexCount, visible & 1u, batch.firstIndex, batch.baseVertex, orderedVisible + b);
+}

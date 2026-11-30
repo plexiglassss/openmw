@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include <osg/Camera>
 #include <osg/MatrixTransform>
@@ -38,6 +39,19 @@
 namespace SceneUtil {
 
     class Light;
+    class LocalShadowManager;
+    class WorldShadowManager;
+    class FarShadowMap;
+
+    /// Caster programs per family, indexed by alpha function.
+    struct CasterPrograms
+    {
+        std::vector<osg::ref_ptr<osg::Program>> mCasting;
+        std::vector<osg::ref_ptr<osg::Program>> mBlocker;
+        std::vector<osg::ref_ptr<osg::Program>> mGrass;
+        std::vector<osg::ref_ptr<osg::Program>> mColour;
+        std::vector<osg::ref_ptr<osg::Program>> mGrassColour;
+    };
 
     /** ViewDependentShadowMap provides an base implementation of view dependent shadow mapping techniques.*/
     class MWShadowTechnique : public osgShadow::ShadowTechnique
@@ -77,6 +91,9 @@ namespace SceneUtil {
 
         virtual void disableDebugHUD();
 
+        /// The debug HUD's view frustum, world space.
+        const osg::Vec3Array* getDebugFrustum(unsigned int traversalNumber) const;
+
         virtual void setSplitPointUniformLogarithmicRatio(double ratio);
 
         virtual void setSplitPointDeltaBias(double bias);
@@ -92,6 +109,29 @@ namespace SceneUtil {
         virtual void disableFrontFaceCulling();
 
         virtual void setupCastingShader(Shader::ShaderManager &shaderManager);
+
+        void setLocalShadows(std::unique_ptr<LocalShadowManager> shadows);
+
+        LocalShadowManager* getLocalShadows() { return mLocalShadows.get(); }
+
+        void setWorldShadows(std::unique_ptr<WorldShadowManager> shadows);
+
+        WorldShadowManager* getWorldShadows() { return mWorldShadows.get(); }
+
+        void setFarShadows(std::unique_ptr<FarShadowMap> shadows);
+
+        FarShadowMap* getFarShadows() { return mFarShadows.get(); }
+
+        /// Statics and terrain for the voxel sun bounce.
+        void setGiSun(std::unique_ptr<FarShadowMap> map);
+
+        FarShadowMap* getGiSun() { return mGiSun.get(); }
+
+        /// The caster programs by family.
+        CasterPrograms getCasterPrograms() const;
+
+        /// These nodes behind a cascade's casters stop their shadows.
+        void setSunBlockers(unsigned int mask) { mSunBlockers = mask; }
 
         class ComputeLightSpaceBounds : public osg::NodeVisitor, public osg::CullStack
         {
@@ -281,6 +321,11 @@ namespace SceneUtil {
     protected:
         virtual ~MWShadowTechnique();
 
+        std::unique_ptr<LocalShadowManager>     mLocalShadows;
+        std::unique_ptr<WorldShadowManager>     mWorldShadows;
+        std::unique_ptr<FarShadowMap>           mFarShadows;
+        std::unique_ptr<FarShadowMap>           mGiSun;
+
         osg::ref_ptr<ComputeLightSpaceBounds>   _clsb;
 
         typedef std::map< osgUtil::CullVisitor*, osg::ref_ptr<ViewDependentData> >  ViewDependentDataMap;
@@ -324,6 +369,8 @@ namespace SceneUtil {
             void releaseGLObjects(osg::State* state = 0) const;
 
             void setFrustumVertices(osg::ref_ptr<osg::Vec3Array> vertices, unsigned int traversalNumber);
+
+            const osg::Vec3Array* getFrustumVertices(unsigned int traversalNumber) const;
         protected:
             void addAnotherShadowMap();
 
@@ -339,6 +386,11 @@ namespace SceneUtil {
 
         osg::ref_ptr<DebugHUD>                  _debugHud;
         std::array<osg::ref_ptr<osg::Program>, GL_ALWAYS - GL_NEVER + 1> _castingPrograms;
+        std::array<osg::ref_ptr<osg::Program>, GL_ALWAYS - GL_NEVER + 1> _blockerPrograms;
+        std::array<osg::ref_ptr<osg::Program>, GL_ALWAYS - GL_NEVER + 1> _grassPrograms;
+        std::array<osg::ref_ptr<osg::Program>, GL_ALWAYS - GL_NEVER + 1> _colourPrograms;
+        std::array<osg::ref_ptr<osg::Program>, GL_ALWAYS - GL_NEVER + 1> _grassColourPrograms;
+        unsigned int mSunBlockers = 0;
         const std::string _shadowsBinName = "ShadowsBin_" + std::to_string(reinterpret_cast<std::uint64_t>(this));
         osg::ref_ptr<osgUtil::RenderBin> _shadowsBin;
         osg::ref_ptr<osg::StateSet> _shadowsBinStateSet;

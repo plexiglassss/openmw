@@ -1,10 +1,11 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_vertex.glsl"
 
-varying vec2 uv;
+osg_Varying(vec2, uv)
 
 void main(void)
 {
-    gl_Position = gl_ModelViewMatrix * gl_Vertex;
+    gl_Position = osg_ModelViewMatrix * osg_Vertex;
 
-    uv = gl_MultiTexCoord0.xy;
+    uv = osg_MultiTexCoord0.xy;
 }

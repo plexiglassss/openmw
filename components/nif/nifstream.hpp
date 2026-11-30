@@ -175,6 +175,8 @@ namespace Nif
         void readVectorOfRecords(Count count, Read&& read, std::vector<T>& values)
         {
             values.clear();
+            // Counts beyond the stream size mean corrupt data.
+            checkStreamSize(count);
             values.reserve(count);
             for (Count i = 0; i < count; ++i)
             {

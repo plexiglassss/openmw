@@ -117,7 +117,7 @@ namespace MWGui
 
     void ScreenFader::onFrameStart(float dt)
     {
-        if (!mQueue.empty())
+        if (!mQueue.empty() && !mPaused)
         {
             if (!mQueue.front()->isRunning())
                 mQueue.front()->start();

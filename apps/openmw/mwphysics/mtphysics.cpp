@@ -284,6 +284,7 @@ namespace
                     // change
                     if (actor->getOnGround() == frameData.mWasOnGround)
                         actor->setOnGround(frameData.mIsOnGround);
+                    actor->setGroundPlane(frameData.mGroundPlane, frameData.mGroundRevision);
                     actor->setOnSlope(frameData.mIsOnSlope);
                     actor->setWalkingOnWater(frameData.mWalkingOnWater);
                     actor->setInertialForce(frameData.mInertia);

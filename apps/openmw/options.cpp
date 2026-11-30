@@ -95,6 +95,62 @@ namespace OpenMW
         addOption("random-seed", bpo::value<unsigned int>()->default_value(Misc::Rng::generateDefaultSeed()),
             "seed value for random number generator");
 
+        addOption("snapshot-at-frame", bpo::value<unsigned>()->default_value(0),
+            "write a diagnostics snapshot on the given frame");
+
+        addOption("trace-seconds", bpo::value<double>()->default_value(0),
+            "record a diagnostics trace of the given length in seconds");
+
+        addOption("trace-at-frame", bpo::value<unsigned>()->default_value(0),
+            "start the diagnostics trace on the given frame");
+
+        addOption("trace-deltas", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "record visibility changes in the diagnostics trace");
+
+        addOption("capture-dir", bpo::value<Files::MaybeQuotedPath>()->default_value(Files::MaybeQuotedPath(), ""),
+            "write diagnostics captures to this directory");
+
+        addOption(
+            "capture-note", bpo::value<std::string>()->default_value(""), "note written into the diagnostics capture");
+
+        addOption("capture-quality", bpo::value<std::string>()->default_value("user"),
+            "diagnostics capture quality: user, or dev for lossless images");
+
+        addOption("capture-gui", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "add a capture image with the GUI over the frame");
+
+        addOption("exit-after-capture", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "quit once the diagnostics capture is written");
+
+        addOption("dump-frames", bpo::value<Files::MaybeQuotedPath>()->default_value(Files::MaybeQuotedPath(), ""),
+            "write presented frames as numbered images into this directory");
+
+        addOption("dump-frames-rate", bpo::value<double>()->default_value(60), "frames a second the dump takes");
+
+        addOption("dump-frames-seconds", bpo::value<double>()->default_value(0),
+            "stop the frame dump after this many seconds");
+
+        addOption("dump-frames-quality", bpo::value<int>()->default_value(0),
+            "frame dump quality: 0 writes png, 1 to 100 jpeg");
+
+        addOption("dump-frames-gui", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "frame dump shows the GUI");
+
+        addOption("renderer", bpo::value<std::string>()->default_value(""),
+            "renderer: opengl, vulkan 1.4, vulkan 1.3, vulkan 1.2");
+
+        addOption(
+            "headless", bpo::value<bool>()->implicit_value(true)->default_value(false), "render without a window");
+
+        addOption("vulkan-validation", bpo::value<std::string>()->implicit_value("core")->default_value(""),
+            "Vulkan validation modes, a comma list: core, sync, gpu");
+
+        addOption("vulkan-profile", bpo::value<Files::MaybeQuotedPath>()->default_value(Files::MaybeQuotedPath(), ""),
+            "report the device from this Vulkan Profiles layer file");
+
+        addOption("full-diagnostics", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "record costly diagnostics for bug reports, GPU breadcrumbs included");
+
         return desc;
     }
 }

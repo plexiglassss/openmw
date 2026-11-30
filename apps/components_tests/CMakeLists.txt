@@ -44,6 +44,7 @@ file(GLOB UNITTEST_SRC_FILES
     mapmarkers/testspatialindex.cpp
 
     misc/compression.cpp
+    misc/hotcold.cpp
     misc/progressreporter.cpp
     misc/testbindingcapture.cpp
     misc/testdialoguetext.cpp
@@ -52,9 +53,27 @@ file(GLOB UNITTEST_SRC_FILES
     misc/testnativejobpool.cpp
     lua/testpureworker.cpp
     misc/testresourcehelpers.cpp
+    misc/testspreadrelease.cpp
     misc/teststringops.cpp
 
+    myguiplatform/guibatch.cpp
+
     nifloader/testbulletnifloader.cpp
+
+    debug/debuglog.cpp
+
+    diagnostics/blackbox.cpp
+    diagnostics/capturewriter.cpp
+    diagnostics/crasharena.cpp
+    diagnostics/identity.cpp
+    diagnostics/inflight.cpp
+    diagnostics/json.cpp
+    diagnostics/messagelog.cpp
+    diagnostics/pngtext.cpp
+    diagnostics/scope.cpp
+    diagnostics/tracerecorder.cpp
+    diagnostics/tracevideo.cpp
+    diagnostics/watermark.cpp
 
     detournavigator/navigator.cpp
     detournavigator/settingsutils.cpp
@@ -76,10 +95,17 @@ file(GLOB UNITTEST_SRC_FILES
     settings/shadermanager.cpp
     settings/testvalues.cpp
 
+    shader/aerialperspective.cpp
+    shader/fogvolume.cpp
+    shader/instancedprogram.cpp
     shader/parsedefines.cpp
     shader/parsefors.cpp
     shader/parselinks.cpp
+    shader/shaderdump.cpp
     shader/shadermanager.cpp
+    shader/shadertemplates.cpp
+    shader/shadervisitor.cpp
+    shader/sunpenumbra.cpp
 
     sqlite3/db.cpp
     sqlite3/request.cpp
@@ -99,6 +125,8 @@ file(GLOB UNITTEST_SRC_FILES
 
     fx/lexer.cpp
     fx/technique.cpp
+    fx/passheader.cpp
+    fx/dialect.cpp
 
     esm3/readerscache.cpp
     esm3/testsaveload.cpp
@@ -124,17 +152,44 @@ file(GLOB UNITTEST_SRC_FILES
     resource/testtownpreparation.cpp
 
     vfs/testdirectorycomponent.cpp
+    resource/testimagemanager.cpp
+    resource/teststatsoverlay.cpp
+    vfs/testmanager.cpp
     vfs/testpathutil.cpp
 
+    sceneutil/clusteredlighting.cpp
+    sceneutil/cullsafeboundsvisitor.cpp
+    sceneutil/farshadow.cpp
+    sceneutil/geometrybatch.cpp
+    sceneutil/glextensions.cpp
+    sceneutil/lightmanager.cpp
+    sceneutil/lightutil.cpp
+    sceneutil/localshadows.cpp
+    sceneutil/worldshadows.cpp
+    sceneutil/workqueue.cpp
     sceneutil/osgacontroller.cpp
     sceneutil/userdata.cpp
     sceneutil/testvisualraybatch.cpp
+    sceneutil/particlesystem.cpp
+    sceneutil/riggeometry.cpp
+    sceneutil/shadow.cpp
+    sceneutil/visitor.cpp
+
+    terrain/testchunkmanager.cpp
+    terrain/testdetailfade.cpp
+    terrain/testhorizon.cpp
+    terrain/testmorph.cpp
+    terrain/testpreloadpool.cpp
+    terrain/testviewdata.cpp
 
     bsa/testbsafile.cpp
     bsa/testcompressedbsafile.cpp
 
     nif/node.hpp
+    nif/testnifstream.cpp
     nif/testphysics.cpp
+
+    sdlutil/gammaramp.cpp
 )
 
 source_group(apps\\components-tests FILES ${UNITTEST_SRC_FILES})
@@ -150,6 +205,13 @@ target_link_libraries(components-tests
 if (USE_QT)
     target_sources(components-tests PRIVATE config/testlaunchersettings.cpp contentselector/testcontentmodel.cpp)
     target_link_libraries(components-tests components_qt)
+endif()
+
+if (OPENMW_USE_VULKAN)
+    target_sources(components-tests PRIVATE shader/spirvcache.cpp shader/spirvcompiler.cpp shader/spirvpermutations.cpp shader/spirvprogram.cpp
+        vulkan/addresstable.cpp vulkan/bindings.cpp vulkan/breadcrumbs.cpp vulkan/commands.cpp vulkan/device.cpp vulkan/deviceprofile.cpp vulkan/frame.cpp
+        vulkan/images.cpp vulkan/layers.cpp vulkan/renderpasses.cpp
+        vulkan/swapchain.cpp)
 endif()
 
 if (WIN32)

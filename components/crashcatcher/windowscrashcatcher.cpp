@@ -1,12 +1,17 @@
 #include "windowscrashcatcher.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cassert>
+#include <charconv>
 #include <cwchar>
 #include <sstream>
+#include <string_view>
 #include <thread>
 
 #include <SDL_messagebox.h>
 
+#include <components/diagnostics/crasharena.hpp>
 #include <components/misc/strings/conversion.hpp>
 
 #include "windowscrashdumppathhelpers.hpp"
@@ -109,6 +114,14 @@ namespace Crash
         writePathToShm(mShm->mStartup.mCrashDumpFileName, crashDumpName);
         writePathToShm(mShm->mStartup.mFreezeDumpFileName, freezeDumpName);
 
+        shmUnlock();
+    }
+
+    void CrashCatcher::updateArena(std::span<const char> bytes)
+    {
+        shmLock();
+        mShm->mArena.mAddress = bytes.data();
+        mShm->mArena.mSize = bytes.size();
         shmUnlock();
     }
 
@@ -231,6 +244,19 @@ namespace Crash
 
     void CrashCatcher::handleVectoredException(PEXCEPTION_POINTERS info)
     {
+        // The monitor copies the arena once it is closed.
+        std::array<char, 64> reason{};
+        char* const end = reason.data() + reason.size();
+        constexpr std::string_view exception = "exception 0x";
+        constexpr std::string_view at = " at 0x";
+        char* out = std::copy(exception.begin(), exception.end(), reason.data());
+        out = std::to_chars(out, end, info->ExceptionRecord->ExceptionCode, 16).ptr;
+        out = std::copy(at.begin(), at.end(), out);
+        const auto address = reinterpret_cast<std::uintptr_t>(info->ExceptionRecord->ExceptionAddress);
+        out = std::to_chars(out, end, address, 16).ptr;
+        const auto length = static_cast<std::size_t>(out - reason.data());
+        Diagnostics::CrashArena::closeArmed(std::string_view(reason.data(), length));
+
         shmLock();
 
         mShm->mEvent = CrashSHM::Event::Crashed;
@@ -262,3 +288,9 @@ namespace Crash
     }
 
 } // namespace Crash
+
+void crashArenaPublish(std::span<const char> bytes)
+{
+    if (Crash::CrashCatcher* const catcher = Crash::CrashCatcher::instance())
+        catcher->updateArena(bytes);
+}

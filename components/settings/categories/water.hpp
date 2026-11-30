@@ -18,6 +18,7 @@ namespace Settings
     {
         using WithIndex::WithIndex;
 
+        SettingValue<bool> mUpgrades{ mIndex, "Water", "upgrades" };
         SettingValue<bool> mShader{ mIndex, "Water", "shader" };
         SettingValue<int> mRttSize{ mIndex, "Water", "rtt size", makeMaxSanitizerInt(1) };
         SettingValue<bool> mRefraction{ mIndex, "Water", "refraction" };
@@ -27,6 +28,8 @@ namespace Settings
             makeMaxStrictSanitizerFloat(0) };
         SettingValue<bool> mSunlightScattering{ mIndex, "Water", "sunlight scattering" };
         SettingValue<bool> mWobblyShores{ mIndex, "Water", "wobbly shores" };
+        SettingValue<float> mCaustics{ mIndex, "Water", "caustics", makeClampSanitizerFloat(0, 2) };
+        SettingValue<float> mUnderwaterShafts{ mIndex, "Water", "underwater shafts", makeClampSanitizerFloat(0, 2) };
     };
 }
 

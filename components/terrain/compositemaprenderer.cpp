@@ -162,6 +162,13 @@ namespace Terrain
         }
     }
 
+    void CompositeMapRenderer::removeCompositeMap(const std::shared_ptr<CompositeMap>& compositeMap)
+    {
+        std::lock_guard<std::mutex> lock(mMutex);
+        mCompileSet.erase(compositeMap);
+        mImmediateCompileSet.erase(compositeMap);
+    }
+
     size_t CompositeMapRenderer::getCompileSetSize() const
     {
         std::lock_guard<std::mutex> lock(mMutex);

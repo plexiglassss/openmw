@@ -187,6 +187,14 @@
         <translation>Personnalisé :</translation>
     </message>
     <message>
+        <source>Renderer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Standard:</source>
         <translation>Standard :</translation>
     </message>
@@ -401,6 +409,26 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
 </context>
 <context>
     <name>Launcher::GraphicsPage</name>
+    <message>
+        <source>Requested: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Requested: %1. Last renderer: %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous renderer startup failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renderer unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation type="unfinished">Automatique</translation>
+    </message>
     <message>
         <source>Error receiving number of screens</source>
         <translation>Erreur lors de l&apos;obtention du nombre d&apos;écrans</translation>
@@ -1043,6 +1071,10 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
         <translation>&lt;html&gt;&lt;body&gt;&lt;p&gt;Lorsque cette option est activée, elle permet aussi aux armes enchantées, non indiquées comme étant magique, de contourner la résistance de l&apos;arme, comme c&apos;est le cas dans le moteur original.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Scales interior ambient and fill light; 1.0 keeps them.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source> cells</source>
         <translation>cellules</translation>
     </message>
@@ -1187,6 +1219,34 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
         <translation>Utilisation auto des normal maps pour le terrain</translation>
     </message>
     <message>
+        <source>Interior Fill</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Lights fade by the inverse square within their radius.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Physical Light Falloff</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Diffuse brightness bends lighting without normal maps.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Surface Relief</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Bends stretched vertex normals toward their faces.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Face Normal Correction</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Auto Use Terrain Specular Maps</source>
         <translation>Utilisation auto des specular maps pour le terrain</translation>
     </message>
@@ -1197,6 +1257,10 @@ Les logs et préférences modifiées y seront sauvegardés.</translation>
     <message>
         <source>Bump/Reflect Map Local Lighting</source>
         <translation>Plaquage de rugosité/environnement sous lumière locale</translation>
+    </message>
+    <message>
+        <source>Screen</source>
+        <translation type="obsolete">Écran</translation>
     </message>
     <message>
         <source>Weather Particle Occlusion</source>

@@ -9,6 +9,17 @@
 
 namespace SDLUtil
 {
+    namespace
+    {
+        void drawableSize(SDL_Window* window, int& width, int& height)
+        {
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+            SDL_GetWindowSizeInPixels(window, &width, &height);
+#else
+            SDL_GL_GetDrawableSize(window, &width, &height);
+#endif
+        }
+    }
 
     InputWrapper::InputWrapper(SDL_Window* window, osg::ref_ptr<osgViewer::Viewer> viewer, bool grab)
         : mSDLWindow(window)
@@ -33,21 +44,56 @@ namespace SDLUtil
         , mPendingWheelY(0.0)
         , mWindowHasFocus(true)
         , mMouseInWindow(true)
+        , mScaleX(1)
+        , mScaleY(1)
     {
-        Uint32 flags = SDL_GetWindowFlags(mSDLWindow);
-        mWindowHasFocus = (flags & SDL_WINDOW_INPUT_FOCUS);
-        mMouseInWindow = (flags & SDL_WINDOW_MOUSE_FOCUS);
+        const Uint32 flags = mSDLWindow == nullptr ? 0 : SDL_GetWindowFlags(mSDLWindow);
+        mWindowHasFocus = (flags & SDL_WINDOW_INPUT_FOCUS) != 0;
+        mMouseInWindow = (flags & SDL_WINDOW_MOUSE_FOCUS) != 0;
         _setWindowScale();
     }
 
     InputWrapper::~InputWrapper() = default;
 
+    void InputWrapper::setWindow(SDL_Window* window)
+    {
+        if (window == mSDLWindow)
+            return;
+
+        if (mSDLWindow != nullptr)
+            SDL_SetWindowGrab(mSDLWindow, SDL_FALSE);
+        if (mMouseRelative)
+            SDL_SetRelativeMouseMode(SDL_FALSE);
+
+        mSDLWindow = window;
+        mMouseRelative = false;
+        mWarpCompensate = false;
+        mFirstMouseMove = true;
+        if (mSDLWindow == nullptr)
+        {
+            mWindowHasFocus = false;
+            mMouseInWindow = false;
+            return;
+        }
+
+        const Uint32 flags = SDL_GetWindowFlags(mSDLWindow);
+        mWindowHasFocus = (flags & SDL_WINDOW_INPUT_FOCUS) != 0;
+        mMouseInWindow = (flags & SDL_WINDOW_MOUSE_FOCUS) != 0;
+        _setWindowScale();
+        updateMouseSettings();
+    }
+
     void InputWrapper::_setWindowScale()
     {
-        int w, h;
+        if (mSDLWindow == nullptr)
+            return;
+        int w = 0, h = 0;
         SDL_GetWindowSize(mSDLWindow, &w, &h);
-        int dw, dh;
-        SDL_GL_GetDrawableSize(mSDLWindow, &dw, &dh);
+        int dw = 0, dh = 0;
+        drawableSize(mSDLWindow, dw, dh);
+        // A headless entry opens no window.
+        if (w <= 0 || h <= 0)
+            return;
         mScaleX = static_cast<Uint16>(dw / w);
         mScaleY = static_cast<Uint16>(dh / h);
     }
@@ -244,6 +290,8 @@ namespace SDLUtil
 
     void InputWrapper::handleWindowEvent(const SDL_Event& evt)
     {
+        if (mSDLWindow == nullptr || evt.window.windowID != SDL_GetWindowID(mSDLWindow))
+            return;
         switch (evt.window.event)
         {
             case SDL_WINDOWEVENT_ENTER:
@@ -260,7 +308,7 @@ namespace SDLUtil
                 break;
             case SDL_WINDOWEVENT_SIZE_CHANGED:
                 int w, h;
-                SDL_GL_GetDrawableSize(mSDLWindow, &w, &h);
+                drawableSize(mSDLWindow, w, h);
                 int x, y;
                 SDL_GetWindowPosition(mSDLWindow, &x, &y);
 
@@ -268,7 +316,9 @@ namespace SDLUtil
                 if (w == 0 && h == 0)
                     return;
 
-                mViewer->getCamera()->getGraphicsContext()->resized(x, y, w, h);
+                // The Vulkan entry has no OSG context.
+                if (osg::GraphicsContext* const context = mViewer->getCamera()->getGraphicsContext())
+                    context->resized(x, y, w, h);
 
                 mViewer->getEventQueue()->windowResize(x, y, w, h);
 
@@ -319,6 +369,8 @@ namespace SDLUtil
     /// \brief Moves the mouse to the specified point within the viewport
     void InputWrapper::warpMouse(int x, int y)
     {
+        if (mSDLWindow == nullptr)
+            return;
         SDL_WarpMouseInWindow(mSDLWindow, x, y);
         mWarpCompensate = true;
         mWarpX = static_cast<Uint16>(x);
@@ -348,6 +400,8 @@ namespace SDLUtil
 
     void InputWrapper::updateMouseSettings()
     {
+        if (mSDLWindow == nullptr)
+            return;
         mGrabPointer = mWantGrab && mMouseInWindow && mWindowHasFocus;
         SDL_SetWindowGrab(mSDLWindow, mGrabPointer && mAllowGrab ? SDL_TRUE : SDL_FALSE);
 

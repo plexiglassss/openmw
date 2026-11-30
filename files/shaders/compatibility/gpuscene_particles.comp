@@ -1,0 +1,81 @@
+#version 450
+
+#extension GL_EXT_buffer_reference : require
+
+layout(local_size_x = 64) in;
+
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer ParticleBuffer
+{
+    float values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 16) writeonly buffer VertexBuffer
+{
+    uvec4 values[];
+};
+
+layout(buffer_reference, std430, buffer_reference_align = 4) writeonly buffer OutputBuffer
+{
+    uint values[];
+};
+
+layout(push_constant) uniform ParticleParams
+{
+    ParticleBuffer particles;
+    VertexBuffer vertices;
+    OutputBuffer indices;
+    uint vertexBase;
+    uint indexBase;
+    uint first;
+    uint count;
+} params;
+
+vec3 particleVector(uint offset)
+{
+    return vec3(params.particles.values[offset], params.particles.values[offset + 1u],
+        params.particles.values[offset + 2u]);
+}
+
+void main()
+{
+    uint vertex = params.first + gl_GlobalInvocationID.x;
+    if (vertex >= params.count)
+        return;
+    uint particle = vertex / 4u;
+    uint corner = vertex % 4u;
+    uint source = particle * 20u;
+    vec3 xAxis = particleVector(source + 3u);
+    vec3 yAxis = particleVector(source + 6u);
+    precise vec3 position = particleVector(source);
+    position += (corner == 1u || corner == 2u) ? xAxis : -xAxis;
+    position += corner >= 2u ? yAxis : -yAxis;
+    vec3 normal = particleVector(source + 9u);
+    vec4 colour = vec4(particleVector(source + 12u), params.particles.values[source + 15u]);
+    uvec4 packed = uvec4(clamp(colour, 0.0, 1.0) * 255.0 + 0.5);
+    vec2 uv = vec2(params.particles.values[source + 16u], params.particles.values[source + 17u]);
+    if (corner == 1u || corner == 2u)
+        uv.x += params.particles.values[source + 18u];
+    if (corner >= 2u)
+        uv.y += params.particles.values[source + 19u];
+
+    // A 64-byte vertex is four 16-byte stores.
+    uint outputBase = (params.vertexBase + vertex) * 4u;
+    uvec3 normalBits = floatBitsToUint(normal);
+    uint colourBits = packed.r | (packed.g << 8u) | (packed.b << 16u) | (packed.a << 24u);
+    params.vertices.values[outputBase] = uvec4(floatBitsToUint(position), normalBits.x);
+    params.vertices.values[outputBase + 1u] = uvec4(normalBits.yz, colourBits, floatBitsToUint(uv.x));
+    params.vertices.values[outputBase + 2u] = uvec4(floatBitsToUint(uv.y), 0u, 0u, 0u);
+    params.vertices.values[outputBase + 3u] = uvec4(0u);
+
+    if (corner == 0u)
+    {
+        uint index = params.indexBase + particle * 6u;
+        uint first = params.vertexBase + vertex;
+        params.indices.values[index] = first;
+        params.indices.values[index + 1u] = first + 1u;
+        params.indices.values[index + 2u] = first + 2u;
+        params.indices.values[index + 3u] = first;
+        params.indices.values[index + 4u] = first + 2u;
+        params.indices.values[index + 5u] = first + 3u;
+    }
+}

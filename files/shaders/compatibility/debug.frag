@@ -1,14 +1,17 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
 
 #include "lib/core/fragment.h.glsl"
 
 #include "lib/material/vertexcolors.glsl"
 
-centroid varying vec4 passColor;
+osg_VaryingCentroid(vec4, passColor)
 
-varying vec3 vertexNormal;
+osg_Varying(vec3, vertexNormal)
 
-uniform bool useAdvancedShader = false;
+osg_ParamsBegin(DebugParams, 2, 24)
+osg_ParamInit(bool, useAdvancedShader, false)
+osg_ParamsEnd
 
 void main()
 {
@@ -20,10 +23,10 @@ void main()
 
     if(!useAdvancedShader)
     {
-        gl_FragData[0] = getDiffuseColor(material, passColor);
+        osg_FragColor = getDiffuseColor(material, passColor);
     }
     else
     {
-        gl_FragData[0] = vec4(passColor.xyz * lightAttenuation, 1.);
+        osg_FragColor = vec4(passColor.xyz * lightAttenuation, 1.);
     }
 }

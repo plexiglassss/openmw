@@ -55,6 +55,8 @@ namespace MWWorld
         }
 
         void initCell(ESM::Cell& cell, int cellX, int cellY) const;
+
+        const auto& getModels() const { return mMeshCache; }
     };
 }
 

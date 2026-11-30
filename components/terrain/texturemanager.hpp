@@ -3,6 +3,8 @@
 
 #include <osg/Texture2D>
 
+#include <mutex>
+
 #include <components/resource/resourcemanager.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -27,6 +29,8 @@ namespace Terrain
 
     private:
         Resource::SceneManager* mSceneManager;
+        /// Parallel chunk builds share one texture per name.
+        std::mutex mCreateMutex;
     };
 
 }

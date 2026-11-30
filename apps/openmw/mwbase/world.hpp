@@ -4,6 +4,7 @@
 #include "rotationflags.hpp"
 
 #include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <set>
@@ -232,6 +233,7 @@ namespace MWBase
         virtual int getCurrentWeatherScriptId() const = 0;
 
         virtual const MWWorld::Weather* getCurrentWeather() const = 0;
+        virtual const MWWorld::Weather* getRegionWeather(ESM::RefId region) const = 0;
 
         virtual int getNextWeatherScriptId() const = 0;
 
@@ -330,6 +332,10 @@ namespace MWBase
         virtual bool castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
             bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList = {})
             = 0;
+        using RenderingRayCallback = std::function<void(MWPhysics::RayCastingResult)>;
+        virtual void asyncCastRenderingRay(RenderingRayCallback callback, const osg::Vec3f& from, const osg::Vec3f& to,
+            bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList = {})
+            = 0;
 
         // All endpoints share an origin, ignore set, and reference eye for terrain selection.
         virtual void castRenderingRays(std::span<MWPhysics::RayCastingResult> out, const osg::Vec3f& origin,
@@ -379,6 +385,7 @@ namespace MWBase
         virtual bool isUnderwater(const MWWorld::ConstPtr& object, const float heightRatio) const = 0;
         virtual bool isWaterWalkingCastableOnTarget(const MWWorld::ConstPtr& target) const = 0;
         virtual bool isOnGround(const MWWorld::Ptr& ptr) const = 0;
+        virtual osg::Vec4f groundPlane(const MWWorld::Ptr& ptr) const = 0;
 
         virtual osg::Matrixf getActorHeadTransform(const MWWorld::ConstPtr& actor) const = 0;
 

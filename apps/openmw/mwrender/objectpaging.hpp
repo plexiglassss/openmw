@@ -17,6 +17,7 @@ namespace SceneUtil { class WorkQueue; }
 
 namespace MWRender
 {
+    class GpuScene;
 
     typedef std::tuple<osg::Vec2f, float, bool> ChunkId; // Center, Size, ActiveGrid
 
@@ -25,6 +26,10 @@ namespace MWRender
     public:
         ObjectPaging(Resource::SceneManager* sceneManager, ESM::RefId worldspace);
         ~ObjectPaging();
+
+        /// Switch only after draining chunk jobs; all new graphs retain the canonical selection and cache rules.
+        void setGpuScene(GpuScene* scene);
+
 
         osg::ref_ptr<osg::Node> getChunk(float size, const osg::Vec2f& center, unsigned char lod, unsigned int lodFlags,
             bool activeGrid, const osg::Vec3f& viewPoint, bool compile, const std::atomic_bool* abort = nullptr) override;
@@ -99,6 +104,7 @@ namespace MWRender
         struct ReferenceCache;
         std::unique_ptr<ReferenceCache> mReferenceCache;
         Resource::SceneManager* mSceneManager;
+        GpuScene* mGpuScene = nullptr;
         bool mActiveGrid;
         bool mDebugBatches;
         float mMergeFactor;

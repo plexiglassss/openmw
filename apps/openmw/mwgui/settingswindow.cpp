@@ -43,6 +43,10 @@
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwlua/luamanagerimp.hpp"
+#include "../mwrender/renderingmanager.hpp"
+#ifdef OPENMW_USE_VULKAN
+#include "../mwrender/clockwork/device/renderer.hpp"
+#endif
 
 #include "confirmationdialog.hpp"
 #include "textcolours.hpp"
@@ -50,6 +54,16 @@
 
 namespace
 {
+    void prepareSettingChange()
+    {
+#ifdef OPENMW_USE_VULKAN
+        MWBase::World* const world = MWBase::Environment::get().getWorld();
+        auto* rendering = world != nullptr ? world->getRenderingManager() : nullptr;
+        if (rendering != nullptr && rendering->getClockwork() != nullptr)
+            rendering->getClockwork()->quiesce();
+#endif
+    }
+
     std::string_view textureFilteringToStr(const std::string& mipFilter, const std::string& magFilter)
     {
         if (mipFilter == "none")
@@ -637,6 +651,7 @@ namespace MWGui
 
     void SettingsWindow::onResolutionAccept()
     {
+        prepareSettingChange();
         auto resolution = mResolutionList->getItemDataAt<std::pair<int, int>>(mResolutionList->getIndexSelected());
         if (resolution)
         {
@@ -672,6 +687,7 @@ namespace MWGui
 
     void SettingsWindow::onWaterTextureSizeChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         int size = 0;
         if (pos == 0)
             size = 512;
@@ -685,12 +701,14 @@ namespace MWGui
 
     void SettingsWindow::onWaterReflectionDetailChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         Settings::water().mReflectionDetail.set(static_cast<int>(pos));
         apply();
     }
 
     void SettingsWindow::onWaterRainRippleDetailChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         Settings::water().mRainRippleDetail.set(static_cast<int>(pos));
         apply();
     }
@@ -726,6 +744,7 @@ namespace MWGui
 
     void SettingsWindow::onVSyncModeChanged(MyGUI::ComboBox* sender, size_t pos)
     {
+        prepareSettingChange();
         if (pos == MyGUI::ITEM_NONE)
             return;
 
@@ -735,6 +754,7 @@ namespace MWGui
 
     void SettingsWindow::onWindowModeChanged(MyGUI::ComboBox* sender, size_t pos)
     {
+        prepareSettingChange();
         if (pos == MyGUI::ITEM_NONE)
             return;
 
@@ -761,6 +781,7 @@ namespace MWGui
 
     void SettingsWindow::onMaxLightsChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         Settings::shaders().mMaxLights.set(8 * static_cast<int>(pos + 1));
         apply();
         configureWidgets(mMainWidget, false);
@@ -768,6 +789,7 @@ namespace MWGui
 
     void SettingsWindow::onLightsResetButtonClicked(MyGUI::Widget* /*sender*/)
     {
+        prepareSettingChange();
         std::vector<std::string> buttons = { "#{Interface:Yes}", "#{Interface:No}" };
         MWBase::Environment::get().getWindowManager()->interactiveMessageBox(
             "#{OMWEngine:LightingResetToDefaults}", buttons, true);
@@ -796,6 +818,7 @@ namespace MWGui
 
     void SettingsWindow::onButtonToggled(MyGUI::Widget* sender)
     {
+        prepareSettingChange();
         const std::string on = MWBase::Environment::get().getL10nManager()->getMessage("Interface", "On");
         const std::string off = MWBase::Environment::get().getL10nManager()->getMessage("Interface", "Off");
         bool newState;
@@ -820,6 +843,7 @@ namespace MWGui
 
     void SettingsWindow::onTextureFilteringChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         auto& generalSettings = Settings::general();
         switch (pos)
         {
@@ -843,6 +867,7 @@ namespace MWGui
 
     void SettingsWindow::onAnisotropyChanged(MyGUI::ComboBox* /*sender*/, size_t pos)
     {
+        prepareSettingChange();
         if (pos == MyGUI::ITEM_NONE)
             return;
 
@@ -1496,6 +1521,7 @@ namespace MWGui
 
     void SettingsWindow::onShadowsButtonClicked(MyGUI::Widget* /*sender*/)
     {
+        prepareSettingChange();
         auto& shadowSettings = Settings::shadows();
         shadowSettings.mEnableShadows.set(shadowSettings.mActorShadows || shadowSettings.mPlayerShadows
             || shadowSettings.mTerrainShadows || shadowSettings.mObjectShadows);
@@ -1504,6 +1530,7 @@ namespace MWGui
 
     void SettingsWindow::onComputeSceneBoundsChanged(MyGUI::ComboBox* sender, size_t pos)
     {
+        prepareSettingChange();
         if (pos == MyGUI::ITEM_NONE)
             return;
 
@@ -1536,6 +1563,7 @@ namespace MWGui
 
     void SettingsWindow::onShadowMapResolutionChanged(MyGUI::ComboBox* sender, size_t pos)
     {
+        prepareSettingChange();
         if (pos == MyGUI::ITEM_NONE)
             return;
 
@@ -1582,6 +1610,7 @@ namespace MWGui
 
     void SettingsWindow::onSliderChangePosition(MyGUI::ScrollBar* scroller, size_t pos)
     {
+        prepareSettingChange();
         if (getSettingType(scroller) == "Slider")
         {
             std::vector<icu::UnicodeString> argNames;
@@ -1764,6 +1793,7 @@ namespace MWGui
 
     void SettingsWindow::updateWindowModeSettings()
     {
+        prepareSettingChange();
         const Settings::WindowMode windowMode = Settings::video().mWindowMode;
         const std::size_t windowModeIndex = static_cast<std::size_t>(windowMode);
 

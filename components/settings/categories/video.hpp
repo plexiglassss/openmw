@@ -2,6 +2,7 @@
 #define OPENMW_COMPONENTS_SETTINGS_CATEGORIES_VIDEO_H
 
 #include <components/sdlutil/vsyncmode.hpp>
+#include <components/settings/rendererentry.hpp>
 #include <components/settings/sanitizerimpl.hpp>
 #include <components/settings/settingvalue.hpp>
 #include <components/settings/windowmode.hpp>
@@ -31,6 +32,8 @@ namespace Settings
         SettingValue<float> mFramerateLimit{ mIndex, "Video", "framerate limit", makeMaxSanitizerFloat(0) };
         SettingValue<float> mContrast{ mIndex, "Video", "contrast", makeMaxStrictSanitizerFloat(0) };
         SettingValue<float> mGamma{ mIndex, "Video", "gamma", makeMaxStrictSanitizerFloat(0) };
+        SettingValue<RendererEntry> mRenderer{ mIndex, "Video", "renderer" };
+        SettingValue<int> mVulkanDevice{ mIndex, "Video", "vulkan device", makeMaxSanitizerInt(-1) };
     };
 }
 

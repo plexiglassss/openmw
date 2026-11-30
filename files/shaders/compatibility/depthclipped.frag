@@ -1,18 +1,26 @@
-#version 120
+#version @glslVersion
+#define OPENMW_NO_COLOR_OUTPUT
+#include "lib/core/profile_fragment.glsl"
 
-uniform sampler2D diffuseMap;
+#include "lib/core/material_fragment.h.glsl"
 
-varying vec2 diffuseMapUV;
-varying float alphaPassthrough;
+osg_Varying(vec2, diffuseMapUV)
+osg_Varying(float, alphaPassthrough)
 
 void main()
 {
-    float alpha = texture2D(diffuseMap, diffuseMapUV).a * alphaPassthrough;
+    float alpha = sampleDiffuseMap(diffuseMapUV).a * alphaPassthrough;
 
-    const float alphaRef = 0.499;
+    const float depthAlpha = 0.499;
 
-    if (alpha < alphaRef)
+    if (alpha < depthAlpha)
         discard;
+
+#if __VERSION__ >= 450 && @roofMap && @surfaceWeather && @gpuMaterial
+    // Leaves fill even texels only; odd texels keep solid cover.
+    if (materialFoliage() && ((int(gl_FragCoord.x) + int(gl_FragCoord.y)) & 1) != 0)
+        discard;
+#endif
 
     // DO NOT write to color!
     // This is in charge of only updating depth buffer.

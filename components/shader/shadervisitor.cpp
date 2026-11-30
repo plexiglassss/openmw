@@ -33,6 +33,7 @@
 #include <components/stereo/stereomanager.hpp>
 #include <components/vfs/manager.hpp>
 
+#include "materialmap.hpp"
 #include "removedalphafunc.hpp"
 #include "shadermanager.hpp"
 
@@ -274,14 +275,10 @@ namespace Shader
         addedState->setName("addedState");
     }
 
-    // This list is used both for detecting known texture types (including added normal maps etc.) and setting the
-    // shader defines. Normal maps and normal height maps both get sent to the shader as a normal map, so the latter
-    // must be detected separately.
-    const char* defaultTextures[] = { "diffuseMap", "normalMap", "emissiveMap", "darkMap", "detailMap", "envMap",
-        "specularMap", "decalMap", "bumpMap", "glossMap" };
+    // Normal height maps arrive as normal maps.
     bool isTextureNameRecognized(std::string_view name)
     {
-        if (std::find(std::begin(defaultTextures), std::end(defaultTextures), name) != std::end(defaultTextures))
+        if (std::find(sMaterialMapNames.begin(), sMaterialMapNames.begin() + sObjectMapCount, name) != sMaterialMapNames.begin() + sObjectMapCount)
             return true;
         else
             return name == "normalHeightMap" || name == "autoNormalMap" || name == "autoNormalHeightMap"
@@ -535,8 +532,9 @@ namespace Shader
                 {
                     if (!writableStateSet)
                         writableStateSet = getWritableStateSet(node);
-                    static_cast<const SceneUtil::Material*>(it->second.first.get())
-                        ->setStateSet(writableStateSet, it->second.second);
+                    if (mMaterialUniforms)
+                        static_cast<const SceneUtil::Material*>(it->second.first.get())
+                            ->setStateSet(writableStateSet, it->second.second);
                 }
                 else if (it->first.first == osg::StateAttribute::ALPHAFUNC)
                 {
@@ -560,7 +558,9 @@ namespace Shader
                             mRequirements.back().mBlendFuncOverridden = true;
 
                         const osg::BlendFunc* blend = static_cast<const osg::BlendFunc*>(it->second.first.get());
-                        mRequirements.back().mAdditiveBlending = blend->getSource() == osg::BlendFunc::SRC_ALPHA
+                        mRequirements.back().mAdditiveBlending
+                            = (blend->getSource() == osg::BlendFunc::SRC_ALPHA
+                                  || blend->getSource() == osg::BlendFunc::ONE_MINUS_DST_COLOR)
                             && blend->getDestination() == osg::BlendFunc::ONE;
                     }
                 }
@@ -630,8 +630,9 @@ namespace Shader
 
         static const ShaderManager::DefineMap defaults = [] {
             ShaderManager::DefineMap values{ { "autoNormalMap", "0" }, { "autoSpecularMap", "0" } };
-            for (const auto& name : defaultTextures)
+            for (std::size_t i = 0; i < sObjectMapCount; ++i)
             {
+                const std::string name(sMaterialMapNames[i]);
                 values.emplace(name, "0");
                 values.emplace(std::string(name) + "UV", "0");
             }
@@ -762,7 +763,7 @@ namespace Shader
                 defineMap["adjustCoverage"] = "1";
 
             // Preventing alpha tested stuff shrinking as lower mip levels are used requires knowing the texture size
-            if (SceneUtil::getGLExtensions().isGpuShader4Supported)
+            if (SceneUtil::glExtensionsReady() && SceneUtil::getGLExtensions().isGpuShader4Supported)
                 defineMap["useGPUShader4"] = "1";
             // We could fall back to a texture size uniform if EXT_gpu_shader4 is missing
         }
@@ -776,7 +777,18 @@ namespace Shader
         if (simpleLighting)
             defineMap["simpleLighting"] = "1";
 
-        if (simpleLighting || isParticle)
+        std::string shaderPrefix;
+        if (!node.getUserValue("shaderPrefix", shaderPrefix))
+            shaderPrefix = mDefaultShaderPrefix;
+
+        // Groundcover mods expect vertex lighting.
+        const bool vertexLighting = simpleLighting || isParticle || shaderPrefix == "groundcover";
+        // Lighting maps need per-pixel lighting; groundcover skips specular maps.
+        const bool profileCapable = shaderPrefix == "objects" || shaderPrefix == "bs/default";
+        if (!profileCapable && (defineMap["normalMap"] == "1"
+                || (defineMap["specularMap"] == "1" && shaderPrefix != "groundcover")))
+            defineMap["forcePPL"] = "1";
+        else if (vertexLighting)
             defineMap["forcePPL"] = "0";
 
         bool particleOcclusion = false;
@@ -823,15 +835,12 @@ namespace Shader
 
         Stereo::shaderStereoDefines(defineMap);
 
-        std::string shaderPrefix;
-        if (!node.getUserValue("shaderPrefix", shaderPrefix))
-            shaderPrefix = mDefaultShaderPrefix;
-
         ShaderManager::SamplerBindingMap samplers = std::move(fallbackSamplers);
         for (const auto& [unit, name] : reqs.mTextures)
             samplers[name] = unit;
 
-        auto program = mShaderManager.getProgram(shaderPrefix, defineMap, mProgramTemplate, samplers);
+        auto program = mShaderManager.getProgram(shaderPrefix, defineMap, mProgramTemplate, samplers,
+            ProgramCapability::Instanced | ProgramCapability::ArrayMaterial | ProgramCapability::UberMaterial);
         // Static/morph/CPU-skinned siblings must reset this after any GPU rig, including override depth passes.
         writableStateSet->addUniform(new osg::Uniform("openmwRigEnabled", false));
         addedState->addUniform("openmwRigEnabled");
@@ -894,7 +903,7 @@ namespace Shader
                 }
             }
 
-            bool generateTangents = reqs.mTexStageRequiringTangents != -1;
+            bool generateTangents = mGenerateTangents && reqs.mTexStageRequiringTangents != -1;
 
             if (generateTangents)
             {

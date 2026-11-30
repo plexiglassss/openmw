@@ -2,6 +2,7 @@ set(OPENMW_SOURCES
     engine.cpp
     startupscreen.cpp
     options.cpp
+    rendererswitch.cpp
 )
 
 set(OPENMW_RESOURCES
@@ -14,18 +15,40 @@ set(OPENMW_HEADERS
     engine.hpp
     options.hpp
     profile.hpp
+    rendererswitch.hpp
 )
 
 source_group(apps/openmw FILES main.cpp androidmain.cpp ${OPENMW_SOURCES} ${OPENMW_HEADERS} ${OPENMW_RESOURCES})
 
 add_openmw_dir (mwrender
     actors objects renderingmanager locationrenderingprofiles animation rotatecontroller sky skyutil npcanimation esm4npcanimation vismask
-    creatureanimation effectmanager util renderinginterface pathgrid rendermode weaponanimation screenshotmanager
+    creatureanimation effectmanager util renderinginterface pathgrid rendermode weaponanimation screenshotmanager capture
     bulletdebugdraw globalmap characterpreview camera localmap water terrainstorage ripplesimulation
-    renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging groundcover
+    renderbin actoranimation landmanager navmesh actorspaths recastmesh fogmanager objectpaging debugsink chunkfades gpuscene gpusceneinternal gpuscenekeys gpuscenedraw gpuscenepool gpusceneray gpusceneskin gpuscenestubs gpuscenetextures
+    groundcover
     postprocessor pingpongcull luminancecalculator pingpongcanvas transparentpass opaqueblit waterawaretransparentbin precipitationocclusion ripples
     actorutil distortion animationpriority bonegroup blendmask animblendcontroller texturereport
     )
+
+if (OPENMW_USE_VULKAN)
+    add_openmw_dir (mwrender/clockwork/device
+        renderer
+        )
+    add_openmw_dir (mwrender/clockwork/scene
+        scenedevice gpuscenevk gpuscenevkcomposite gpuscenetables terrainhorizon foggloom weatherlight surfaceweather
+        lightningbolt materialcatalog materialprepare
+        )
+    add_openmw_dir (mwrender/clockwork/frame
+        blitpass blockrecord debugpass framedriver framedump framepacing guipass gpuscenevkframe pipelinetable postchain preparation statspass viewtargets
+        )
+    file(GLOB_RECURSE SHADERS ${OpenMW_SOURCE_DIR}/files/shaders/*)
+    set(GPU_RECORDS ${CMAKE_CURRENT_BINARY_DIR}/gpurecords.hpp)
+    add_custom_command(OUTPUT ${GPU_RECORDS}
+        COMMAND Python3::Interpreter -I ${CMAKE_CURRENT_SOURCE_DIR}/mwrender/clockwork/gpurecords.py
+            ${OpenMW_SOURCE_DIR}/files/shaders ${GPU_RECORDS}
+        DEPENDS mwrender/clockwork/gpurecords.py ${SHADERS})
+    list(APPEND OPENMW_FILES ${GPU_RECORDS})
+endif()
 
 add_openmw_dir (mwinput
     actions actionmanager bindingsmanager controllermanager controlswitch
@@ -132,6 +155,7 @@ add_library(openmw-lib ${OPENMW_LIB_TYPE}
     ${OPENMW_FILES}
     ${OPENMW_SOURCES}
 )
+target_include_directories(openmw-lib PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
 
 if (MSVC)
     # these TUs take a lot of memory for codegen

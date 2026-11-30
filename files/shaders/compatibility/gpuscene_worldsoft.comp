@@ -1,0 +1,252 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/core/scene.glsl"
+#include "lib/core/passinputs.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/bindings.glsl"
+#include "lib/light/util.glsl"
+#include "lib/light/octnormal.glsl"
+
+// Four records' lit shares, then the depth and the surface.
+layout(set = 3, binding = 11, rgba32ui) uniform uimage2D worldSoftRaw;
+layout(set = 3, binding = 12, rgba32ui) uniform writeonly uimage2D worldSoftBlur;
+
+layout(push_constant) uniform WorldSoftParams
+{
+    mat4 inverseProjection;
+    /// Target size, then the depth size.
+    vec4 shape;
+    /// Nonzero blurs the shares the first pass found.
+    uint blurring;
+};
+
+#if @localShadows && @localWorldShadows
+#include "lib/light/lightmasks.glsl"
+
+#include "lib/light/worldfilter.glsl"
+
+// Receiver offset in texels, four times the fragments' one.
+const float sScreenLift = 4.0;
+// Lights a texel keeps; the rest filter where they shade.
+const int sKept = 4;
+// The share's fixed point beside its six record bits.
+const float sShareLevels = 1023.0;
+
+#include "lib/view/screendepth.glsl"
+
+// The nearer difference keeps an edge sharp.
+vec3 normalAt(ivec2 full, vec3 centre)
+{
+    vec3 left = viewAt(full - ivec2(1, 0));
+    vec3 right = viewAt(full + ivec2(1, 0));
+    vec3 down = viewAt(full - ivec2(0, 1));
+    vec3 up = viewAt(full + ivec2(0, 1));
+    vec3 alongX = abs(left.z - centre.z) < abs(right.z - centre.z) ? centre - left : right - centre;
+    vec3 alongY = abs(down.z - centre.z) < abs(up.z - centre.z) ? centre - down : up - centre;
+    vec3 normal = cross(alongX, alongY);
+    float length2 = dot(normal, normal);
+    if (length2 < 1e-12)
+        return normalize(-centre);
+    normal *= inversesqrt(length2);
+    // The eye side is the lit side.
+    return dot(normal, centre) > 0.0 ? -normal : normal;
+}
+
+/// The light's world record, zero without one.
+uint worldRecord(uint lightIndex)
+{
+    uint word = 1u + sFixtureLights * sFixtureWords + sWorldRecords * sWorldWords + lightIndex;
+    // Without cubes the masks stop short.
+    if (word >= uint(gpuLightMasks.length()))
+        return 0u;
+    return (gpuLightMasks[word] >> uint(@localShadowSlots)) & 0x3fu;
+}
+
+uint recordBase(uint record)
+{
+    return 1u + sFixtureLights * sFixtureWords + (record - 1u) * sWorldWords;
+}
+
+/// A broad source's lit share, as the fragments would filter it.
+float broadShare(uint record, vec3 worldPos, vec3 normal, float dist, vec2 pixel, out float spread, out float dense)
+{
+    spread = 0.0;
+    dense = 1.0;
+    uint base = recordBase(record);
+    vec3 origin = vec3(uintBitsToFloat(gpuLightMasks[base]), uintBitsToFloat(gpuLightMasks[base + 1u]),
+        uintBitsToFloat(gpuLightMasks[base + 2u]));
+    uint layerWord = gpuLightMasks[base + 5u];
+    bool fine = layerWord >= sWorldFineLayer;
+    float size = fine ? sWorldFineFace : sWorldFace;
+    vec3 away = worldPos - origin + normal * (2.0 * dist * sWorldTan / size * sScreenLift);
+    float major;
+    vec2 minor;
+    uint face = worldFaceOf(away, major, minor);
+    // An empty face holds no depth.
+    if ((gpuLightMasks[base + 6u] & (1u << face)) != 0u)
+        return 1.0;
+    float scale = uintBitsToFloat(gpuLightMasks[base + 3u]);
+    float bias = uintBitsToFloat(gpuLightMasks[base + 4u]);
+    float layer = float((layerWord & ~sWorldFineLayer) + face);
+    dense = size / (2.0 * major * sWorldTan);
+    vec3 plane = worldPlane(face, normal, away, bias, size);
+    return worldBroad(fine, size, layer, worldFaceCoord(minor, major, sWorldTan), scale, bias, major,
+        uintBitsToFloat(gpuLightMasks[base + 8u]), plane, pixel, true, spread);
+}
+
+/// The kept lights' shares, from the opaque depth.
+void evaluate(ivec2 coord)
+{
+    // The depth texel at the centre of this one's block.
+    ivec2 full = min(ivec2((vec2(coord) + 0.5) * shape.zw / shape.xy), ivec2(shape.zw) - 1);
+    float stored = texelFetch(sourceDepth, full, 0).r;
+    // The sky keeps no lights.
+    if (stored <= 0.0)
+    {
+        imageStore(worldSoftRaw, coord, uvec4(0u));
+        return;
+    }
+    vec3 viewPos = viewFrom(vec2(full), stored);
+    vec3 viewNormal = normalAt(full, viewPos);
+    vec3 worldPos = (osg_ViewMatrixInverse * vec4(viewPos, 1.0)).xyz;
+    vec3 normal = mat3(osg_ViewMatrixInverse) * viewNormal;
+    // Vulkan measures pixels from the top.
+    vec2 screenCoord = vec2(full.x + 0.5, shape.w - float(full.y) - 0.5) * (screenRes / shape.zw);
+    LightGrid grid = clusterGridAt(screenRes, gridSize, near, screenCoord, viewPos.z);
+    uint kept[sKept] = uint[sKept](0u, 0u, 0u, 0u);
+    float strength[sKept] = float[sKept](0.0, 0.0, 0.0, 0.0);
+    float spans[sKept] = float[sKept](0.0, 0.0, 0.0, 0.0);
+    for (uint i = 0u; i < grid.count; ++i)
+    {
+        uint lightIndex = clusterLight(grid, i);
+        uint record = worldRecord(lightIndex);
+        // Narrow sources filter cheaply where they shade.
+        if (record == 0u || uintBitsToFloat(gpuLightMasks[recordBase(record) + 8u]) <= sWorldBroad)
+            continue;
+        PointLight light = pointLight[lightIndex];
+        float dist = length(light.position.xyz - viewPos);
+        if (dist >= light.radius)
+            continue;
+        float level = calcAttenuation(light, dist) * dot(light.diffuse.xyz, LIGHT_LUMINANCE);
+        // Below one level the fragments skip it too.
+        if (level < 1.0 / 255.0)
+            continue;
+        int weakest = 0;
+        for (int slot = 1; slot < sKept; ++slot)
+        {
+            if (strength[slot] < strength[weakest])
+                weakest = slot;
+        }
+        if (level > strength[weakest])
+        {
+            kept[weakest] = record;
+            strength[weakest] = level;
+            spans[weakest] = dist;
+        }
+    }
+    uint pairs[sKept];
+    // Texels a penumbra spans on screen, at most.
+    float widest = 0.0;
+    for (int slot = 0; slot < sKept; ++slot)
+    {
+        pairs[slot] = 0u;
+        if (kept[slot] == 0u)
+            continue;
+        float spread, dense;
+        float share = broadShare(kept[slot], worldPos, normal, spans[slot], vec2(coord), spread, dense);
+        pairs[slot] = (kept[slot] << 10u) | uint(clamp(share, 0.0, 1.0) * sShareLevels + 0.5);
+        // World units over screen texels, this one's size.
+        float units = spread / dense;
+        widest = max(widest, units / (abs(viewPos.z) * 2.0 * inverseProjection[1][1] / shape.y));
+    }
+    uint reach = uint(clamp(widest, 0.0, 255.0));
+    imageStore(worldSoftRaw, coord,
+        uvec4(pairs[0] | (pairs[1] << 16u), pairs[2] | (pairs[3] << 16u), floatBitsToUint(viewPos.z),
+            packNormal(viewNormal) | (reach << 24u)));
+}
+
+// Texels each side the blur may reach.
+const int sBlurReach = 2;
+const int sTileSide = 8 + 2 * sBlurReach;
+// The group's texels and their border, read once.
+shared uvec4 blurTile[sTileSide * sTileSide];
+
+uvec4 tileAt(ivec2 coord)
+{
+    ivec2 local = coord - ivec2(gl_WorkGroupID.xy) * 8 + sBlurReach;
+    return blurTile[local.y * sTileSide + local.x];
+}
+
+/// Each record's share, averaged where the same surface keeps it.
+void blur(ivec2 coord, bool inside)
+{
+    ivec2 size = ivec2(shape.xy);
+    ivec2 corner = ivec2(gl_WorkGroupID.xy) * 8 - sBlurReach;
+    for (int index = int(gl_LocalInvocationIndex); index < sTileSide * sTileSide; index += 64)
+        blurTile[index]
+            = imageLoad(worldSoftRaw, clamp(corner + ivec2(index % sTileSide, index / sTileSide), ivec2(0), size - 1));
+    barrier();
+    if (!inside)
+        return;
+    uvec4 centre = tileAt(coord);
+    uint pairs[sKept] = uint[sKept](centre.x & 0xffffu, centre.x >> 16u, centre.y & 0xffffu, centre.y >> 16u);
+    float depth = uintBitsToFloat(centre.z);
+    vec3 normal = unpackNormal(centre.w);
+    // The widest penumbra round it, so clear texels inside one blur too.
+    uint widest = 0u;
+    for (int y = -sBlurReach; y <= sBlurReach; ++y)
+    {
+        for (int x = -sBlurReach; x <= sBlurReach; ++x)
+            widest = max(widest, tileAt(coord + ivec2(x, y)).w >> 24u);
+    }
+    int reach = min(int(widest + 1u) / 2, sBlurReach);
+    float sums[sKept] = float[sKept](0.0, 0.0, 0.0, 0.0);
+    float totals[sKept] = float[sKept](0.0, 0.0, 0.0, 0.0);
+    for (int y = -reach; y <= reach; ++y)
+    {
+        for (int x = -reach; x <= reach; ++x)
+        {
+            ivec2 at = coord + ivec2(x, y);
+            if (any(lessThan(at, ivec2(0))) || any(greaterThanEqual(at, size)))
+                continue;
+            uvec4 other = tileAt(at);
+            if (abs(uintBitsToFloat(other.z) - depth) > 0.03 * abs(depth) || dot(unpackNormal(other.w), normal) < 0.8)
+                continue;
+            uint found[sKept] = uint[sKept](other.x & 0xffffu, other.x >> 16u, other.y & 0xffffu, other.y >> 16u);
+            for (int slot = 0; slot < sKept; ++slot)
+            {
+                if (pairs[slot] == 0u)
+                    continue;
+                for (int match = 0; match < sKept; ++match)
+                {
+                    if ((found[match] >> 10u) == (pairs[slot] >> 10u))
+                    {
+                        sums[slot] += float(found[match] & 0x3ffu);
+                        totals[slot] += 1.0;
+                    }
+                }
+            }
+        }
+    }
+    for (int slot = 0; slot < sKept; ++slot)
+    {
+        if (totals[slot] > 0.0)
+            pairs[slot] = (pairs[slot] & ~0x3ffu) | uint(sums[slot] / totals[slot] + 0.5);
+    }
+    imageStore(worldSoftBlur, coord, uvec4(pairs[0] | (pairs[1] << 16u), pairs[2] | (pairs[3] << 16u), centre.zw));
+}
+#endif
+
+void main()
+{
+    ivec2 coord = ivec2(gl_GlobalInvocationID.xy);
+    bool inside = all(lessThan(coord, ivec2(shape.xy)));
+#if @localShadows && @localWorldShadows
+    if (blurring != 0u)
+        blur(coord, inside);
+    else if (inside)
+        evaluate(coord);
+#endif
+}

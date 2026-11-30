@@ -1,6 +1,7 @@
 #include "parser.hpp"
 
 #include <sstream>
+#include <vector>
 
 #include <components/debug/debuglog.hpp>
 #include <components/files/conversion.hpp>
@@ -113,10 +114,24 @@ void Settings::SettingsFileParser::saveSettingsFile(
     std::ifstream istream;
     istream.open(file);
 
-    // Create a new string stream to write the current settings to.  It's likely that the
-    // input file and the output file are the same, so this stream serves as a temporary file
-    // of sorts.  The setting files aren't very large so there's no performance issue.
+    // Keep comments and section order while merging repeated sections.
     std::stringstream ostream;
+    std::map<std::string, std::stringstream> sections;
+    std::vector<std::string> categoryOrder{ "" };
+
+    const auto writePending = [&] {
+        for (auto& [key, saved] : written)
+        {
+            if (!saved && key.first == currentCategory)
+            {
+                Log(Debug::Verbose) << "Added new setting: [" << key.first << "] " << key.second << " = "
+                                    << settings.at(key);
+                ostream << key.second << " = " << settings.at(key) << std::endl;
+                saved = true;
+                changed = true;
+            }
+        }
+    };
 
     // For every line in the input file...
     while (!istream.eof() && !istream.fail())
@@ -169,35 +184,24 @@ void Settings::SettingsFileParser::saveSettingsFile(
                 continue;
             }
 
+            writePending();
             if (!currentCategory.empty())
-            {
-                // Ensure that all options in the current category have been written.
-                for (CategorySettingStatusMap::iterator mit = written.begin(); mit != written.end(); ++mit)
-                {
-                    if (mit->second == false && mit->first.first == currentCategory)
-                    {
-                        Log(Debug::Verbose) << "Added new setting: [" << currentCategory << "] " << mit->first.second
-                                            << " = " << settings.at(mit->first);
-                        ostream << mit->first.second << " = " << settings.at(mit->first) << std::endl;
-                        mit->second = true;
-                        changed = true;
-                    }
-                }
-                // Add an empty line after the last option in a category.
                 ostream << std::endl;
-            }
+            ostream.swap(sections[currentCategory]);
 
-            // Update the current category.
             currentCategory = line.substr(i + 1, end - (i + 1));
             Misc::StringUtils::trim(currentCategory);
 
-            // Write the (new) current category to the file.
-            ostream << "[" << currentCategory << "]" << std::endl;
-            // Log(Debug::Verbose) << "Wrote category: " << currentCategory;
+            const auto [section, inserted] = sections.try_emplace(currentCategory);
+            ostream.swap(section->second);
+            if (inserted)
+            {
+                categoryOrder.push_back(currentCategory);
+                ostream << "[" << currentCategory << "]" << std::endl;
+            }
+            else
+                changed = true;
 
-            // A setting can apparently follow the category on an input line.  That's rather
-            // inconvenient, since it makes it more likely to have duplicative sections,
-            // which our algorithm doesn't like.  Do the best we can.
             i = end + 1;
         }
 
@@ -246,6 +250,12 @@ void Settings::SettingsFileParser::saveSettingsFile(
             continue;
         }
 
+        if (finder->second)
+        {
+            changed = true;
+            continue;
+        }
+
         // Write the current value of the setting to the file.  The key must exist in the
         // settings map because of how written was initialized and finder != end().
         ostream << setting << " = " << settings.at(key) << std::endl;
@@ -267,19 +277,8 @@ void Settings::SettingsFileParser::saveSettingsFile(
     // We're done with the input stream file.
     istream.close();
 
-    // Ensure that all options in the current category have been written.  We must complete
-    // the current category at the end of the file before moving on to any new categories.
-    for (CategorySettingStatusMap::iterator mit = written.begin(); mit != written.end(); ++mit)
-    {
-        if (mit->second == false && mit->first.first == currentCategory)
-        {
-            Log(Debug::Verbose) << "Added new setting: [" << mit->first.first << "] " << mit->first.second << " = "
-                                << settings.at(mit->first);
-            ostream << mit->first.second << " = " << settings.at(mit->first) << std::endl;
-            mit->second = true;
-            changed = true;
-        }
-    }
+    writePending();
+    ostream.swap(sections[currentCategory]);
 
     // If there was absolutely nothing in the file (or more likely the file didn't
     // exist), start the newly created file with a helpful comment.
@@ -336,7 +335,9 @@ void Settings::SettingsFileParser::saveSettingsFile(
         Log(Debug::Info) << "Updating settings file: " << file;
         std::ofstream ofstream;
         ofstream.open(file);
-        ofstream << ostream.rdbuf();
+        for (const auto& category : categoryOrder)
+            ofstream << sections.at(category).view();
+        ofstream << ostream.view();
         ofstream.close();
     }
 }

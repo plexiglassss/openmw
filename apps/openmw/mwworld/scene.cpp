@@ -47,6 +47,7 @@
 #include "../mwbase/world.hpp"
 
 #include "../mwrender/camera.hpp"
+#include "../mwrender/capture.hpp"
 #include "../mwrender/landmanager.hpp"
 #include "../mwrender/postprocessor.hpp"
 #include "../mwrender/renderingmanager.hpp"
@@ -722,6 +723,10 @@ namespace MWWorld
     {
         Diagnostics::Scope timing("scene", "exterior", "changeGrid");
         TransitionTimer transition("exterior grid");
+        MWRender::captureEvent("grid",
+            std::to_string(playerCellIndex.mX) + " " + std::to_string(playerCellIndex.mY) + " "
+                + playerCellIndex.mWorldspace.toDebugString());
+
         const int halfGridSize
             = isEsm4Ext(playerCellIndex.mWorldspace) ? Constants::ESM4CellGridRadius : Constants::CellGridRadius;
         auto navigatorUpdateGuard = mNavigator.makeUpdateGuard();
@@ -741,6 +746,8 @@ namespace MWWorld
             else
                 unloadCell(cell, navigatorUpdateGuard.get());
         }
+        // A crossing keeps cells; a teleport starts afresh.
+        const bool fresh = mActiveCells.empty();
 
         transition.phase("unload old cells");
         const DetourNavigator::CellGridBounds cellGridBounds{
@@ -843,6 +850,8 @@ namespace MWWorld
 
         navigatorUpdateGuard.reset();
         transition.phase("navigation update");
+
+        mRendering.prepareGpuScene(*loadingListener, fresh);
 
         CellStore& current = mWorld.getWorldModel().getExterior(playerCellIndex);
         MWBase::Environment::get().getWindowManager()->changeCell(&current);
@@ -1083,6 +1092,7 @@ namespace MWWorld
         std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
         TransitionTimer transition("interior");
+        MWRender::captureEvent("cell", cellName);
         CellStore& cell = mWorld.getWorldModel().getInterior(cellName);
         transition.phase("resolve destination");
         bool useFading = (mCurrentCell != nullptr);
@@ -1136,6 +1146,8 @@ namespace MWWorld
 
         navigatorUpdateGuard.reset();
 
+        mRendering.prepareGpuScene(*loadingListener, true);
+
         changePlayerCell(cell, position, adjustPlayerPos);
 
         // adjust fog
@@ -1161,6 +1173,7 @@ namespace MWWorld
     void Scene::changeToExteriorCell(
         const ESM::RefId& extCellId, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
+        MWRender::captureEvent("cell", extCellId.toDebugString());
 
         TransitionTimer transition("exterior");
         if (!Diagnostics::ExteriorArrival::active() || Diagnostics::ExteriorArrival::landed)
@@ -1216,6 +1229,9 @@ namespace MWWorld
             insertVisitor.insert([&](const MWWorld::Ptr& ptr) {
                 const auto begin = Diagnostics::Loading::Clock::now();
                 addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering);
+                // Paged references and actors do not fade in.
+                if (!ptr.getClass().isActor() && ptr.getRefData().getBaseNode() != pagedNode)
+                    mRendering.fadeInObject(ptr);
                 const double elapsed = Diagnostics::Loading::milliseconds(Diagnostics::Loading::Clock::now() - begin);
                 if (elapsed > slowest.back().first)
                 {
@@ -1379,7 +1395,11 @@ namespace MWWorld
             exteriorPositions = terrainPreloadPositions(predictedPos, playerPos, camera.getPosition(),
                 camera.getMode() == MWRender::Camera::Mode::Static,
                 gridCenterToBounds(getNewGridCenter(predictedPos, nullptr)), mCurrentCell->getCell()->getWorldSpace());
+            keepDrawnGrid(exteriorPositions, gridCenterToBounds(mCurrentGridCenter));
         }
+        // A predicted grid change lets the renderer queue ahead.
+        mRendering.expectCellLoad(
+            mCurrentCell->isExterior() && getNewGridCenter(predictedPos, &mCurrentGridCenter) != mCurrentGridCenter);
 
         mLastPlayerPos = playerPos;
 

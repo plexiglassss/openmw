@@ -1,5 +1,7 @@
 #include "myguirendermanager.hpp"
 
+#include <string>
+
 #include <MyGUI_Timer.h>
 
 #include <osg/Drawable>
@@ -97,8 +99,7 @@ namespace MyGUIPlatform
             glEnableClientState(GL_TEXTURE_COORD_ARRAY);
             glEnableClientState(GL_COLOR_ARRAY);
 
-            mReadFrom = (mReadFrom + 1) % sNumBuffers;
-            const std::vector<Batch>& vec = mBatchVector[mReadFrom];
+            const std::vector<Batch>& vec = mBatchVector[mRing.read()];
             for (std::vector<Batch>::const_iterator it = vec.begin(); it != vec.end(); ++it)
             {
                 const Batch& batch = *it;
@@ -163,8 +164,6 @@ namespace MyGUIPlatform
     public:
         Drawable(MyGUIPlatform::RenderManager* parent = nullptr)
             : mParent(parent)
-            , mWriteTo(0)
-            , mReadFrom(0)
         {
             setSupportsDisplayList(false);
 
@@ -190,8 +189,6 @@ namespace MyGUIPlatform
             : osg::Drawable(copy, copyop)
             , mParent(copy.mParent)
             , mStateSet(copy.mStateSet)
-            , mWriteTo(0)
-            , mReadFrom(0)
             , mDummyTexture(copy.mDummyTexture)
         {
         }
@@ -212,13 +209,26 @@ namespace MyGUIPlatform
             size_t mVertexCount;
         };
 
-        void addBatch(const Batch& batch) { mBatchVector[mWriteTo].push_back(batch); }
+        void addBatch(const Batch& batch) { mBatchVector[mRing.written()].push_back(batch); }
 
-        void clear()
+        /// Describes the batches this frame collected.
+        void collect(std::vector<GuiBatch>& out) const
         {
-            mWriteTo = (mWriteTo + 1) % sNumBuffers;
-            mBatchVector[mWriteTo].clear();
+            static_assert(sizeof(GuiVertex) == sizeof(MyGUI::Vertex));
+            out.clear();
+            for (const Batch& batch : mBatchVector[mRing.collect()])
+            {
+                GuiBatch item;
+                item.mTexture = batch.mTexture;
+                item.mCount = batch.mVertexCount;
+                item.mBlend = guiBlend(batch.mStateSet);
+                if (batch.mArray != nullptr)
+                    item.mVertices = static_cast<const GuiVertex*>(batch.mArray->getDataPointer());
+                out.push_back(item);
+            }
         }
+
+        void clear() { mBatchVector[mRing.write()].clear(); }
 
         osg::StateSet* getDrawableStateSet() { return mStateSet; }
 
@@ -226,13 +236,10 @@ namespace MyGUIPlatform
 
     private:
         // 2 would be enough in most cases, use 4 to get stereo working
-        static const int sNumBuffers = 4;
-
         // double buffering approach, to avoid the need for synchronization with the draw thread
-        std::vector<Batch> mBatchVector[sNumBuffers];
+        std::vector<Batch> mBatchVector[GuiBatchRing::sSize];
 
-        int mWriteTo;
-        mutable int mReadFrom;
+        mutable GuiBatchRing mRing;
 
         osg::ref_ptr<osg::Texture2D> mDummyTexture;
     };
@@ -410,10 +417,12 @@ namespace MyGUIPlatform
 
     void RenderManager::enableShaders(Shader::ShaderManager& shaderManager)
     {
-        auto program = shaderManager.getProgram("gui");
+        constexpr int diffuseMapUnit = 0;
+        auto program = shaderManager.getProgram(
+            "gui", { { "diffuseMapUnit", std::to_string(diffuseMapUnit) }, { "disableNormals", "1" } });
 
         mDrawable->getDrawableStateSet()->setAttributeAndModes(program, osg::StateAttribute::ON);
-        mDrawable->getDrawableStateSet()->addUniform(new osg::Uniform("diffuseMap", 0));
+        mDrawable->getDrawableStateSet()->addUniform(new osg::Uniform("diffuseMap", diffuseMapUnit));
     }
 
     MyGUI::IVertexBuffer* RenderManager::createVertexBuffer()
@@ -481,6 +490,11 @@ namespace MyGUIPlatform
         end();
 
         mUpdate = false;
+    }
+
+    void RenderManager::collectBatches(std::vector<GuiBatch>& out) const
+    {
+        mDrawable->collect(out);
     }
 
     void RenderManager::setViewSize(int width, int height)

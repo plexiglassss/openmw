@@ -18,7 +18,9 @@
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/material.hpp>
+#include <components/sceneutil/particlesystem.hpp>
 
+#include "gpuscene.hpp"
 #include "vismask.hpp"
 
 #include "../mwbase/environment.hpp"
@@ -79,25 +81,6 @@ namespace
 
         node->setStateSet(stateset);
     }
-
-    int findOldestParticleAlive(const osgParticle::ParticleSystem* partsys)
-    {
-        int oldest = -1;
-        double oldestAge = 0.f;
-        for (int i = 0; i < partsys->numParticles(); ++i)
-        {
-            const osgParticle::Particle* particle = partsys->getParticle(i);
-            if (!particle->isAlive())
-                continue;
-            const double age = particle->getAge();
-            if (oldest == -1 || age > oldestAge)
-            {
-                oldest = i;
-                oldestAge = age;
-            }
-        }
-        return oldest;
-    }
 }
 
 namespace MWRender
@@ -107,7 +90,8 @@ namespace MWRender
         : mParent(parent)
         , mMaxNumberRipples(Fallback::Map::getInt("Water_MaxNumberRipples"))
     {
-        mParticleSystem = new osgParticle::ParticleSystem;
+        const auto capacity = mMaxNumberRipples > 0 ? static_cast<unsigned int>(mMaxNumberRipples) + 1u : 0u;
+        mParticleSystem = new SceneUtil::ParticleSystem(capacity);
 
         mParticleSystem->setParticleAlignment(osgParticle::ParticleSystem::FIXED);
         // Horizontal placement. Inverted vertically so that the UV uses Y-down convention
@@ -139,6 +123,18 @@ namespace MWRender
     RippleSimulation::~RippleSimulation()
     {
         mParent->removeChild(mParticleNode);
+    }
+
+    void RippleSimulation::setGpuScene(GpuScene* scene)
+    {
+        if (scene != nullptr)
+            scene->capture(*mParticleNode, GpuProducer::Water);
+    }
+
+    std::vector<MaterialRecipe> RippleSimulation::collectMaterials(Shader::ShaderManager& shaders,
+        Shader::MaterialMode mode, const std::vector<const osg::StateSet*>& inherited) const
+    {
+        return MWRender::collectMaterials(*mParticleNode, shaders, mode, false, false, inherited, true);
     }
 
     void RippleSimulation::update(float dt)
@@ -245,19 +241,9 @@ namespace MWRender
                 if (mMaxNumberRipples <= 0)
                     return;
 
-                osgParticle::ParticleSystem::ScopedWriteLock lock(*mParticleSystem->getReadWriteMutex());
-                if (mParticleSystem->numParticles() - mParticleSystem->numDeadParticles() > mMaxNumberRipples)
-                {
-                    // osgParticle::ParticleSystem design requires this to be O(N)
-                    // However, the number of particles we'll have to go through is not large
-                    // If the user makes the limit absurd and manages to actually hit it this could be a problem
-                    const int oldest = findOldestParticleAlive(mParticleSystem);
-                    if (oldest != -1)
-                        mParticleSystem->reuseParticle(oldest);
-                }
-                osgParticle::Particle* p = mParticleSystem->createParticle(nullptr);
-                p->setPosition(osg::Vec3f(pos.x(), pos.y(), 0.f));
-                p->setAngle(osg::Vec3f(0, 0, Misc::Rng::rollProbability() * osg::PIf * 2 - osg::PIf));
+                mParticleSystem->emitParticle(osg::Vec3f(pos.x(), pos.y(), 0.f),
+                    osg::Vec3f(0, 0, Misc::Rng::rollProbability() * osg::PIf * 2 - osg::PIf),
+                    static_cast<unsigned int>(mMaxNumberRipples));
             }
         }
     }
@@ -269,8 +255,7 @@ namespace MWRender
 
     void RippleSimulation::clear()
     {
-        for (int i = 0; i < mParticleSystem->numParticles(); ++i)
-            mParticleSystem->destroyParticle(i);
+        mParticleSystem->clearParticles();
     }
 
 }

@@ -152,7 +152,7 @@ namespace Fx
 
         bool getLights() const { return mLights; }
 
-        const PassList& getPasses() { return mPasses; }
+        const PassList& getPasses() const { return mPasses; }
 
         const TexList& getTextures() const { return mTextures; }
 
@@ -163,6 +163,8 @@ namespace Fx
         std::string_view getDescription() const { return mDescription; }
 
         std::string_view getVersion() const { return mVersion; }
+
+        std::string getSourceHash() const;
 
         int getGLSLVersion() const { return mGLSLVersion; }
 

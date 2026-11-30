@@ -42,11 +42,13 @@ namespace MWSound
             std::filesystem::file_time_type getLastModified() const override { return {}; }
 
             std::string getStem() const override { return "TestFile"; }
+            const std::filesystem::path& getSourcePath() const override { return mSourcePath; }
 
             int mOpens = 0;
 
         private:
             const std::string mContent;
+            const std::filesystem::path mSourcePath;
         };
 
         std::string makeContent(std::size_t size)

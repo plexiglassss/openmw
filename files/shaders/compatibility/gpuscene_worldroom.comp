@@ -1,0 +1,96 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+
+#include "lib/light/cubeface.glsl"
+
+// Stored depth of every mapped light's cube.
+layout(set = 0, binding = 32) uniform sampler2DArray worldShadowDepth;
+// Finer cubes of moving lights.
+layout(set = 0, binding = 50) uniform sampler2DArray worldFineDepth;
+// Each cube's room reach, coarse then fine.
+layout(set = 3, binding = 8, rgba16f) uniform writeonly image2DArray worldRoom;
+layout(set = 3, binding = 9, rgba16f) uniform writeonly image2DArray worldFineRoom;
+
+layout(push_constant) uniform RoomParams
+{
+    /// Depth scale and bias, then the face tangent.
+    vec4 depth;
+    /// First layer, empty faces, fine, texels per side.
+    uvec4 cube;
+};
+
+/// Samples over the cone round each texel.
+const int sRoomSamples = 36;
+/// The third and sixth longest of them.
+const int sRoomThird = sRoomSamples / 3;
+const int sRoomSixth = sRoomSamples / 6;
+/// Tangent of the cone's half angle, about 19 degrees.
+const float sRoomCone = 0.35;
+/// Farther than any light reaches; a half float holds it.
+const float sRoomFar = 60000.0;
+/// The golden angle's turn between samples.
+const vec2 sGolden = vec2(-0.7373689, 0.6754903);
+
+#include "lib/light/facedirection.glsl"
+
+/// Distance to the first blocker along a ray.
+float blockerAlong(vec3 ray)
+{
+    float major;
+    vec2 minor;
+    uint face = worldFaceOf(ray, major, minor);
+    // An empty face holds no blocker.
+    if ((cube.y & (1u << face)) != 0u)
+        return sRoomFar;
+    vec2 coord = worldFaceCoord(minor, major, depth.z);
+    float stored;
+    if (cube.z != 0u)
+    {
+        ivec2 size = textureSize(worldFineDepth, 0).xy;
+        stored = texelFetch(worldFineDepth, ivec3(clamp(ivec2(coord * vec2(size)), ivec2(0), size - 1), cube.x + face), 0).r;
+    }
+    else
+    {
+        ivec2 size = textureSize(worldShadowDepth, 0).xy;
+        stored = texelFetch(worldShadowDepth, ivec3(clamp(ivec2(coord * vec2(size)), ivec2(0), size - 1), cube.x + face), 0).r;
+    }
+    // Stored depth: scale less bias over axis distance.
+    float axis = depth.y / max(depth.x - stored, 1e-6);
+    return min(axis * length(ray) / major, sRoomFar);
+}
+
+void main()
+{
+    uvec3 id = gl_GlobalInvocationID;
+    if (id.x >= cube.w || id.y >= cube.w)
+        return;
+    vec2 coord = (vec2(id.xy) + 0.5) / float(cube.w);
+    vec3 axis = normalize(faceDirection(id.z, (coord - 0.5) * vec2(2.0, -2.0) * depth.z));
+    vec3 side = normalize(cross(axis, abs(axis.z) < 0.9 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0)));
+    vec3 up = cross(axis, side);
+    // The longest reaches, longest first.
+    float longest[sRoomThird];
+    for (int index = 0; index < sRoomThird; ++index)
+        longest[index] = 0.0;
+    vec2 spin = vec2(1.0, 0.0);
+    for (int tap = 0; tap < sRoomSamples; ++tap)
+    {
+        // Each sample covers an equal share of the disc.
+        vec2 offset = spin * (sqrt((float(tap) + 0.5) / float(sRoomSamples)) * sRoomCone);
+        spin = vec2(spin.x * sGolden.x - spin.y * sGolden.y, spin.x * sGolden.y + spin.y * sGolden.x);
+        float reach = blockerAlong(axis + side * offset.x + up * offset.y);
+        for (int index = 0; index < sRoomThird; ++index)
+        {
+            float kept = max(longest[index], reach);
+            reach = min(longest[index], reach);
+            longest[index] = kept;
+        }
+    }
+    vec4 room = vec4(longest[sRoomThird - 1], longest[sRoomSixth - 1], 0.0, 0.0);
+    ivec3 texel = ivec3(id.xy, cube.x + id.z);
+    if (cube.z != 0u)
+        imageStore(worldFineRoom, texel, room);
+    else
+        imageStore(worldRoom, texel, room);
+}

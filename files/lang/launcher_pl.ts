@@ -163,6 +163,14 @@
 <context>
     <name>GraphicsPage</name>
     <message>
+        <source>Renderer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Screen</source>
         <translation>Ekran</translation>
     </message>
@@ -405,6 +413,26 @@ do domyślnych czcionek Morrowind. Zaznacz to pole, jeśli nadal wolisz oryginal
 </context>
 <context>
     <name>Launcher::GraphicsPage</name>
+    <message>
+        <source>Requested: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Requested: %1. Last renderer: %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous renderer startup failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renderer unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation type="unfinished">Automatyczne</translation>
+    </message>
     <message>
         <source>Error receiving number of screens</source>
         <translation>Błąd podczas odbierania liczby ekranów</translation>
@@ -1024,6 +1052,34 @@ Logi i ustawienia zmienione za pomocą programu uruchamiającego i w grze zostan
         <translation>Automatyczne używanie map normalnych terenu</translation>
     </message>
     <message>
+        <source>Interior Fill</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Lights fade by the inverse square within their radius.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Physical Light Falloff</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Diffuse brightness bends lighting without normal maps.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Surface Relief</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Bends stretched vertex normals toward their faces.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Face Normal Correction</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If a file with pattern &apos;terrain specular map pattern&apos; exists, use that file as a &apos;diffuse specular&apos; map. The texture must contain the layer colour in the RGB channel (as usual), and a specular multiplier in the alpha channel.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
         <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Jeśli istnieje plik zgodny z &apos;terrain specular map pattern&apos;, użyj tego pliku jako mapy &apos;diffuse specular&apos;. Tekstura musi zawierać kolor warstwy w kanale RGB (jak zwykle) oraz mnożnik spekularny w kanale alfa.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
@@ -1058,6 +1114,10 @@ Logi i ustawienia zmienione za pomocą programu uruchamiającego i w grze zostan
     <message>
         <source>Bump/Reflect Map Local Lighting</source>
         <translation>Oświetlenie lokalne map wypukłości/odbicia</translation>
+    </message>
+    <message>
+        <source>Screen</source>
+        <translation type="obsolete">Ekran</translation>
     </message>
     <message>
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;EXPERIMENTAL: Stop rain and snow from falling through overhangs and roofs.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
@@ -1212,6 +1272,10 @@ Logi i ustawienia zmienione za pomocą programu uruchamiającego i w grze zostan
     <message>
         <source>In third-person view, use the camera as the sound listener instead of the player character.</source>
         <translation>W widoku z trzeciej osoby użyj kamery jako odbiornika dźwięku zamiast postaci gracza.</translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Scales interior ambient and fill light; 1.0 keeps them.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Use the Camera as the Sound Listener</source>

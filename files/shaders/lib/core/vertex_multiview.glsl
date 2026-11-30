@@ -1,8 +1,9 @@
 #version 330 compatibility
-// Note: compatibility profile required to access gl_ModelViewMatrix 
+// Compatibility profile provides osg_ModelViewMatrix.
 
 #extension GL_OVR_multiview : require
 #extension GL_OVR_multiview2 : require
+#include "lib/core/profile.glsl"
 
 layout(num_views = @numViews) in;
 
@@ -17,7 +18,7 @@ vec4 modelToClip(vec4 pos)
 
 vec4 modelToView(vec4 pos)
 {
-    return gl_ModelViewMatrix * pos;
+    return osg_ModelViewMatrix * pos;
 }
 
 vec4 viewToClip(vec4 pos)

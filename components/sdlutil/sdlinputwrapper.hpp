@@ -29,6 +29,7 @@ namespace SDLUtil
         void setControllerEventCallback(ControllerListener* listen) { mConListener = listen; }
 
         void capture(bool windowEventsOnly);
+        void setWindow(SDL_Window* window);
         bool isModifierHeld(int mod);
         bool isKeyDown(SDL_Scancode key);
 

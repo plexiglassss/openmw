@@ -1,10 +1,15 @@
-#version 120
+#version @glslVersion
 
 #if @useGPUShader4
     #extension GL_EXT_gpu_shader4: require
 #endif
+#include "lib/core/profile_fragment.glsl"
+#include "lib/core/scene.glsl"
 
 #include "lib/core/fragment.h.glsl"
+#if __VERSION__ >= 450 && @specularAntialiasing
+#include "lib/light/specularaa.glsl"
+#endif
 
 // Inspired by Blender GLSL Water by martinsh ( https://devlog-martinsh.blogspot.de/2012/07/waterundewater-shader-wip.html )
 
@@ -21,7 +26,7 @@ const float WAVE_SCALE = 75.0;                     // overall wave scale
 
 const float BUMP = 0.5;                            // overall water surface bumpiness
 const float BUMP_RAIN = 2.5;
-const float REFL_BUMP = 0.10;                      // reflection distortion amount
+#include "lib/water/reflection.glsl"
 
 #if @sunlightScattering
 const float SCATTER_AMOUNT = 0.3;                  // amount of sunlight scattering
@@ -52,29 +57,24 @@ vec2 normalCoords(vec2 uv, float scale, float speed, float time, float timer1, f
   return uv * (WAVE_SCALE * scale) + WIND_DIR * time * (WIND_SPEED * speed) -(previousNormal.xy/previousNormal.zz) * WAVE_CHOPPYNESS + vec2(time * timer1,time * timer2);
 }
 
-uniform sampler2D rippleMap;
-uniform vec3 playerPos;
+#if __VERSION__ >= 450
+#include "lib/core/passinputs.glsl"
+osg_Sampler2D(rippleMap, OSG_PASS_RIPPLE)
+#else
+osg_Sampler2D(rippleMap, @rippleMapUnit)
+#endif
 
-varying vec3 worldPos;
+osg_Varying(vec3, worldPos)
 
-varying vec2 rippleMapUV;
+osg_Varying(vec2, rippleMapUV)
 
-varying vec4 position;
-varying vec3 passViewPos;
-varying float linearDepth;
+osg_Varying(vec4, position)
+osg_Varying(vec3, passViewPos)
+osg_Varying(float, linearDepth)
 
-uniform sampler2D normalMap;
-
-uniform float osg_SimulationTime;
-
-uniform float near;
-uniform float far;
-
-uniform float rainIntensity;
-
-uniform vec2 screenRes;
-
-#define PER_PIXEL_LIGHTING 0
+osg_ParamsBegin(WaterParams, 2, 24)
+osg_Param(float, rainIntensity)
+osg_ParamsEnd
 
 #include "lib/water/fresnel.glsl"
 #include "lib/water/rain_ripples.glsl"
@@ -83,6 +83,37 @@ uniform vec2 screenRes;
 
 #include "shadows_fragment.glsl"
 #include "fog.glsl"
+
+#if __VERSION__ >= 450 && @sunlightScattering && SHADOWS
+const int SCATTER_SHADOW_STEPS = 8;
+
+/// The sun's shadow at a view point, one compare.
+float scatterSunVisibility(vec3 viewPos)
+{
+    float visibility = 1.0;
+    bool found = false;
+    @foreach shadow_texture_unit_index @shadow_texture_unit_list
+        if (!found)
+        {
+            vec4 coords = shadowSpaceMatrices[@shadow_texture_unit_index] * vec4(viewPos, 1.0);
+            vec3 xyz = coords.xyz / coords.w;
+            found = all(lessThan(xyz, vec3(0.95, 0.95, 1.0))) && all(greaterThan(xyz, vec3(0.05, 0.05, 0.0)));
+#if @perspectiveShadowMaps
+            vec4 region = validRegionMatrices[@shadow_texture_unit_index] * vec4(viewPos, 1.0);
+            vec3 regionXYZ = region.xyz / region.w;
+            found = found && all(lessThan(regionXYZ, vec3(1.0))) && all(greaterThan(regionXYZ.xy, vec2(-1.0)));
+#endif
+            if (found)
+                visibility = shadow2DProj(shadowTexture@shadow_texture_unit_index, coords).r;
+        }
+    @endforeach
+#if @limitShadowMapDistance
+    float fade = clamp((-viewPos.z - shadowFadeStart) / (maximumShadowMapDistance - shadowFadeStart), 0.0, 1.0);
+    visibility = mix(visibility, 1.0, fade);
+#endif
+    return visibility;
+}
+#endif
 
 bool hasOpaqueGeometry(vec2 coords)
 {
@@ -105,22 +136,33 @@ void main(void)
     vec2 UV = worldPos.xy / (8192.0*5.0) * 3.0;
 
     float shadow = unshadowedLightRatio(linearDepth);
+#if __VERSION__ >= 450 && SHADOWS && @distantShadows
+    // The plane's up vector keeps waves from shading themselves.
+    vec3 planeNormal = normalize(osg_NormalMatrix * vec3(0.0, 0.0, 1.0));
+    // Water stands above the seabed the horizon holds.
+    shadow = min(shadow, distantShadowRatio(passViewPos, planeNormal, linearDepth, true));
+#endif
 
     vec2 screenCoords = gl_FragCoord.xy / screenRes;
 
     #define waterTimer osg_SimulationTime
 
-    vec3 normal0 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.05, 0.04, waterTimer, -0.015, -0.005, vec3(0.0,0.0,1.0))).rgb - 1.0;
-    vec3 normal1 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.1,  0.08, waterTimer,  0.02,   0.015, normal0)).rgb - 1.0;
-    vec3 normal2 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.25, 0.07, waterTimer, -0.04,  -0.03,  normal1)).rgb - 1.0;
-    vec3 normal3 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.5,  0.09, waterTimer,  0.03,   0.04,  normal2)).rgb - 1.0;
-    vec3 normal4 = 2.0 * texture2D(normalMap,normalCoords(UV, 1.0,  0.4,  waterTimer, -0.02,   0.1,   normal3)).rgb - 1.0;
-    vec3 normal5 = 2.0 * texture2D(normalMap,normalCoords(UV, 2.0,  0.7,  waterTimer,  0.1,   -0.06,  normal4)).rgb - 1.0;
+    vec3 normal0 = 2.0 * sampleNormalMap(normalCoords(UV, 0.05, 0.04, waterTimer, -0.015, -0.005, vec3(0.0,0.0,1.0))).rgb - 1.0;
+    vec3 normal1 = 2.0 * sampleNormalMap(normalCoords(UV, 0.1,  0.08, waterTimer,  0.02,   0.015, normal0)).rgb - 1.0;
+    vec3 normal2 = 2.0 * sampleNormalMap(normalCoords(UV, 0.25, 0.07, waterTimer, -0.04,  -0.03,  normal1)).rgb - 1.0;
+    vec3 normal3 = 2.0 * sampleNormalMap(normalCoords(UV, 0.5,  0.09, waterTimer,  0.03,   0.04,  normal2)).rgb - 1.0;
+    vec3 normal4 = 2.0 * sampleNormalMap(normalCoords(UV, 1.0,  0.4,  waterTimer, -0.02,   0.1,   normal3)).rgb - 1.0;
+    vec3 normal5 = 2.0 * sampleNormalMap(normalCoords(UV, 2.0,  0.7,  waterTimer,  0.1,   -0.06,  normal4)).rgb - 1.0;
 
     vec4 rainRipple;
 
     if (rainIntensity > 0.01)
+#if __VERSION__ >= 450
+        // Records sit relative to the eye, not the cell.
+        rainRipple = rainCombined(worldPos.xy/1000.0, waterTimer) * clamp(rainIntensity, 0.0, 1.0);
+#else
         rainRipple = rainCombined(position.xy/1000.0, waterTimer) * clamp(rainIntensity, 0.0, 1.0);
+#endif
     else
         rainRipple = vec4(0.0);
 
@@ -141,8 +183,8 @@ void main(void)
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
 
-    vec3 sunWorldDir = normalize((gl_ModelViewMatrixInverse * sun.position).xyz);
-    vec3 cameraPos = (gl_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;
+    vec3 sunWorldDir = normalize((osg_ModelViewMatrixInverse * sun.position).xyz);
+    vec3 cameraPos = (osg_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;
     vec3 viewDir = normalize(position.xyz - cameraPos.xyz);
 
     float sunFade = length(sun.ambient.xyz);
@@ -152,8 +194,16 @@ void main(void)
 #else
     float radialDepth = 0.0;
 #endif
+#if __VERSION__ >= 450
+    // The tests below want the eye's height above water.
+    cameraPos.z = osg_ViewMatrixInverse[3].z - waterHeight;
+#endif
 
+#if __VERSION__ >= 450
+    vec3 fogScale;
+#else
     float fogScale;
+#endif
     vec3 fogOffset;
     computeFog(passViewPos, radialDepth, linearDepth, near, far, fogScale, fogOffset);
 
@@ -191,6 +241,12 @@ void main(void)
     vec3 viewReflectDir = reflect(viewDir, specNormal);
     float phongTerm = max(dot(viewReflectDir, sunWorldDir), 0.0);
     float specular = pow(atan(phongTerm * SPEC_MAGIC), SPEC_HARDNESS) * SPEC_BRIGHTNESS;
+#if __VERSION__ >= 450 && @specularAntialiasing
+    // A Phong exponent is about a quarter of Blinn's.
+    float specularScale = 1.0;
+    float hardness = 0.25 * widenShininess(specNormal, 4.0 * SPEC_HARDNESS, specularScale);
+    specular = pow(atan(phongTerm * SPEC_MAGIC), hardness) * SPEC_BRIGHTNESS * specularScale;
+#endif
     specular = clamp(specular, 0.0, 1.0) * shadow * sunSpec.a;
 
     // artificial specularity to make rain ripples more noticeable
@@ -227,34 +283,50 @@ void main(void)
     float scatterLambert = max(dot(sunWorldDir, scatterNormal) * 0.7 + 0.3, 0.0);
     float scatterReflectAngle = max(dot(reflect(sunWorldDir, scatterNormal), viewDir) * 2.0 - 1.2, 0.0);
     float lightScatter = scatterLambert * scatterReflectAngle * SCATTER_AMOUNT * sunFade * sunSpec.a * max(1.0 - exp(-sunHeight), 0.0);
+#if __VERSION__ >= 450 && SHADOWS
+    // The sun's shadow along the view ray under water.
+    if (lightScatter > 0.0)
+    {
+        float scatterShadow = 0.0;
+        float walk = clamp(realWaterDepth, 0.0, VISIBILITY);
+        // Interleaved gradient noise turns step layers into grain.
+        float jitter = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715))));
+        for (int i = 0; i < SCATTER_SHADOW_STEPS; ++i)
+        {
+            float depth = surfaceDepth + walk * (float(i) + jitter) / float(SCATTER_SHADOW_STEPS);
+            scatterShadow += scatterSunVisibility(passViewPos * (depth / surfaceDepth));
+        }
+        lightScatter *= scatterShadow / float(SCATTER_SHADOW_STEPS);
+    }
+#endif
     refraction = mix(refraction, scatterColour * fogScale + fogOffset, lightScatter);
 #endif
 
-    gl_FragData[0].rgb = mix(refraction, reflection, fresnel);
-    gl_FragData[0].a = 1.0;
+    osg_FragColor.rgb = mix(refraction, reflection, fresnel);
+    osg_FragColor.a = 1.0;
     // no alpha here, so make sure raindrop ripple specularity gets properly subdued
     rainSpecular *= waterTransparency;
 
-    vec3 pointSpecular = doSpecularLighting(gl_FragCoord.xy, (gl_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz, normalize(gl_NormalMatrix * specNormal));
+    vec3 pointSpecular = doSpecularLighting(gl_FragCoord.xy, (osg_ModelViewMatrix * vec4(position.xyz, 1.0)).xyz, normalize(osg_NormalMatrix * specNormal));
     pointSpecular *= SPEC_BRIGHTNESS;
 
-    gl_FragData[0].rgb += (specular * sunSpec.rgb + rainSpecular + pointSpecular) * fogScale;
+    osg_FragColor.rgb += (specular * sunSpec.rgb + rainSpecular + pointSpecular) * fogScale;
 
 #if @wobblyShores
     // wobbly water: hard-fade into refraction texture at extremely low depth, with a wobble based on normal mapping
-    vec3 normalShoreRippleRain = texture2D(normalMap,normalCoords(UV, 2.0, 2.7, -1.0*waterTimer,  0.05,  0.1,  normal3)).rgb - 0.5
-                               + texture2D(normalMap,normalCoords(UV, 2.0, 2.7,      waterTimer,  0.04, -0.13, normal4)).rgb - 0.5;
+    vec3 normalShoreRippleRain = sampleNormalMap(normalCoords(UV, 2.0, 2.7, -1.0*waterTimer,  0.05,  0.1,  normal3)).rgb - 0.5
+                               + sampleNormalMap(normalCoords(UV, 2.0, 2.7,      waterTimer,  0.04, -0.13, normal4)).rgb - 0.5;
     float viewFactor = mix(abs(viewDir.z), 1.0, 0.2);
     float verticalWaterDepth = realWaterDepth * viewFactor; // an estimate
     float shoreOffset = verticalWaterDepth - (normal2.r + mix(0.0, normalShoreRippleRain.r, rainIntensity) + 0.15)*8.0;
     float fuzzFactor = min(1.0, 1000.0 / surfaceDepth) * viewFactor;
     shoreOffset *= fuzzFactor;
     shoreOffset = clamp(mix(shoreOffset, 1.0, clamp(linearDepth / WOBBLY_SHORE_FADE_DISTANCE, 0.0, 1.0)), 0.0, 1.0);
-    gl_FragData[0].rgb = mix(rawRefraction, gl_FragData[0].rgb, shoreOffset);
+    osg_FragColor.rgb = mix(rawRefraction, osg_FragColor.rgb, shoreOffset);
 #endif
 
 #if !@disableNormals
-    gl_FragData[1].rgb = normalize(gl_NormalMatrix * normal) * 0.5 + 0.5;
+    osg_FragNormal.rgb = normalize(osg_NormalMatrix * normal) * 0.5 + 0.5;
 #endif
 
     applyShadowDebugOverlay();

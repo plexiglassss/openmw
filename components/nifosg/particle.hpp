@@ -3,8 +3,10 @@
 
 #include <optional>
 
+#include <osg/Matrix>
 #include <osgParticle/Counter>
 #include <osgParticle/Emitter>
+#include <osgParticle/ModularProgram>
 #include <osgParticle/Operator>
 #include <osgParticle/Particle>
 #include <osgParticle/Placer>
@@ -13,19 +15,31 @@
 #include <components/nif/particle.hpp> // NiGravity::ForceType
 
 #include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/particlesystem.hpp>
 
 #include "controller.hpp" // ValueInterpolator
+
+namespace SceneUtil
+{
+    struct ParticleStep;
+}
 
 namespace Nif
 {
     struct NiColorData;
 }
 
+namespace osg
+{
+    class Geometry;
+}
+
 namespace NifOsg
 {
+    bool supportsSimulation(const osgParticle::ParticleProcessor& processor);
 
     // Subclass ParticleSystem to support a limit on the number of active particles.
-    class ParticleSystem : public osgParticle::ParticleSystem
+    class ParticleSystem : public SceneUtil::ParticleSystem
     {
     public:
         ParticleSystem();
@@ -36,12 +50,22 @@ namespace NifOsg
         osgParticle::Particle* createParticle(const osgParticle::Particle* ptemplate) override;
 
         void setQuota(int quota);
+        int getQuota() const { return mQuota; }
+        /// Scales a finite quota and thins particles to match.
+        void scaleQuota(float scale);
 
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
+        void update(double dt, osg::NodeVisitor& visitor) override;
+        bool resumes(unsigned int frame) const
+        {
+            return mResumedFrame == frame || (!getFreezeOnCull() && mUpdatedFrame != ~0u && mUpdatedFrame + 1 < frame);
+        }
 
     private:
         int mQuota;
-        osg::ref_ptr<osg::Vec3Array> mNormalArray;
+        unsigned int mUpdatedFrame = ~0u;
+        unsigned int mResumedFrame = ~0u;
+        double mUpdatedTime = 0.0;
     };
 
     // HACK: Particle doesn't allow setting the initial age, but we need this for loading the particle system state
@@ -86,6 +110,8 @@ namespace NifOsg
         META_Object(NifOsg, ParticleShooter)
 
         void shoot(osgParticle::Particle* particle) const override;
+        void fillStep(SceneUtil::ParticleStep& step) const;
+        void setSpread(float horizontal, float vertical);
 
     private:
         float mMinSpeed;
@@ -109,6 +135,7 @@ namespace NifOsg
 
         void beginOperate(osgParticle::Program* program) override;
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
 
     private:
         float mBounceFactor{ 0.f };
@@ -130,6 +157,7 @@ namespace NifOsg
 
         void beginOperate(osgParticle::Program* program) override;
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
 
     private:
         float mBounceFactor;
@@ -150,6 +178,7 @@ namespace NifOsg
 
         void beginOperate(osgParticle::Program* program) override;
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
 
     private:
         float mGrowTime;
@@ -170,6 +199,7 @@ namespace NifOsg
         META_Object(NifOsg, ParticleColorAffector)
 
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
 
     private:
         Vec4Interpolator mData;
@@ -187,6 +217,7 @@ namespace NifOsg
         META_Object(NifOsg, GravityAffector)
 
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
         void beginOperate(osgParticle::Program*) override;
 
     private:
@@ -211,6 +242,7 @@ namespace NifOsg
         META_Object(NifOsg, ParticleBomb)
 
         void operate(osgParticle::Particle* particle, double dt) override;
+        void operateParticles(osgParticle::ParticleSystem* particles, double dt) override;
         void beginOperate(osgParticle::Program*) override;
 
     private:
@@ -247,6 +279,21 @@ namespace NifOsg
         unsigned int mRecordIndex;
     };
 
+    class ParticleProgram : public osgParticle::ModularProgram
+    {
+    public:
+        ParticleProgram() = default;
+        ParticleProgram(const ParticleProgram& copy, const osg::CopyOp& copyop)
+            : osgParticle::ModularProgram(copy, copyop)
+        {
+        }
+
+        META_Object(NifOsg, ParticleProgram)
+
+    protected:
+        void execute(double dt) override;
+    };
+
     // Subclass emitter to support randomly choosing one of the child node's transforms for the emit position of new
     // particles.
     class Emitter : public osgParticle::Emitter
@@ -259,12 +306,18 @@ namespace NifOsg
         META_Object(NifOsg, Emitter)
 
         void emitParticles(double dt) override;
+        bool supportsSimulation() const;
 
         void setShooter(osgParticle::Shooter* shooter) { mShooter = shooter; }
+        void setSpread(float horizontal, float vertical);
         void setPlacer(osgParticle::Placer* placer) { mPlacer = placer; }
         void setCounter(osgParticle::Counter* counter) { mCounter = counter; }
+        /// Scales a constant counter's birth rate.
+        void scaleRate(float scale);
         void setGeometryEmitterTarget(std::optional<int> recordIndex) { mGeometryEmitterTarget = recordIndex; }
         void setFlags(int flags) { mFlags = flags; }
+        /// A known system inverse skips the path search.
+        void setSystemInverse(const osg::Matrix* inverse) { mSystemInverse = inverse; }
 
     private:
         // NIF Record indices
@@ -278,6 +331,7 @@ namespace NifOsg
 
         std::optional<int> mGeometryEmitterTarget;
         osg::observer_ptr<osg::Vec3Array> mCachedGeometryEmitter;
+        const osg::Matrix* mSystemInverse = nullptr;
     };
 
 }

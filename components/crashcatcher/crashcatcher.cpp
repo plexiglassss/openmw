@@ -1,4 +1,7 @@
 #include <algorithm>
+#include <array>
+#include <charconv>
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -22,6 +25,7 @@
 #include <vector>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/crasharena.hpp>
 #include <components/files/conversion.hpp>
 
 #include <SDL_messagebox.h>
@@ -400,6 +404,41 @@ static size_t safe_write(int fd, const void* buf, size_t len)
     return ret;
 }
 
+// Writes the armed crash capture before anything that can hang.
+static void writeCrashCapture(int signum, const siginfo_t* siginfo)
+{
+    std::array<char, 128> reason{};
+    char* at = reason.data();
+    char* const end = reason.data() + reason.size();
+    const auto append = [&](std::string_view text) {
+        at = std::copy_n(text.begin(), std::min<std::size_t>(text.size(), static_cast<std::size_t>(end - at)), at);
+    };
+    append("signal ");
+    at = std::to_chars(at, end, signum).ptr;
+    append(" ");
+    append(findSignalDescription(signals, signum));
+    if (siginfo != nullptr)
+    {
+        append(" at 0x");
+        at = std::to_chars(at, end, reinterpret_cast<std::uintptr_t>(siginfo->si_addr), 16).ptr;
+    }
+    const std::filesystem::path* file = Diagnostics::CrashArena::writeArmed(
+        std::string_view(reason.data(), static_cast<std::size_t>(at - reason.data())));
+    if (file == nullptr)
+        return;
+    static const char written[] = "Crash capture: ";
+    safe_write(STDERR_FILENO, written, sizeof(written) - 1);
+    safe_write(STDERR_FILENO, file->c_str(), strlen(file->c_str()));
+    safe_write(STDERR_FILENO, "\n", 1);
+}
+
+// Writes the crash capture, then dies as the signal says.
+static void captureCrash(int signum, siginfo_t* siginfo, void* /*context*/)
+{
+    writeCrashCapture(signum, siginfo);
+    raise(signum);
+}
+
 static void crash_catcher(int signum, siginfo_t* siginfo, void* /*context*/)
 {
     /* Make sure the effective uid is the real uid */
@@ -408,6 +447,8 @@ static void crash_catcher(int signum, siginfo_t* siginfo, void* /*context*/)
         raise(signum);
         return;
     }
+
+    writeCrashCapture(signum, siginfo);
 
     safe_write(STDERR_FILENO, fatal_err, sizeof(fatal_err) - 1);
     int fd[2];
@@ -593,10 +634,8 @@ static void getExecPath(char** argv)
     snprintf(argv0 + cwdlen, sizeof(argv0) - cwdlen, "/%s", argv[0]);
 }
 
-static bool crashCatcherInstallHandlers(char** argv)
+static bool crashCatcherInstallHandlers(void (*handler)(int, siginfo_t*, void*))
 {
-    getExecPath(argv);
-
     /* Set an alternate signal stack so SIGSEGVs caused by stack overflows
      * still run */
     static char* altstack = new char[SIGSTKSZ];
@@ -612,7 +651,7 @@ static bool crashCatcherInstallHandlers(char** argv)
 
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
-    sa.sa_sigaction = crash_catcher;
+    sa.sa_sigaction = handler;
     sa.sa_flags = SA_RESETHAND | SA_NODEFER | SA_SIGINFO | SA_ONSTACK;
     if (sigemptyset(&sa.sa_mask) == -1)
     {
@@ -697,8 +736,15 @@ void crashCatcherInstall(int argc, char** argv, const std::filesystem::path& cra
     if (isDebuggerPresent())
         return;
 
-    if (crashCatcherInstallHandlers(argv))
+    getExecPath(argv);
+    if (crashCatcherInstallHandlers(crash_catcher))
         Log(Debug::Info) << "Crash handler installed";
     else
         Log(Debug::Warning) << "Installing crash handler failed";
+}
+
+void crashCaptureInstall()
+{
+    if (!crashCatcherInstallHandlers(captureCrash))
+        Log(Debug::Warning) << "Installing crash capture handler failed";
 }

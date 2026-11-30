@@ -1,5 +1,7 @@
 #include "box.hpp"
 
+#include <algorithm>
+
 #include <MyGUI_EditText.h>
 
 namespace Gui
@@ -136,6 +138,19 @@ namespace Gui
         notifySizeChange(this);
     }
 
+    int AutoSizedButton::getFrameLeft() const
+    {
+        // A skin background fills the whole widget.
+        if (getSubWidgetMain() != nullptr)
+            return 0;
+        int left = getWidth();
+        // Unnamed skin children are the frame pieces.
+        for (const MyGUI::Widget* piece : getSkinWidgetsByName(""))
+            if (piece->getSubWidgetMain() != nullptr)
+                left = std::min(left, piece->getLeft());
+        return left < getWidth() ? left : 0;
+    }
+
     void AutoSizedButton::setPropertyOverride(std::string_view key, std::string_view value)
     {
         if (key == "ExpandDirection")
@@ -238,7 +253,9 @@ namespace Gui
 
             MyGUI::IntCoord widgetCoord;
             widgetCoord.left = curX;
-            widgetCoord.top = mPadding + (getClientCoord().height - mPadding * 2 - height) / 2;
+            widgetCoord.top = mPadding;
+            if (w->getUserString("VAlign") != "Top")
+                widgetCoord.top += (getClientCoord().height - mPadding * 2 - height) / 2;
 
             int width = 0;
             if (sizes[i].second)

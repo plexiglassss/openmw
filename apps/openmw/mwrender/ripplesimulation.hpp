@@ -5,6 +5,7 @@
 
 #include "../mwworld/ptr.hpp"
 
+#include "gpuscenematerial.hpp"
 #include "ripples.hpp"
 
 namespace osg
@@ -13,7 +14,7 @@ namespace osg
     class PositionAttitudeTransform;
 }
 
-namespace osgParticle
+namespace SceneUtil
 {
     class ParticleSystem;
 }
@@ -30,6 +31,7 @@ namespace Fallback
 
 namespace MWRender
 {
+    class GpuScene;
 
     struct Emitter
     {
@@ -64,11 +66,14 @@ namespace MWRender
         void clear();
 
         void setRipples(Ripples* ripples) { mRipples = ripples; }
+        void setGpuScene(GpuScene* scene);
+        std::vector<MaterialRecipe> collectMaterials(Shader::ShaderManager& shaders, Shader::MaterialMode mode,
+            const std::vector<const osg::StateSet*>& inherited) const;
 
     private:
         osg::ref_ptr<osg::Group> mParent;
 
-        osg::ref_ptr<osgParticle::ParticleSystem> mParticleSystem;
+        osg::ref_ptr<SceneUtil::ParticleSystem> mParticleSystem;
         osg::ref_ptr<osg::PositionAttitudeTransform> mParticleNode;
 
         std::vector<Emitter> mEmitters;

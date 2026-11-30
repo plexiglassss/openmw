@@ -163,6 +163,14 @@
 <context>
     <name>GraphicsPage</name>
     <message>
+        <source>Renderer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Screen</source>
         <translation></translation>
     </message>
@@ -401,6 +409,26 @@ to default Morrowind fonts. Check this box if you still prefer original fonts ov
 </context>
 <context>
     <name>Launcher::GraphicsPage</name>
+    <message>
+        <source>Requested: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Requested: %1. Last renderer: %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous renderer startup failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renderer unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation type="unfinished"></translation>
+    </message>
     <message>
         <source>Error receiving number of screens</source>
         <translation></translation>
@@ -1005,6 +1033,34 @@ Logs and settings changed through the launcher and in-game will be saved here.</
         <translation></translation>
     </message>
     <message>
+        <source>Interior Fill</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Lights fade by the inverse square within their radius.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Physical Light Falloff</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Diffuse brightness bends lighting without normal maps.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Surface Relief</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Bends stretched vertex normals toward their faces.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Face Normal Correction</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;If a file with pattern &apos;terrain specular map pattern&apos; exists, use that file as a &apos;diffuse specular&apos; map. The texture must contain the layer colour in the RGB channel (as usual), and a specular multiplier in the alpha channel.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
         <translation></translation>
     </message>
@@ -1190,6 +1246,10 @@ Logs and settings changed through the launcher and in-game will be saved here.</
     <message>
         <source>In third-person view, use the camera as the sound listener instead of the player character.</source>
         <translation></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Scales interior ambient and fill light; 1.0 keeps them.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Use the Camera as the Sound Listener</source>

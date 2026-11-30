@@ -8,10 +8,17 @@
 
 namespace MWRender
 {
+    constexpr int sSceneTexUnit = 0;
+    constexpr int sLuminanceSceneTexUnit = 0;
+    constexpr int sPrevLuminanceSceneTexUnit = 1;
+
     LuminanceCalculator::LuminanceCalculator(Shader::ShaderManager& shaderManager)
     {
         Shader::ShaderManager::DefineMap defines = {
             { "hdrExposureTime", std::to_string(Settings::postProcessing().mAutoExposureSpeed) },
+            { "sceneTexUnit", std::to_string(sSceneTexUnit) },
+            { "luminanceSceneTexUnit", std::to_string(sLuminanceSceneTexUnit) },
+            { "prevLuminanceSceneTexUnit", std::to_string(sPrevLuminanceSceneTexUnit) },
         };
 
         auto vertex = shaderManager.getShader("fullscreen_tri.vert", {});
@@ -56,14 +63,14 @@ namespace MWRender
 
             buffer.sceneLumSS = new osg::StateSet;
             buffer.sceneLumSS->setAttributeAndModes(mLuminanceProgram);
-            buffer.sceneLumSS->addUniform(new osg::Uniform("sceneTex", 0));
+            buffer.sceneLumSS->addUniform(new osg::Uniform("sceneTex", sSceneTexUnit));
             buffer.sceneLumSS->addUniform(new osg::Uniform("scaling", mScale));
 
             buffer.resolveSS = new osg::StateSet;
             buffer.resolveSS->setAttributeAndModes(mResolveProgram);
             buffer.resolveSS->setTextureAttribute(0, buffer.luminanceProxyTex);
-            buffer.resolveSS->addUniform(new osg::Uniform("luminanceSceneTex", 0));
-            buffer.resolveSS->addUniform(new osg::Uniform("prevLuminanceSceneTex", 1));
+            buffer.resolveSS->addUniform(new osg::Uniform("luminanceSceneTex", sLuminanceSceneTexUnit));
+            buffer.resolveSS->addUniform(new osg::Uniform("prevLuminanceSceneTex", sPrevLuminanceSceneTexUnit));
         }
 
         mBuffers[0].resolveSS->setTextureAttribute(1, mBuffers[1].luminanceTex);

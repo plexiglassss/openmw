@@ -26,9 +26,16 @@ namespace MyGUI
     class ITexture;
 }
 
+namespace SceneUtil
+{
+    class LightManager;
+}
+
 namespace MWRender
 {
 
+    class GpuScene;
+    class RenderingManager;
     class NpcAnimation;
     class DrawOnceCallback;
     class CharacterPreviewRTTNode;
@@ -50,19 +57,25 @@ namespace MWRender
         std::unique_ptr<MyGUI::ITexture> makeGuiTexture();
 
     private:
+        friend class RenderingManager;
+
         CharacterPreview(const CharacterPreview&);
         CharacterPreview& operator=(const CharacterPreview&);
+
+        void refreshRenderer();
 
     protected:
         virtual bool renderHeadOnly() { return false; }
         void setBlendMode();
         virtual void onSetup();
+        void setScene(GpuScene* scene);
 
         osg::ref_ptr<osg::Group> mParent;
         Resource::ResourceSystem* mResourceSystem;
         osg::ref_ptr<osg::StateSet> mTextureStateSet;
         osg::ref_ptr<DrawOnceCallback> mDrawOnceCallback;
         osg::ref_ptr<CharacterPreviewRTTNode> mRTTNode;
+        osg::ref_ptr<SceneUtil::LightManager> mLightManager;
 
         osg::Vec3f mPosition;
         osg::Vec3f mLookAt;
@@ -71,6 +84,11 @@ namespace MWRender
 
         std::unique_ptr<MWRender::NpcAnimation> mAnimation;
         osg::ref_ptr<osg::PositionAttitudeTransform> mNode;
+        /// The GPU scene drawing the preview, or none.
+        GpuScene* mScene = nullptr;
+        /// The preview's own scene root.
+        osg::ref_ptr<osg::Group> mRoot;
+        RenderingManager* mRendering = nullptr;
         std::string mCurrentAnimGroup;
 
         int mSizeX;

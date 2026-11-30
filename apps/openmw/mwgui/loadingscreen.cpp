@@ -1,8 +1,12 @@
 #include "loadingscreen.hpp"
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <limits>
+#include <chrono>
+#include <format>
+#include <string>
 
 #include <osgViewer/Viewer>
 
@@ -14,6 +18,7 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/identity.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/myguiplatform/myguirendermanager.hpp>
@@ -28,16 +33,44 @@
 #include "../mwbase/inputmanager.hpp"
 #include "../mwbase/statemanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwbase/world.hpp"
+
+#include "../mwrender/capture.hpp"
+#include "../mwrender/renderingmanager.hpp"
+#include "../mwrender/vismask.hpp"
 
 #include "backgroundimage.hpp"
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 namespace MWGui
 {
+    std::optional<HeapTrim> trimAfterLoad([[maybe_unused]] bool shown)
+    {
+#ifdef __GLIBC__
+        // Loads without a screen happen in play.
+        if (!shown)
+            return std::nullopt;
+        const auto start = std::chrono::steady_clock::now();
+        const std::uint64_t before = Diagnostics::processMemory().mPrivate;
+        malloc_trim(0);
+        const std::uint64_t after = Diagnostics::processMemory().mPrivate;
+        return HeapTrim{ std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count(),
+            static_cast<std::int64_t>(before) - static_cast<std::int64_t>(after) };
+#else
+        return std::nullopt;
+#endif
+    }
 
-    LoadingScreen::LoadingScreen(Resource::ResourceSystem* resourceSystem, osgViewer::Viewer* viewer)
+    LoadingScreen::LoadingScreen(Resource::ResourceSystem* resourceSystem, osgViewer::Viewer* viewer,
+        std::function<void()> renderFrame, std::function<void(bool)> coverWindows)
         : WindowBase("openmw_loading_screen.layout")
         , mResourceSystem(resourceSystem)
         , mViewer(viewer)
+        , mRenderFrame(std::move(renderFrame))
+        , mCoverWindows(std::move(coverWindows))
         , mTargetFrameRate(120.0)
         , mLastWallpaperChangeTime(0.0)
         , mLastRenderTime(0.0)
@@ -90,12 +123,17 @@ namespace MWGui
         size.width = std::max(300, size.width);
         mLoadingBox->setSize(size);
 
-        if (MWBase::Environment::get().getWindowManager()->getMessagesCount() > 0)
+        const bool messages = MWBase::Environment::get().getWindowManager()->getMessagesCount() > 0;
+        if (messages && Diagnostics::runtime().mRendererEntry == "opengl")
             mLoadingBox->setPosition(mMainWidget->getWidth() / 2 - mLoadingBox->getWidth() / 2,
                 mMainWidget->getHeight() / 2 - mLoadingBox->getHeight() / 2);
         else
+        {
+            // Vulkan keeps the bar at the bottom, below messages.
+            const int margin = messages ? 0 : 8;
             mLoadingBox->setPosition(mMainWidget->getWidth() / 2 - mLoadingBox->getWidth() / 2,
-                mMainWidget->getHeight() - mLoadingBox->getHeight() - 8);
+                mMainWidget->getHeight() - mLoadingBox->getHeight() - margin);
+        }
     }
 
     void LoadingScreen::setVisible(bool visible)
@@ -148,6 +186,7 @@ namespace MWGui
         texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
         texture->setInternalFormat(GL_RGB);
         texture->setResizeNonPowerOfTwoHint(false);
+        mTexture = texture;
         mGuiTexture = std::make_unique<MyGUIPlatform::OSGTexture>(texture);
 
         osg::Camera* guiCamera = MyGUIPlatform::RenderManager::getInstance().getCamera();
@@ -169,7 +208,10 @@ namespace MWGui
         if (mNestedLoadingCount++ > 0 && mMainWidget->getVisible())
             return;
 
+        MWRender::captureEvent("loading start", {});
+
         mLoadingOnTime = mTimer.time_m();
+        mLongestPause = 0.0;
 
         // Assign dummy bounding sphere callback to avoid the bounding sphere of the entire scene being recomputed after
         // each frame of loading We are already using node masks to avoid the scene from being updated/rendered, but
@@ -186,11 +228,25 @@ namespace MWGui
 
         setVisible(true);
 
-        mShowWallpaper = MWBase::Environment::get().getStateManager()->getState() == MWBase::StateManager::State_NoGame;
+        // A load's pipeline builds keep its screen.
+        const MWRender::RenderingManager* const rendering
+            = MWBase::Environment::get().getWorld()->getRenderingManager();
+        const bool continued = rendering != nullptr && rendering->isLoadedSceneHidden();
+        if (!continued)
+            mShowWallpaper
+                = MWBase::Environment::get().getStateManager()->getState() == MWBase::StateManager::State_NoGame;
 
-        if (mShowWallpaper)
-        {
+        if (mShowWallpaper && !continued)
             changeWallpaper();
+        else if (mShowWallpaper)
+            mSceneImage->setVisible(false);
+        else
+        {
+            mSplashImage->setVisible(false);
+            // Vulkan frames show this window before draw() first runs.
+            mFrozen = freezeScene();
+            if (mFrozen)
+                showScene();
         }
 
         MWBase::Environment::get().getWindowManager()->pushGuiMode(mShowWallpaper ? GM_LoadingWallpaper : GM_Loading);
@@ -201,7 +257,13 @@ namespace MWGui
         if (--mNestedLoadingCount > 0)
             return;
 
-        if (mLastRenderTime < mLoadingOnTime)
+        mFrozen = false;
+        MWRender::captureEvent("loading end", {});
+        const double now = mTimer.time_m();
+        mLongestPause = std::max(mLongestPause, now - std::max(mLastRenderTime, mLoadingOnTime));
+        const bool shown = mLastRenderTime >= mLoadingOnTime;
+
+        if (!shown)
         {
             // the loading was so fast that we didn't show loading screen at all
             // we may still want to show the label if the caller requested it
@@ -229,6 +291,16 @@ namespace MWGui
 
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Loading);
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_LoadingWallpaper);
+
+        // Runs after the screen hides, before play resumes.
+        const std::optional<HeapTrim> trim
+            = Diagnostics::runtime().mRendererEntry == "opengl" ? std::nullopt : trimAfterLoad(shown);
+        std::string heap;
+        if (trim.has_value())
+            heap = std::format(", heap trim {:.3f} s returned {} MiB", trim->mSeconds,
+                trim->mReturnedBytes / (std::int64_t{ 1 } << 20));
+        Log(Debug::Info) << "Loading took " << (now - mLoadingOnTime) / 1000.0 << " s, longest pause "
+                         << mLongestPause / 1000.0 << " s" << heap;
     }
 
     void LoadingScreen::changeWallpaper()
@@ -272,6 +344,59 @@ namespace MWGui
         draw();
     }
 
+    void LoadingScreen::drawLabel(const std::string& label, size_t progress, size_t range)
+    {
+        // A loading sequence draws its own frames.
+        if (mNestedLoadingCount > 0)
+            return;
+        osg::Camera& camera = *mViewer->getCamera();
+        osg::NodeVisitor& update = *mViewer->getUpdateVisitor();
+        struct RestoreLabelState
+        {
+            LoadingScreen& mScreen;
+            osg::Camera& mCamera;
+            osg::NodeVisitor& mUpdate;
+            const std::function<void(bool)>& mCoverWindows;
+            const osg::Node::NodeMask mCull;
+            const osg::Node::NodeMask mTraversal;
+            const bool mVisible;
+            bool mCovered = false;
+
+            ~RestoreLabelState()
+            {
+                mCamera.setCullMask(mCull);
+                mUpdate.setTraversalMask(mTraversal);
+                if (mCovered)
+                    mCoverWindows(false);
+                mScreen.setVisible(mVisible);
+            }
+        } restore{ *this, camera, update, mCoverWindows, camera.getCullMask(), update.getTraversalMask(),
+            mMainWidget->getVisible() };
+
+        // A failed native frame must not leave the fallback renderer's windows
+        // covered or its traversal restricted to the loading screen.
+        setVisible(true);
+        if (mShowWallpaper)
+            mSceneImage->setVisible(false);
+        else
+        {
+            mSplashImage->setVisible(false);
+            // OpenGL copies its frame only inside a sequence.
+            if (!freezeScene())
+                return;
+            showScene();
+        }
+        // Hide what a loading mode hides, without the mode.
+        constexpr osg::Node::NodeMask gui = MWRender::Mask_GUI | MWRender::Mask_PreCompile;
+        camera.setCullMask(gui);
+        update.setTraversalMask(gui);
+        restore.mCovered = true;
+        mCoverWindows(true);
+        setLabel(label, false);
+        setProgressRange(range);
+        setProgress(progress);
+    }
+
     bool LoadingScreen::needToDrawLoadingScreen()
     {
         if (mTimer.time_m() <= mLastRenderTime + (1.0 / getTargetFrameRate()) * 1000.0)
@@ -301,24 +426,52 @@ namespace MWGui
         // Note, we could also set the camera to disable clearing and have the background image transparent,
         // but then we get shaking effects on buffer swaps.
 
-        // The window may hold any of the previous frames, so a copy of the frame drawn right before this one is kept
-        const unsigned int frame = mViewer->getFrameStamp()->getFrameNumber();
-        if (mCopiedFrame != frame - 1)
-            mCopyBeforeGui->request(frame);
+        if (!freezeScene())
+        {
+            // The window can contain an older frame while its draw thread catches up.
+            const unsigned int frame = mViewer->getFrameStamp()->getFrameNumber();
+            if (mCopiedFrame != frame - 1)
+                mCopyBeforeGui->request(frame);
+        }
+        showScene();
+    }
 
+    void LoadingScreen::showScene()
+    {
         mSplashImage->setBackgroundImage({});
         mSplashImage->setVisible(false);
 
         mSceneImage->setRenderItemTexture(mGuiTexture.get());
-        // The widget is Y-down, the RTT image is Y-up, so this UV is inverted
+        // The widget is Y-down, the RTT image is Y-up, so this UV is inverted.
         mSceneImage->getSubWidgetMain()->_setUVSet(MyGUI::FloatRect(0.f, 1.f, 1.f, 0.f));
         mSceneImage->setVisible(true);
+    }
+
+    bool LoadingScreen::freezeScene()
+    {
+        MWBase::World* const world = MWBase::Environment::get().getWorld();
+        auto* const rendering = world != nullptr ? world->getRenderingManager() : nullptr;
+#ifdef OPENMW_USE_VULKAN
+        const unsigned int frame = mViewer->getFrameStamp()->getFrameNumber();
+        if (rendering != nullptr && rendering->getClockwork() != nullptr
+            && (mNativeCopiedFrame == frame || mNativeCopiedFrame == frame - 1))
+            return true;
+#endif
+        return rendering != nullptr && rendering->freezeView(*mTexture);
     }
 
     void LoadingScreen::copyNextFrame()
     {
         mCopiedFrame = mViewer->getFrameStamp()->getFrameNumber();
-        mCopyAfterGui->request(*mCopiedFrame);
+        MWBase::World* const world = MWBase::Environment::get().getWorld();
+        auto* rendering = world != nullptr ? world->getRenderingManager() : nullptr;
+        if (rendering != nullptr && rendering->copyFrameToTexture(*mTexture, *mCopiedFrame, true))
+            mNativeCopiedFrame = mCopiedFrame;
+        else
+        {
+            mNativeCopiedFrame.reset();
+            mCopyAfterGui->request(*mCopiedFrame);
+        }
     }
 
     void LoadingScreen::refresh(bool force)
@@ -346,11 +499,12 @@ namespace MWGui
             changeWallpaper();
         }
 
-        if (!mShowWallpaper && mLastRenderTime < mLoadingOnTime)
+        if (!mShowWallpaper && !mFrozen && mLastRenderTime < mLoadingOnTime)
         {
             showFrameCopy();
         }
 
+        mLongestPause = std::max(mLongestPause, mTimer.time_m() - std::max(mLastRenderTime, mLoadingOnTime));
         MWBase::Environment::get().getInputManager()->update(0, true, true);
 
         osg::Stats* const stats = mViewer->getViewerStats();
@@ -369,8 +523,11 @@ namespace MWGui
         // so out of order calls are necessary to get a correct frameNumber for the next frame.
         // refer to the advance() and frame() order in Engine::go()
         mViewer->eventTraversal();
+        // A viewer without a context stops at its events.
+        if (Diagnostics::runtime().mRendererEntry != "opengl")
+            mViewer->setDone(false);
         mViewer->updateTraversal();
-        mViewer->renderingTraversals();
+        mRenderFrame();
         mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
 
         mLastRenderTime = mTimer.time_m();

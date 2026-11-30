@@ -20,6 +20,9 @@ namespace SceneUtil
 
         osg::MatrixTransform* mNode;
 
+        /// Flat index, fixed at creation.
+        unsigned int mIndex = 0;
+
         std::vector<std::unique_ptr<Bone>> mChildren;
 
         /// Update the skeleton-space matrix of this bone and all its children.
@@ -43,6 +46,17 @@ namespace SceneUtil
         /// Request an update of bone matrices. May be a no-op if already updated in this frame.
         void updateBoneMatrices(unsigned int traversalNumber);
 
+        /// Bones created so far; indices stay below it.
+        unsigned int getBoneCount() const { return mBoneCount; }
+
+        /// Calls function(index, matrix) for every bone.
+        template <class Function>
+        void forEachBone(Function&& function) const
+        {
+            if (mRootBone != nullptr)
+                forEachBone(*mRootBone, function);
+        }
+
         enum ActiveType
         {
             Inactive = 0,
@@ -64,9 +78,20 @@ namespace SceneUtil
         void childRemoved(unsigned int, unsigned int) override;
 
     private:
+        template <class Function>
+        static void forEachBone(const Bone& bone, Function& function)
+        {
+            for (const std::unique_ptr<Bone>& child : bone.mChildren)
+            {
+                function(child->mIndex, child->mMatrixInSkeletonSpace);
+                forEachBone(*child, function);
+            }
+        }
+
         // The root bone is not a "real" bone, it has no corresponding node in the scene graph.
         // As far as the scene graph goes we support multiple root bones.
         std::unique_ptr<Bone> mRootBone;
+        unsigned int mBoneCount = 0;
 
         typedef std::unordered_map<std::string, std::vector<osg::MatrixTransform*>> BoneCache;
         BoneCache mBoneCache;

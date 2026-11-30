@@ -21,6 +21,8 @@
 
 namespace MWRender
 {
+    constexpr int sImageInUnit = 0;
+
     RipplesSurface::RipplesSurface(Resource::ResourceSystem* resourceSystem)
         : osg::Geometry()
         , mResourceSystem(resourceSystem)
@@ -44,9 +46,9 @@ namespace MWRender
         mUseCompute = false;
 #else
         constexpr float minimumGLVersionRequiredForCompute = 4.4f;
-        osg::GLExtensions& exts = SceneUtil::getGLExtensions();
-        mUseCompute = exts.glVersion >= minimumGLVersionRequiredForCompute
-            && exts.glslLanguageVersion >= minimumGLVersionRequiredForCompute;
+        const osg::GLExtensions* exts = SceneUtil::glExtensionsReady() ? &SceneUtil::getGLExtensions() : nullptr;
+        mUseCompute = exts != nullptr && exts->glVersion >= minimumGLVersionRequiredForCompute
+            && exts->glslLanguageVersion >= minimumGLVersionRequiredForCompute;
 #endif
 
         for (size_t i = 0; i < mState.size(); ++i)
@@ -54,7 +56,7 @@ namespace MWRender
             osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
             // bindings are set in the compute shader
             if (!mUseCompute)
-                stateset->addUniform(new osg::Uniform("imageIn", 0));
+                stateset->addUniform(new osg::Uniform("imageIn", sImageInUnit));
 
             stateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
             stateset->addUniform(new osg::Uniform("positionCount", 0));
@@ -105,7 +107,8 @@ namespace MWRender
     {
         auto& shaderManager = mResourceSystem->getSceneManager()->getShaderManager();
 
-        Shader::ShaderManager::DefineMap defineMap = { { "rippleMapSize", std::to_string(sRTTSize) + ".0" } };
+        Shader::ShaderManager::DefineMap defineMap
+            = { { "rippleMapSize", std::to_string(sRTTSize) + ".0" }, { "imageInUnit", std::to_string(sImageInUnit) } };
 
         osg::ref_ptr<osg::Shader> vertex = shaderManager.getShader("fullscreen_tri.vert", {}, osg::Shader::VERTEX);
         osg::ref_ptr<osg::Shader> blobber
@@ -126,10 +129,11 @@ namespace MWRender
     {
         auto& shaderManager = mResourceSystem->getSceneManager()->getShaderManager();
 
+        const Shader::ShaderManager::DefineMap defines = { { "glslVersion", "440 core" } };
         osg::ref_ptr<osg::Shader> blobber
-            = shaderManager.getShader("core/ripples_blobber.comp", {}, osg::Shader::COMPUTE);
+            = shaderManager.getShader("core/ripples_blobber.comp", defines, osg::Shader::COMPUTE);
         osg::ref_ptr<osg::Shader> simulate
-            = shaderManager.getShader("core/ripples_simulate.comp", {}, osg::Shader::COMPUTE);
+            = shaderManager.getShader("core/ripples_simulate.comp", defines, osg::Shader::COMPUTE);
         if (blobber == nullptr || simulate == nullptr)
         {
             Log(Debug::Error) << "Failed to load shaders required for compute shader ripple pipeline";

@@ -1,6 +1,7 @@
 #include "precipitationocclusion.hpp"
 
 #include <cassert>
+#include <cmath>
 
 #include <osgUtil/CullVisitor>
 
@@ -57,7 +58,8 @@ namespace
 
             Shader::ShaderManager& shaderMgr
                 = MWBase::Environment::get().getResourceSystem()->getSceneManager()->getShaderManager();
-            mProgram = shaderMgr.getProgram("depthclipped");
+            mProgram = shaderMgr.getProgram("depthclipped", {}, nullptr, {},
+                Shader::ProgramCapability::Instanced | Shader::ProgramCapability::ArrayMaterial);
         }
 
     private:
@@ -84,6 +86,15 @@ namespace
 
 namespace MWRender
 {
+    namespace
+    {
+        /// The map's side for the particles alone.
+        constexpr int sParticleSide = 256;
+        /// With surfaces: a cell across, four units a texel.
+        constexpr float sCoverReach = 8192.f;
+        constexpr int sCoverSide = 2048;
+    }
+
     PrecipitationOccluder::PrecipitationOccluder(
         osg::Group* skyNode, osg::Group* sceneNode, osg::Group* rootNode, osg::Camera* camera)
         : mSkyNode(skyNode)
@@ -91,10 +102,8 @@ namespace MWRender
         , mRootNode(rootNode)
         , mSceneCamera(camera)
     {
-        constexpr int rttSize = 256;
-
         mDepthTexture = new osg::Texture2D;
-        mDepthTexture->setTextureSize(rttSize, rttSize);
+        mDepthTexture->setTextureSize(sParticleSide, sParticleSide);
         mDepthTexture->setSourceFormat(GL_DEPTH_COMPONENT);
         mDepthTexture->setInternalFormat(GL_DEPTH_COMPONENT24);
         mDepthTexture->setSourceType(GL_UNSIGNED_INT);
@@ -106,13 +115,14 @@ namespace MWRender
             SceneUtil::AutoDepth::isReversed() ? osg::Vec4(0, 0, 0, 0) : osg::Vec4(1, 1, 1, 1));
 
         mCamera = new osg::Camera;
+        mCamera->setUserValue("clockworkPrecipitation", true);
         mCamera->setComputeNearFarMode(osg::CullSettings::DO_NOT_COMPUTE_NEAR_FAR);
         mCamera->setRenderOrder(osg::Camera::PRE_RENDER);
         mCamera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT);
         mCamera->setReferenceFrame(osg::Camera::ABSOLUTE_RF_INHERIT_VIEWPOINT);
         mCamera->setNodeMask(Mask_RenderToTexture);
         mCamera->setCullMask(Mask_Scene | Mask_Object | Mask_Static);
-        mCamera->setViewport(0, 0, rttSize, rttSize);
+        mCamera->setViewport(0, 0, sParticleSide, sParticleSide);
         mCamera->attach(osg::Camera::DEPTH_BUFFER, mDepthTexture);
         mCamera->addChild(mSceneNode);
         mCamera->setSmallFeatureCullingPixelSize(
@@ -123,19 +133,29 @@ namespace MWRender
 
     void PrecipitationOccluder::update()
     {
-        if (!mRange.has_value())
+        if (!mRange.has_value() && !mCover)
             return;
 
-        const osg::Vec3 pos = mSceneCamera->getInverseViewMatrix().getTrans();
+        osg::Vec3 pos = mSceneCamera->getInverseViewMatrix().getTrans();
+        osg::Vec3f range = mRange.value_or(osg::Vec3f());
+        if (mCover)
+        {
+            // Two texel steps keep edges and leaf texels still.
+            constexpr float step = 2.f * sCoverReach / sCoverSide;
+            pos.x() = std::round(pos.x() / step) * step;
+            pos.y() = std::round(pos.y() / step) * step;
+            range.x() = sCoverReach;
+            range.y() = sCoverReach;
+        }
 
-        const float zmin = pos.z() - mRange->z() - Constants::CellSizeInUnits;
-        const float zmax = pos.z() + mRange->z() + Constants::CellSizeInUnits;
+        const float zmin = pos.z() - range.z() - Constants::CellSizeInUnits;
+        const float zmax = pos.z() + range.z() + Constants::CellSizeInUnits;
         const float near = 0;
         const float far = zmax - zmin;
 
-        const float left = -mRange->x() / 2;
+        const float left = -range.x() / 2;
         const float right = -left;
-        const float top = mRange->y() / 2;
+        const float top = range.y() / 2;
         const float bottom = -top;
 
         if (SceneUtil::AutoDepth::isReversed())
@@ -160,16 +180,42 @@ namespace MWRender
 
         mRootNode->removeChild(mCamera);
         mRootNode->addChild(mCamera);
+        mParticles = true;
     }
 
     void PrecipitationOccluder::disable()
     {
         mSkyNode->removeCullCallback(mSkyCullCallback);
-        mCamera->setCullCallback(nullptr);
         mSkyCullCallback = nullptr;
-
-        mRootNode->removeChild(mCamera);
         mRange = std::nullopt;
+        mParticles = false;
+        // Marked surfaces still read the map.
+        if (mCover)
+            return;
+        mCamera->setCullCallback(nullptr);
+        mRootNode->removeChild(mCamera);
+    }
+
+    void PrecipitationOccluder::setCover(bool enabled)
+    {
+        if (enabled == mCover)
+            return;
+        mCover = enabled;
+        const int side = enabled ? sCoverSide : sParticleSide;
+        mDepthTexture->setTextureSize(side, side);
+        mCamera->setViewport(0, 0, side, side);
+        if (mParticles)
+            return;
+        if (enabled)
+        {
+            mCamera->setCullCallback(new DepthCameraUpdater);
+            mRootNode->addChild(mCamera);
+        }
+        else
+        {
+            mCamera->setCullCallback(nullptr);
+            mRootNode->removeChild(mCamera);
+        }
     }
 
     void PrecipitationOccluder::updateRange(const osg::Vec3f range)

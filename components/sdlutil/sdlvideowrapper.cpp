@@ -1,5 +1,9 @@
 #include "sdlvideowrapper.hpp"
 
+#include <SDL_version.h>
+
+#include "gammaramp.hpp"
+
 #include <components/debug/debuglog.hpp>
 #include <components/sdlutil/sdlgraphicswindow.hpp>
 #include <components/settings/settings.hpp>
@@ -10,6 +14,17 @@
 
 namespace SDLUtil
 {
+    namespace
+    {
+        void drawableSize(SDL_Window* window, int& width, int& height)
+        {
+#if SDL_VERSION_ATLEAST(2, 26, 0)
+            SDL_GetWindowSizeInPixels(window, &width, &height);
+#else
+            SDL_GL_GetDrawableSize(window, &width, &height);
+#endif
+        }
+    }
 
     VideoWrapper::VideoWrapper(SDL_Window* window, osg::ref_ptr<osgViewer::Viewer> viewer)
         : mWindow(window)
@@ -18,13 +33,16 @@ namespace SDLUtil
         , mContrast(1.f)
         , mHasSetGammaContrast(false)
     {
-        SDL_GetWindowGammaRamp(mWindow, mOldSystemGammaRamp, &mOldSystemGammaRamp[256], &mOldSystemGammaRamp[512]);
+        if (mWindow != nullptr)
+            SDL_GetWindowGammaRamp(mWindow, mOldSystemGammaRamp, &mOldSystemGammaRamp[256], &mOldSystemGammaRamp[512]);
     }
 
     VideoWrapper::~VideoWrapper()
     {
-        // Only exclusive fullscreen needs an early display-mode reset. Leaving desktop fullscreen here
-        // can bring a background window to the foreground on macOS; let window destruction handle it.
+        if (mWindow == nullptr)
+            return;
+
+        // Reset exclusive fullscreen before destruction.
         const Uint32 fullscreenFlags = SDL_GetWindowFlags(mWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP;
         if (fullscreenFlags == SDL_WINDOW_FULLSCREEN)
             SDL_SetWindowFullscreen(mWindow, 0);
@@ -52,6 +70,8 @@ namespace SDLUtil
 
     void VideoWrapper::setGammaContrast(float gamma, float contrast)
     {
+        if (mWindow == nullptr)
+            return;
         if (gamma == mGamma && contrast == mContrast)
             return;
 
@@ -60,27 +80,17 @@ namespace SDLUtil
 
         mHasSetGammaContrast = true;
 
-        Uint16 red[256], green[256], blue[256];
-        for (int i = 0; i < 256; i++)
-        {
-            float k = i / 256.0f;
-            k = (k - 0.5f) * contrast + 0.5f;
-            k = pow(k, 1.f / gamma);
-            k *= 256;
-            float value = k * 256;
-            if (value > 65535)
-                value = 65535;
-            else if (value < 0)
-                value = 0;
-
-            red[i] = green[i] = blue[i] = static_cast<Uint16>(value);
-        }
-        if (SDL_SetWindowGammaRamp(mWindow, red, green, blue) < 0)
+        const std::array<std::uint16_t, 256> ramp = gammaRamp(gamma, contrast);
+        if (SDL_SetWindowGammaRamp(mWindow, ramp.data(), ramp.data(), ramp.data()) < 0)
             Log(Debug::Warning) << "Couldn't set gamma: " << SDL_GetError();
     }
 
     void VideoWrapper::setVideoMode(int width, int height, Settings::WindowMode windowMode, bool windowBorder)
     {
+        // A headless session has no window to size.
+        if (mWindow == nullptr)
+            return;
+
         SDL_SetWindowFullscreen(mWindow, 0);
 
         if (SDL_GetWindowFlags(mWindow) & SDL_WINDOW_MAXIMIZED)
@@ -89,7 +99,7 @@ namespace SDLUtil
         int w, h;
         SDL_GetWindowSize(mWindow, &w, &h);
         int dw, dh;
-        SDL_GL_GetDrawableSize(mWindow, &dw, &dh);
+        drawableSize(mWindow, dw, dh);
 
         if (windowMode == Settings::WindowMode::Fullscreen || windowMode == Settings::WindowMode::WindowedFullscreen)
         {

@@ -50,6 +50,17 @@ namespace Fx
 
         void prepareStateSet(osg::StateSet* stateSet, const std::string& name) const;
 
+        /// One stage of a pixel pass in the Vulkan dialect.
+        std::string getVulkanSource(Technique& technique, osg::Shader::Type stage) const;
+
+        Type getType() const { return mType; }
+
+        std::optional<osg::BlendFunc::BlendFuncMode> getBlendSource() const { return mBlendSource; }
+
+        std::optional<osg::BlendFunc::BlendFuncMode> getBlendDest() const { return mBlendDest; }
+
+        std::optional<osg::BlendEquation::Equation> getBlendEquation() const { return mBlendEq; }
+
         std::string getName() const { return mName; }
 
         void dirty();
@@ -62,6 +73,11 @@ namespace Fx
         osg::ref_ptr<osg::Shader> mVertex;
         osg::ref_ptr<osg::Shader> mFragment;
         osg::ref_ptr<osg::Shader> mCompute;
+
+        /// The bodies before the OpenGL header.
+        std::string mVertexSource;
+        std::string mFragmentSource;
+        std::string mPreamble;
 
         Type mType;
         Order mOrder;

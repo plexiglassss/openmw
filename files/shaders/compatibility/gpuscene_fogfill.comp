@@ -1,0 +1,737 @@
+#version 450
+#if @fogLights
+#extension GL_EXT_buffer_reference : require
+#endif
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+#include "lib/core/profile.glsl"
+#include "lib/core/scene.glsl"
+#include "lib/core/passinputs.glsl"
+#include "lib/light/struct.glsl"
+#include "lib/light/sun.glsl"
+#include "lib/light/shadowparams.glsl"
+#include "lib/light/fogblock.glsl"
+#include "lib/light/aerial.glsl"
+#include "lib/light/fogvolume.glsl"
+#include "lib/light/fogdepth.glsl"
+#if @fogLights
+#include "lib/light/bindings.glsl"
+#include "lib/light/util.glsl"
+#endif
+#include "lib/light/weather.glsl"
+#if @underwaterShafts
+#include "lib/water/caustics.glsl"
+#endif
+
+layout(set = 2, binding = OSG_PASS_SHADOW0) uniform sampler2DShadow shadowTexture0;
+layout(set = 2, binding = OSG_PASS_SHADOW1) uniform sampler2DShadow shadowTexture1;
+layout(set = 2, binding = OSG_PASS_SHADOW2) uniform sampler2DShadow shadowTexture2;
+layout(set = 3, binding = 4, rgba16f) uniform writeonly image3D fogScatter;
+// The layer light pass's cells; negative alpha marks none.
+layout(set = 2, binding = OSG_PASS_FOG) uniform sampler3D layerSun;
+// Tiling noise, one field a channel.
+layout(set = 0, binding = 44) uniform sampler3D fogNoise;
+#if @fogLights
+// Local light each cell scatters, and where along the cell.
+layout(set = 3, binding = 6, rgba16f) uniform writeonly image3D fogAdded;
+
+// Cells whose cluster lists more lights than the cap.
+layout(buffer_reference, std430, buffer_reference_align = 4) buffer FogTally
+{
+    uint capped[];
+};
+
+layout(push_constant) uniform FogLightParams
+{
+    FogTally tally;
+    // The glow's size and normalization.
+    float glowScale;
+    float glowMean;
+    float glowShape;
+    // The player's own light's glow in first person.
+    float firstPersonGlow;
+    bool meshlessShadows;
+    bool worldBoundsReady;
+};
+
+// Cells of this group past the cap.
+shared uint groupCapped;
+
+// Lights one cell sums at most.
+const uint FOG_LIGHTS = 8u;
+#if @localShadows
+#include "lib/light/lightmasks.glsl"
+#endif
+#if @localWorldShadows
+// Stored depth of every mapped light's cube.
+layout(set = 0, binding = 32) uniform sampler2DArray worldShadowDepth;
+// Finer cubes of moving lights.
+layout(set = 0, binding = 50) uniform sampler2DArray worldFineDepth;
+layout(set = 0, binding = 61) uniform sampler2DArray worldBounds;
+
+const float FOG_WORLD_FACE = float(@localWorldFaceSize);
+// sWorldFineSize of sceneutil/worldshadows.hpp.
+const float FOG_WORLD_FINE = 1024.0;
+// The layer word's bit naming the fine atlas.
+const uint FOG_WORLD_FINE_LAYER = 0x80000000u;
+const float FOG_WORLD_TAN = @localWorldFaceTan;
+#endif
+// Share of the light's slice depth its peak spreads over.
+const float FOG_LIGHT_SPREAD = 0.25;
+// Cell lengths from a light past which one sample holds.
+const float FOG_LIGHT_SMOOTH = 4.0;
+// The glow core, a share of the light's radius.
+const float FOG_LIGHT_CORE = 0.125;
+// Share of the volume's depth where glows start fading.
+const float FOG_LIGHT_FADE = 0.75;
+// Interior air scatters this share, so glows stay faint.
+const float FOG_LIGHT_INTERIOR = @fogInteriorGlow;
+#if @localWorldShadows
+// Glow cores within which cube reads spread over the cell.
+const vec2 FOG_WORLD_DETAIL = vec2(3.0, 5.0);
+#endif
+#endif
+
+// Sun light that reaches the fog scattered, not direct.
+const float FOG_SUN_SPREAD = 0.5;
+// LAYER_NEAR_SLICES of lib/core/layerlight.glsl.
+const float FOG_LAYER_SLICES = 64.0;
+#if @cloudShadows
+// Cloud cover the fog reads, a texel of 256 units.
+const float FOG_CLOUD_LOD = 2.0;
+#endif
+// Taps over two cells: across in cells, along in slices.
+const int FOG_TAPS = 8;
+const vec3 FOG_TAP[FOG_TAPS] = vec3[FOG_TAPS](
+    vec3(-0.875, -0.125, 0.875), vec3(-0.625, 0.625, -0.125),
+    vec3(-0.375, -0.875, 1.125), vec3(-0.125, 0.375, 0.125),
+    vec3(0.125, -0.375, 1.375), vec3(0.375, 0.875, 0.375),
+    vec3(0.625, -0.625, -0.375), vec3(0.875, 0.125, 0.625));
+// Forward scattering of the direct sun.
+const float FOG_PHASE_G = 0.2;
+// The height term thickens the fog at most this much.
+const float FOG_HEIGHT_MOST = 4.0;
+// Wisp band weights, coarse first; they sum to one.
+const vec3 FOG_WISP_WEIGHT = vec3(0.55, 0.3, 0.15);
+// A band's feature, as a share of its tile.
+const float FOG_WISP_FEATURE = 0.25;
+
+#if @underwaterShafts
+// The shafts read the caustic cells this many times larger.
+const float SHAFT_SCALE = 2.0;
+// A shaft's width in those cells, and the pattern's mean.
+const float SHAFT_WIDTH = 0.25;
+const float SHAFT_MEAN = 0.468;
+// How much the surface's pattern modulates a shaft.
+const float SHAFT_RIPPLE = 0.8;
+// Water depth over which the shafts fade by e.
+const float SHAFT_DEPTH = 900.0;
+// Lit and shaded water's spread at full strength.
+const float SHAFT_GAIN = 1.5;
+// The lit share that keeps vanilla's fog colour.
+const float SHAFT_LEVEL = 0.8;
+// Shaded water keeps the sky's share of the light.
+const float SHAFT_FLOOR = 0.35;
+// Optical depth of the water at the fog's end.
+const float SHAFT_EXTINCTION = 3.0;
+#endif
+
+/// Henyey-Greenstein, one on average over directions.
+float fogPhase(float cosine)
+{
+    float square = FOG_PHASE_G * FOG_PHASE_G;
+    return (1.0 - square) / pow(1.0 + square - 2.0 * FOG_PHASE_G * cosine, 1.5);
+}
+
+/// A fixed hash of a cell, never of the frame.
+uint fogHash(ivec3 cell)
+{
+    uint hash = uint(cell.x) * 73856093u ^ uint(cell.y) * 19349663u ^ uint(cell.z) * 83492791u;
+    hash = hash * 747796405u + 2891336453u;
+    return ((hash >> ((hash >> 28u) + 4u)) ^ hash) * 277803737u;
+}
+
+#if @fogLights
+/// A light as the fog sees it.
+PointLight fogLight(uint index)
+{
+    PointLight light = pointLight[index];
+    // A negative fourth word marks the player's own light.
+    if (light.position.w < 0.0)
+        light.diffuse.rgb *= firstPersonGlow;
+    // Its magnitude is the glow's share of the radius.
+    light.radius *= abs(light.position.w);
+    // Past the volume no cell glows, so fade before it.
+    float reach = fogVolumeFar(fog.end, fogVolumeNear(near));
+    light.diffuse.rgb *= 1.0 - smoothstep(FOG_LIGHT_FADE * reach, reach, -light.position.z);
+    return light;
+}
+
+/// Whether a light lies under the water surface.
+bool fogLightSubmerged(PointLight light)
+{
+    // Its light never reaches the fog above.
+    return waterEnabled && (osg_ViewMatrixInverse * vec4(light.position.xyz, 1.0)).z < waterHeight;
+}
+
+/// The cell's nearest glow ranks lights for the cap.
+float fogLightRank(PointLight light, vec3 view, vec2 span)
+{
+    float closest = clamp(dot(light.position.xyz, view), span.x, span.y);
+    vec3 toLight = light.position.xyz - closest * view;
+    float square = dot(toLight, toLight);
+    if (square >= light.radius * light.radius || fogLightSubmerged(light))
+        return 0.0;
+    // The glow's size and peak ignore the multipliers.
+    float glow = fittedRadius(light);
+    float core = glow * FOG_LIGHT_CORE * glowScale;
+    float mean = 3.0 * glowShape / (glow * glow);
+    return dot(light.diffuse.rgb, AERIAL_LUMINANCE) * calcAttenuation(light, max(sqrt(square), 1.0))
+        / ((square + core * core) * mean);
+}
+
+/// A light's in-scatter averaged along a cell's ray, unshadowed.
+vec4 fogLightScatter(PointLight light, vec3 centre, vec3 view, vec2 span, float growth)
+{
+    float closest = dot(light.position.xyz, view);
+    float nearest = length(light.position.xyz - clamp(closest, span.x, span.y) * view);
+    if (nearest >= light.radius || fogLightSubmerged(light))
+        return vec4(0.0);
+    vec3 toLight = light.position.xyz - centre;
+    float square = dot(toLight, toLight);
+    // Sized at the light, so every cell clamps it alike.
+    float spread = FOG_LIGHT_SPREAD * growth * max(closest, FOG_VOLUME_NEAR);
+    float dist = max(sqrt(square), spread);
+    float fade = clusterFade(centre, light.radius);
+    float falloff = calcAttenuation(light, dist) * fade;
+    float glow = fittedRadius(light);
+    float core = glow * FOG_LIGHT_CORE * glowScale;
+    float mean = glowMean * 3.0 * glowShape / (glow * glow);
+    // Far from the light, one centre sample holds.
+    if (nearest > FOG_LIGHT_SMOOTH * (span.y - span.x))
+        return vec4(
+            light.diffuse.rgb * (falloff * fogPhase(dot(view, toLight) / dist) / ((dist * dist + core * core) * mean)),
+            0.5 * (span.x + span.y));
+    float off = max(length(light.position.xyz - closest * view), spread);
+    float wide = sqrt(off * off + core * core);
+    // Angular quadrature cancels the peaked glow kernel.
+    vec3 angles = atan((vec3(span.x, clamp(closest, span.x, span.y), span.y) - closest) / wide);
+    const vec4 nodes = vec4(-0.86113631, -0.33998104, 0.33998104, 0.86113631);
+    const vec4 weights = vec4(0.34785485, 0.65214515, 0.65214515, 0.34785485);
+    vec2 integral = vec2(0.0);
+    for (int side = 0; side < 2; ++side)
+    {
+        float halfSpan = 0.5 * (angles[side + 1] - angles[side]);
+        if (halfSpan == 0.0)
+            continue;
+        float middle = 0.5 * (angles[side + 1] + angles[side]);
+        for (int tap = 0; tap < 4; ++tap)
+        {
+            float along = wide * tan(middle + halfSpan * nodes[tap]);
+            float distance = sqrt(along * along + off * off);
+            float weight = halfSpan * weights[tap] * calcAttenuation(light, distance) * fogPhase(-along / distance);
+            integral += weight * vec2(1.0, closest + along);
+        }
+    }
+    return vec4(light.diffuse.rgb * (fade * integral.x / (wide * (span.y - span.x) * mean)),
+        integral.y / max(integral.x, 1e-30));
+}
+
+#if @localWorldShadows
+/// One gather from the atlas holding the cube.
+vec4 fogWorldGather(bool fine, vec3 at)
+{
+    return fine ? textureGather(worldFineDepth, at, 0) : textureGather(worldShadowDepth, at, 0);
+}
+
+/// A cube's lit share over reach units around a point.
+float fogWorldLit(uvec4 record, float fade, ivec2 boundsSize, vec3 origin, vec3 point, float reach)
+{
+    vec3 away = (osg_ViewMatrixInverse * vec4(point, 1.0)).xyz - origin;
+    // worldFaceOf in lib/light/worldshadows.glsl.
+    vec3 size = abs(away);
+    float major;
+    vec2 minor;
+    uint face;
+    if (size.x >= size.y && size.x >= size.z)
+    {
+        major = size.x;
+        minor = vec2(away.x > 0.0 ? -away.y : away.y, away.z);
+        face = away.x > 0.0 ? 0u : 1u;
+    }
+    else if (size.y >= size.z)
+    {
+        major = size.y;
+        minor = vec2(away.y > 0.0 ? away.x : -away.x, away.z);
+        face = away.y > 0.0 ? 2u : 3u;
+    }
+    else
+    {
+        major = size.z;
+        minor = vec2(away.z > 0.0 ? -away.x : away.x, away.y);
+        face = away.z > 0.0 ? 4u : 5u;
+    }
+    // An empty face holds no depth.
+    if ((record.w & (1u << face)) != 0u)
+        return 1.0;
+    vec2 coord = vec2(0.5) + vec2(0.5, -0.5) * minor / (major * FOG_WORLD_TAN);
+    float depth = uintBitsToFloat(record.x) - uintBitsToFloat(record.y) / major;
+    uint layerWord = record.z;
+    bool fine = layerWord >= FOG_WORLD_FINE_LAYER;
+    float faceSize = fine ? FOG_WORLD_FINE : FOG_WORLD_FACE;
+    float layer = float((layerWord & ~FOG_WORLD_FINE_LAYER) + face);
+    float spread = 0.25 * reach / (major * FOG_WORLD_TAN);
+    float shade = 0.0;
+    if (spread * faceSize < 1.0)
+    {
+        // worldLit's bilinear compare of one gather.
+        vec2 pixel = coord * faceSize - 0.5;
+        vec2 weight = fract(pixel);
+        vec4 stored = fogWorldGather(fine, vec3((floor(pixel) + 1.0) / faceSize, layer));
+        vec4 lit = vec4(greaterThanEqual(stored, vec4(depth)));
+        shade = mix(mix(lit.w, lit.z, weight.x), mix(lit.x, lit.y, weight.x), weight.y);
+    }
+    else
+    {
+        if (boundsSize.x != 0)
+        {
+            ivec2 last = ivec2(faceSize) - 1;
+            ivec2 low = clamp(ivec2(floor((coord - spread) * faceSize - 0.5)) - 1, ivec2(0), last) / 16;
+            ivec2 high = clamp(ivec2(floor((coord + spread) * faceSize - 0.5)) + 2, ivec2(0), last) / 16;
+            if (all(lessThanEqual(high - low, ivec2(1))))
+            {
+                vec3 at = vec3((vec2(low) + 1.0) / vec2(boundsSize), layer);
+                vec4 lower = textureGather(worldBounds, at, 0);
+                vec4 upper = textureGather(worldBounds, at, 1);
+                if (all(greaterThanEqual(lower, vec4(depth))))
+                    return 1.0;
+                if (all(lessThan(upper, vec4(depth))))
+                    return mix(1.0, 0.0, fade);
+            }
+        }
+        // Four gathers across the reach fade edges as cells slide.
+        for (int corner = 0; corner < 4; ++corner)
+        {
+            vec2 at = coord + spread * vec2(corner & 1, corner >> 1) * 2.0 - spread;
+            vec4 stored = fogWorldGather(fine, vec3(at, layer));
+            shade += dot(vec4(greaterThanEqual(stored, vec4(depth))), vec4(0.0625));
+        }
+    }
+    return mix(1.0, shade, fade);
+}
+
+/// The cube record of a light, or zero without one.
+uint fogWorldBase(uint lightIndex)
+{
+    if (!meshlessShadows && pointLight[lightIndex].ambient.w > 0.0)
+        return 0u;
+    uint word = gpuLightMasks[1u + sFixtureLights * sFixtureWords + sWorldRecords * sWorldWords + lightIndex];
+    uint record = (word >> uint(@localShadowSlots)) & 0x3fu;
+    return record == 0u ? 0u : 1u + sFixtureLights * sFixtureWords + (record - 1u) * sWorldWords;
+}
+
+/// A cube's share over a cell, weighted by the glow.
+float fogWorldShare(uvec4 record, float fade, ivec2 boundsSize, vec3 origin, vec3 position, float core, ivec3 cell,
+    ivec3 size, vec2 depths, float reach)
+{
+    // Points over the cell, the pattern turned per cell.
+    uint hash = fogHash(cell);
+    float angle = float(hash & 0xffffu) * (6.2831853 / 65536.0);
+    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    float lit = 0.0;
+    float total = 0.0;
+    for (int tap = 0; tap < FOG_TAPS; ++tap)
+    {
+        // The sun's pattern halved: this cell alone.
+        vec2 across = turn * FOG_TAP[tap].xy * 0.5;
+        float along = mix(depths.x, depths.y, (FOG_TAP[tap].z + 0.5) * 0.5);
+        vec3 point = viewRay((vec2(cell.xy) + 0.5 + across) / vec2(size.xy)) * along;
+        vec3 toLight = position - point;
+        float weight = 1.0 / (dot(toLight, toLight) + core * core);
+        lit += weight * fogWorldLit(record, fade, boundsSize, origin, point, reach);
+        total += weight;
+    }
+    return lit / total;
+}
+#endif
+
+#if @localWorldShadows
+/// A cube's share: spread near its light, one read beyond.
+float fogWorldCell(uint base, PointLight light, ivec3 cell, ivec3 size, vec3 centre, vec2 depths)
+{
+    vec3 origin = vec3(uintBitsToFloat(gpuLightMasks[base]), uintBitsToFloat(gpuLightMasks[base + 1u]),
+        uintBitsToFloat(gpuLightMasks[base + 2u]));
+    uvec4 record = uvec4(gpuLightMasks[base + 3u], gpuLightMasks[base + 4u], gpuLightMasks[base + 5u],
+        gpuLightMasks[base + 6u]);
+    float fade = uintBitsToFloat(gpuLightMasks[base + 7u]);
+    ivec2 boundsSize = ivec2(0);
+    if (worldBoundsReady && record.z < FOG_WORLD_FINE_LAYER
+        && textureSize(worldShadowDepth, 0).xy == ivec2(FOG_WORLD_FACE))
+        boundsSize = textureSize(worldBounds, 0).xy;
+    float core = fittedRadius(light) * FOG_LIGHT_CORE * glowScale;
+    float blend = smoothstep(FOG_WORLD_DETAIL.x, FOG_WORLD_DETAIL.y, distance(light.position.xyz, centre) / core);
+    float single = blend > 0.0 ? fogWorldLit(record, fade, boundsSize, origin, centre, 0.0) : 0.0;
+    if (blend >= 1.0)
+        return single;
+    // Each point reads half a cell's width.
+    float footprint = -centre.z / (projectionMatrix[0][0] * float(size.x));
+    return mix(fogWorldShare(record, fade, boundsSize, origin, light.position.xyz, core, cell, size, depths, footprint),
+        single, blend);
+}
+#endif
+
+/// Local light a cell scatters toward the eye, and where.
+vec4 fogLocalLight(ivec3 cell, ivec3 size, vec3 centre, vec3 view, vec2 depths, float stretch, float growth)
+{
+    vec2 uv = (vec2(cell.xy) + 0.5) / vec2(size.xy);
+    vec2 span = depths * stretch;
+    // The tile a surface at the centre reads.
+    LightGrid grid = clusterGridAt(screenRes, gridSize, near, vec2(uv.x, 1.0 - uv.y) * screenRes, centre.z);
+    float threshold = -1e30;
+    if (grid.count > FOG_LIGHTS)
+    {
+        atomicAdd(groupCapped, 1u);
+        // Past the cap only the brightest lights count.
+        float best[FOG_LIGHTS] = float[FOG_LIGHTS](-1e30, -1e30, -1e30, -1e30, -1e30, -1e30, -1e30, -1e30);
+        LightGrid ranked = grid;
+        for (uint i = 0u; i < grid.count; ++i)
+        {
+            float value = fogLightRank(fogLight(clusterLight(ranked, i)), view, span);
+            for (uint k = 0u; k < FOG_LIGHTS; ++k)
+            {
+                float kept = max(best[k], value);
+                value = min(best[k], value);
+                best[k] = kept;
+            }
+        }
+        threshold = best[FOG_LIGHTS - 1u];
+    }
+    vec3 sum = vec3(0.0);
+    vec2 moment = vec2(0.0);
+#if @localShadows
+    // Fixtures the light loop already hid, a bit each.
+    uint taken = 0u;
+#endif
+    for (uint i = 0u; i < grid.count; ++i)
+    {
+        uint lightIndex = clusterLight(grid, i);
+        PointLight light = fogLight(lightIndex);
+        float rank = fogLightRank(light, view, span);
+        if (rank <= 0.0 || rank < threshold)
+            continue;
+        vec4 scatter = fogLightScatter(light, centre, view, span, growth);
+#if @localWorldShadows
+        // Without a cube it lights fog as it lights walls.
+        uint base = fogWorldBase(lightIndex);
+        if (base != 0u)
+            scatter.rgb *= fogWorldCell(base, light, cell, size, centre, depths);
+#endif
+        sum += scatter.rgb;
+        moment += dot(scatter.rgb, AERIAL_LUMINANCE) * vec2(scatter.w, 1.0);
+#if @localShadows
+        // This light's fixtures reuse its cube share.
+        for (uint fixture = 0u; fixture < gpuLightMasks[0]; ++fixture)
+        {
+            if (gpuLightMasks[1u + fixture * sFixtureWords] != lightIndex)
+                continue;
+            taken |= 1u << fixture;
+            float hidden = lightFixture(fixture, centre);
+            if (hidden > 0.0)
+                sum -= scatter.rgb * hidden;
+        }
+#endif
+    }
+#if @localShadows
+    // A fixture hides what the cubes left lit.
+    for (uint i = 0u; i < gpuLightMasks[0]; ++i)
+    {
+        if ((taken & (1u << i)) != 0u)
+            continue;
+        float hidden = lightFixture(i, centre);
+        if (hidden <= 0.0)
+            continue;
+        uint lightIndex = gpuLightMasks[1u + i * sFixtureWords];
+        PointLight light = fogLight(lightIndex);
+        vec3 scatter = fogLightScatter(light, centre, view, span, growth).rgb;
+#if @localWorldShadows
+        uint base = fogWorldBase(lightIndex);
+        if (base != 0u)
+            scatter *= fogWorldCell(base, light, cell, size, centre, depths);
+#endif
+        sum -= scatter * hidden;
+    }
+#endif
+    // Where the light sits, as a share of the cell.
+    float into = moment.y > 0.0 ? clamp((moment.x / moment.y - span.x) / (span.y - span.x), 0.0, 1.0) : 0.5;
+    // Negative lights darken, never below none.
+    return vec4(max(sum, vec3(0.0)), into);
+}
+#endif
+
+/// The height term's mean along a stretch of the ray.
+float fogHeightMean(float rise, float front, float back)
+{
+    // Density falls with world height above the water plane.
+    float altitude = osg_ViewMatrixInverse[3].z - waterHeight;
+    vec2 height = fog.gloom.x * (altitude + vec2(front, back) * rise);
+    float span = height.y - height.x;
+    float mean = abs(span) < 1e-3 ? exp(-0.5 * (height.x + height.y))
+                                  : (exp(-height.x) - exp(-height.y)) / span;
+    return min(mean, FOG_HEIGHT_MOST);
+}
+
+/// The wisps' density factor, without bands the cell cannot hold.
+float fogWisps(vec3 world, float footprint)
+{
+    if (fog.gloom.y == 0.0)
+        return 1.0;
+    // Storm sheets stretch across the wind, curtains it drives.
+    vec2 across = vec2(-fog.wind.y, fog.wind.x);
+    world.xy -= fog.wind.z * dot(world.xy, across) * across;
+    vec3 fine = vec3(footprint) * vec3(fog.drift[0].w, fog.drift[1].w, fog.drift[2].w) / FOG_WISP_FEATURE;
+    vec3 weight = FOG_WISP_WEIGHT * (1.0 - smoothstep(vec3(0.125), vec3(0.25), fine));
+    float sum = 0.0;
+    if (weight.x > 0.0)
+        sum += weight.x * (2.0 * texture(fogNoise, world * fog.drift[0].w + fog.drift[0].xyz).x - 1.0);
+    if (weight.y > 0.0)
+        sum += weight.y * (2.0 * texture(fogNoise, world * fog.drift[1].w + fog.drift[1].xyz).y - 1.0);
+    if (weight.z > 0.0)
+        sum += weight.z * (2.0 * texture(fogNoise, world * fog.drift[2].w + fog.drift[2].xyz).z - 1.0);
+    return max(1.0 + fog.gloom.y * sum, 0.0);
+}
+
+/// The cascade the receiver settles on, and its coordinates.
+int sunCascade(vec3 view, out vec4 found)
+{
+    found = vec4(0.0);
+    int chosen = -1;
+    for (int cascade = 0; cascade < 3; ++cascade)
+    {
+        vec4 coords = shadowSpaceMatrices[cascade] * vec4(view, 1.0);
+        vec3 xyz = coords.xyz / coords.w;
+        if (!all(lessThan(xyz.xy, vec2(1.0))) || !all(greaterThan(xyz.xy, vec2(0.0))))
+            continue;
+        if (chosen < 0)
+        {
+            chosen = cascade;
+            found = coords;
+        }
+        bool done = all(lessThan(xyz, vec3(0.95, 0.95, 1.0))) && all(greaterThan(xyz, vec3(0.05, 0.05, 0.0)));
+#if @perspectiveShadowMaps
+        vec4 region = validRegionMatrices[cascade] * vec4(view, 1.0);
+        vec3 regionXYZ = region.xyz / region.w;
+        done = done && all(lessThan(regionXYZ, vec3(1.0))) && all(greaterThan(regionXYZ.xy, vec2(-1.0)));
+#endif
+        if (done)
+        {
+            chosen = cascade;
+            found = coords;
+            break;
+        }
+    }
+    return chosen;
+}
+
+/// One hardware compare in a chosen cascade.
+float sunCompare(int cascade, vec4 coords)
+{
+    // Float depth skips the reference clamp OpenGL applies.
+    vec3 at = vec3(coords.xy / coords.w, min(coords.z / coords.w, 1.0));
+    if (cascade == 0)
+        return texture(shadowTexture0, at);
+    if (cascade == 1)
+        return texture(shadowTexture1, at);
+    if (cascade == 2)
+        return texture(shadowTexture2, at);
+    return 1.0;
+}
+
+/// The neighbourhood's sun share, in one cascade.
+float cellTaps(int cascade, vec4 found, ivec3 cell, ivec3 size, vec3 centre, vec2 range, bool water)
+{
+    float sum = 0.0;
+    mat4 space = shadowSpaceMatrices[cascade];
+    // Turn the pattern per cell so neighbours alias differently.
+    uint hash = fogHash(cell);
+    float angle = float(hash & 0xffffu) * (6.2831853 / 65536.0);
+    mat2 turn = mat2(cos(angle), sin(angle), -sin(angle), cos(angle));
+    float shift = float(hash >> 16u) / 32768.0;
+    for (int tap = 0; tap < FOG_TAPS; ++tap)
+    {
+        float along = mod(FOG_TAP[tap].z + 0.5 + shift, 2.0) - 0.5;
+        float slice = float(cell.z) + along;
+        float depth = water ? fogWaterDepth(slice, float(size.z), range.x, range.y)
+                            : fogSliceDepth(slice, float(size.z), range.x, range.y);
+        vec3 at = viewRay((vec2(cell.xy) + 0.5 + turn * FOG_TAP[tap].xy) / vec2(size.xy)) * depth;
+        sum += sunCompare(cascade, found + space * vec4(at - centre, 0.0));
+    }
+    return sum / float(FOG_TAPS);
+}
+
+#if @underwaterShafts
+/// One cell of sunlit water: shaft factor and optical depth.
+void fillWater(ivec3 cell, ivec3 size)
+{
+    vec3 ray = viewRay((vec2(cell.xy) + 0.5) / vec2(size.xy));
+#if @radialFog
+    float stretch = length(ray);
+#else
+    float stretch = 1.0;
+#endif
+    float slices = float(size.z);
+    float start = fogVolumeNear(near);
+    float reach = fogVolumeFar(fog.underwaterEnd, start);
+    float front = fogWaterDepth(float(cell.z), slices, start, reach);
+    float back = fogWaterDepth(float(cell.z + 1), slices, start, reach);
+    // The fog's range sets how far in-scatter reaches.
+    float thickness = SHAFT_EXTINCTION * (back - front) * stretch / max(fog.underwaterEnd, 1.0);
+    float middle = fogWaterDepth(float(cell.z) + 0.5, slices, start, reach);
+    vec3 centre = ray * middle;
+    vec3 world = (osg_ViewMatrixInverse * vec4(centre, 1.0)).xyz;
+    float depth = waterHeight - world.z;
+    float factor = 1.0;
+    if (depth > 0.0 && weather.water.y > 0.0)
+    {
+        float lit = 1.0;
+        float fade = clamp(
+            (-centre.z - shadowFadeStart) / max(maximumShadowMapDistance - shadowFadeStart, 1e-3), 0.0, 1.0);
+        vec4 found;
+        int cascade = fade < 1.0 ? sunCascade(centre, found) : -1;
+        if (cascade >= 0)
+            lit = mix(cellTaps(cascade, found, cell, size, centre, vec2(start, reach), true), 1.0, fade);
+        // The surface's caustics run down the shafts.
+        float footprint = max(back - front, 2.0 * middle / (projectionMatrix[1][1] * float(size.y))) * length(ray)
+            / (SHAFT_SCALE * CAUSTIC_CELL);
+        float pattern = causticPattern(
+            causticEntry(world, depth) / SHAFT_SCALE, osg_SimulationTime, footprint, SHAFT_WIDTH, SHAFT_MEAN);
+        float ripple = mix(1.0, pattern / SHAFT_MEAN, SHAFT_RIPPLE);
+        float shaft = lit * ripple * exp(-depth / SHAFT_DEPTH);
+        factor = max(1.0 + weather.water.y * SHAFT_GAIN * (shaft - SHAFT_LEVEL), SHAFT_FLOOR);
+    }
+    imageStore(fogScatter, cell, vec4(vec3(factor), thickness));
+#if @fogLights
+    imageStore(fogAdded, cell, vec4(0.0, 0.0, 0.0, 0.5));
+#endif
+}
+#endif
+
+/// One cell's sun share, depth and local light.
+void fillCell(ivec3 cell, ivec3 size)
+{
+#if @underwaterShafts
+    // Under water the volume holds the sunlit shafts.
+    if (waterEnabled && osg_ViewMatrixInverse[3].z < waterHeight)
+    {
+        fillWater(cell, size);
+        return;
+    }
+#endif
+    vec3 ray = viewRay((vec2(cell.xy) + 0.5) / vec2(size.xy));
+#if @radialFog
+    float stretch = length(ray);
+#else
+    float stretch = 1.0;
+#endif
+    float rise = (mat3(osg_ViewMatrixInverse) * ray).z;
+
+    float slices = float(size.z);
+    float start = fogVolumeNear(near);
+    float reach = fogVolumeFar(fog.end, start);
+    // The first cell reaches back to the eye.
+    float front = cell.z == 0 ? 0.0 : fogSliceDepth(float(cell.z), slices, start, reach);
+    float back = fogSliceDepth(float(cell.z + 1), slices, start, reach);
+    // The fog function's own depth across the slice.
+    vec2 slab = hazeAt(back, ray, stretch, rise) - hazeAt(front, ray, stretch, rise);
+    float thickness = max(slab.x, 0.0);
+
+    float visible = 1.0;
+    float middle = fogSliceDepth(float(cell.z) + 0.5, slices, start, reach);
+    vec3 centre = ray * middle;
+
+    // Structure reshapes the weather's fog, never clear air.
+    float skyShare = 0.0;
+    if (fog.aerial.w >= 0.0 && slab.y > 0.0 && any(notEqual(fog.gloom.xyz, vec3(0.0))))
+    {
+        float weather = min(slab.y, thickness);
+        float footprint = max(back - front, 2.0 * middle / (projectionMatrix[1][1] * float(size.y))) * length(ray);
+        float shaped = weather * fogWisps((osg_ViewMatrixInverse * vec4(centre, 1.0)).xyz, footprint);
+#if @exponentialFog
+        shaped *= fogHeightMean(rise, front, back);
+#endif
+        thickness += shaped - weather;
+        skyShare = shaped / max(thickness, 1e-9);
+    }
+    float fade = clamp(
+        (-centre.z - shadowFadeStart) / max(maximumShadowMapDistance - shadowFadeStart, 1e-3), 0.0, 1.0);
+    // Only the weather's fog is shaded; clear air stays lit.
+#if @fogLights
+    // Interiors have no sun term.
+    bool shaded = fog.aerial.w >= 0.0 && slab.y > 0.0 && fade < 1.0;
+#else
+    bool shaded = slab.y > 0.0 && fade < 1.0;
+#endif
+    if (shaded)
+    {
+        // The layer light pass already swept the cascades.
+        float layers = float(textureSize(layerSun, 0).z);
+        vec4 swept = textureLod(layerSun,
+            vec3((vec2(cell.xy) + 0.5) / vec2(size.xy), (float(cell.z) + 0.5) * FOG_LAYER_SLICES / (slices * layers)),
+            0.0);
+        vec4 found;
+        int cascade = swept.a >= 0.0 ? -1 : sunCascade(centre, found);
+        if (swept.a >= 0.0)
+            visible = mix(swept.b, 1.0, fade);
+        else if (cascade >= 0)
+            visible = mix(cellTaps(cascade, found, cell, size, centre, vec2(start, reach), false), 1.0, fade);
+    }
+    vec3 sky = sun.ambient.rgb;
+    vec3 light = sun.diffuse.rgb;
+    float clouds = 1.0;
+#if @cloudShadows
+    // Clouds shade the direct and the spread sun alike.
+    if (weather.cloudShade.x + weather.cloudShade.y > 0.0)
+    {
+        vec2 current, next;
+        cloudCoordinates(centre, current, next);
+        float cover = weather.cloudShade.x * textureLod(cloudCover, current, FOG_CLOUD_LOD).r
+            + weather.cloudShade.y * textureLod(cloudCover, next, FOG_CLOUD_LOD).g;
+        clouds = max(1.0 - cover, 0.0);
+    }
+#endif
+    // The direct share: the phase, then the cascades.
+    float phase = fogPhase(dot(normalize(ray), normalize(sun.position.xyz)));
+    float direct = (1.0 - FOG_SUN_SPREAD) * phase;
+    // Lit fog keeps the fog colour in every direction.
+    vec3 lit = sky + light * (FOG_SUN_SPREAD + direct);
+    vec3 factor = (sky + light * clouds * (FOG_SUN_SPREAD + direct * visible)) / max(lit, vec3(1e-4));
+    // The sky's light fills shade up to the fog colour.
+    factor = min(factor + fog.gloom.z * dot(sky, AERIAL_LUMINANCE) * skyShare, vec3(1.0));
+    imageStore(fogScatter, cell, vec4(factor, thickness));
+#if @fogLights
+    vec4 added = fogLocalLight(cell, size, centre, normalize(ray), vec2(front, back), length(ray),
+        pow(reach / start, 1.0 / slices) - 1.0);
+    if (fog.aerial.w < 0.0)
+        added.rgb *= FOG_LIGHT_INTERIOR;
+    imageStore(fogAdded, cell, added);
+#endif
+}
+
+void main()
+{
+    ivec3 size = imageSize(fogScatter);
+    ivec3 cell = ivec3(gl_GlobalInvocationID);
+#if @fogLights
+    if (gl_LocalInvocationIndex == 0u)
+        groupCapped = 0u;
+    barrier();
+    if (all(lessThan(cell, size)))
+        fillCell(cell, size);
+    barrier();
+    if (gl_LocalInvocationIndex == 0u && groupCapped > 0u)
+        atomicAdd(tally.capped[fogHash(ivec3(gl_WorkGroupID)) & 63u], groupCapped);
+#else
+    if (all(lessThan(cell, size)))
+        fillCell(cell, size);
+#endif
+}

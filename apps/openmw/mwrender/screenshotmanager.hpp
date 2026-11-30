@@ -15,7 +15,7 @@ namespace MWRender
         ScreenshotManager(osgViewer::Viewer* viewer);
         ~ScreenshotManager();
 
-        void screenshot(osg::Image* image, int w, int h);
+        void screenshot(osg::Image* image, int w, int h, osg::Image* withGui = nullptr);
 
     private:
         osg::ref_ptr<osgViewer::Viewer> mViewer;

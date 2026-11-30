@@ -1,5 +1,6 @@
 #include <components/diagnostics/loading.hpp>
 #include "objectpaging.hpp"
+#include "gpuscene.hpp"
 
 #include <optional>
 #include <typeinfo>
@@ -311,6 +312,20 @@ namespace MWRender
                          << "; active cells and exact queries retain immediate loading";
     }
 
+    void ObjectPaging::setGpuScene(GpuScene* scene)
+    {
+        if (scene == mGpuScene)
+            return;
+        // A backend can release its scene immediately after this call. Join every job
+        // that can still capture geometry before replacing that borrowed pointer.
+        const auto queue = mAsync ? mAsync->mQueue : nullptr;
+        mAsync.reset();
+        mGpuScene = scene;
+        clearCache();
+        if (queue)
+            setWorkQueue(queue);
+    }
+
     bool ObjectPaging::updateAsyncState(double referenceTime)
     {
         if (!mAsync)
@@ -405,7 +420,7 @@ namespace MWRender
 
     bool ObjectPaging::canPrepareAsync() const
     {
-        return mAsync && mAsync->mOperation && !mAsync->mContexts.empty();
+        return mAsync && (mGpuScene != nullptr || (mAsync->mOperation && !mAsync->mContexts.empty()));
     }
 
     bool ObjectPaging::usesSceneryCoverage() const
@@ -449,6 +464,15 @@ namespace MWRender
                     auto node = fetchChunk(chunk, viewPoint, false, &abort, nullptr, false);
                     if (abort || !node)
                         return { std::move(node), {} };
+                    if (mGpuScene != nullptr)
+                    {
+                        // createChunk has registered all geometry with the native renderer.
+                        // Its record thread uploads that data before the frame's draws; it
+                        // does not use OpenGL context compilation or a GL completion fence.
+                        SceneUtil::SceneFootprint footprint;
+                        const auto bytes = footprint.measure(*node);
+                        return { std::move(node), {}, {}, bytes };
+                    }
                     auto prepared = SceneUtil::prepareCompileReadiness(node, contexts);
                     if (!abort)
                         operation->add(prepared.mSet, false);
@@ -2037,6 +2061,11 @@ namespace MWRender
         for (const auto& ref : templateRefs)
             SceneUtil::addTemplateRef(*group, ref.get());
 
+        // The same fully selected, optimized graph feeds either backend. Keeping
+        // this after construction preserves reference ownership, LOD, merging,
+        // exact rays, cache epochs and the custom scenery-coverage handover.
+        if (mGpuScene != nullptr)
+            mGpuScene->capture(*group, GpuProducer::Paged);
         return group;
     }
 

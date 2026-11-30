@@ -20,6 +20,10 @@ on:
       release:
         default: false
         type: boolean
+      vulkan:
+        description: Build the experimental native Vulkan backend alongside OpenGL
+        default: false
+        type: boolean
       diagnostic-fast:
         description: Cache compilation and omit editor, unrelated tools and benchmarks
         default: false
@@ -27,12 +31,14 @@ on:
 
 jobs:
   Windows:
-    name: windows-${{ inputs.image }}
+    name: windows-${{ inputs.image }}${{ inputs.vulkan && '-vulkan' || '' }}
 
     runs-on: windows-${{ inputs.image }}
 
     env:
       archive: FAILEDTODOWNLOAD
+      OPENMW_TEST_VULKAN_ENTRY: vulkan 1.3
+      OPENMW_TEST_SHADER_DIR: ${{ github.workspace }}/files/shaders
       SCCACHE_GHA_ENABLED: ${{ inputs.diagnostic-fast && 'on' || 'off' }}
       SCCACHE_GHA_VERSION: openmw-msvc-${{ inputs.msvc }}-${{ inputs.build-type }}-v1
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
@@ -107,6 +113,11 @@ jobs:
 
     - uses: seanmiddleditch/gha-setup-ninja@master
 
+    - name: Prepare hash-pinned Vulkan Windows dependencies
+      if: ${{ inputs.vulkan }}
+      shell: pwsh
+      run: ./CI/setup_vulkan_windows.ps1 -DepsDirectory "${{ github.workspace }}/deps"
+
     - name: Set up compiler cache
       if: ${{ inputs.diagnostic-fast }}
       id: sccache
@@ -137,6 +148,8 @@ jobs:
         -D BUILD_ESMTOOL=${{ ! inputs.diagnostic-fast }}
         -D BUILD_NIFTEST=${{ ! inputs.diagnostic-fast }}
         -D BUILD_BULLETOBJECTTOOL=${{ ! inputs.diagnostic-fast }}
+        -D OPENMW_USE_VULKAN=${{ inputs.vulkan && 'ON' || 'OFF' }}
+        ${{ inputs.vulkan && '-D OPENMW_USE_SYSTEM_GLSLANG=OFF -D OPENMW_USE_SYSTEM_VULKAN_HEADERS=OFF -D OPENMW_USE_SYSTEM_VMA=OFF -D "Vulkan_LIBRARY=$env:OPENMW_VULKAN_LIBRARY" -D "SDL2_DIR=$env:OPENMW_VULKAN_SDL_DIR"' || '' }}
         -D OPENMW_USE_SYSTEM_SQLITE3=OFF
         -D OPENMW_USE_SYSTEM_YAML_CPP=OFF
         -D OPENMW_LTO_BUILD=ON
@@ -188,6 +201,17 @@ jobs:
         cp plugins/imageformats/qsvg.dll ${{ github.workspace }}/build/imageformats
         mkdir ${{ github.workspace }}/build/iconengines
         cp plugins/iconengines/qsvgicon.dll ${{ github.workspace }}/build/iconengines
+
+    - name: Copy Vulkan runtime and the matching SDL library
+      if: ${{ inputs.vulkan }}
+      shell: pwsh
+      run: |
+        Copy-Item "$env:OPENMW_VULKAN_ROOT/bin/vulkan-1.dll" build/
+        Copy-Item "$env:OPENMW_VULKAN_SDL_ROOT/bin/SDL2.dll" build/
+        New-Item -ItemType Directory -Force build/licenses | Out-Null
+        Copy-Item "$env:OPENMW_VULKAN_ROOT/share/licenses/Vulkan-Loader/VulkanRT-License.txt" build/licenses/
+        Copy-Item "$env:OPENMW_VULKAN_SDL_ROOT/share/licenses/SDL2/SDL2-License.txt" build/licenses/
+        Copy-Item "$env:OPENMW_VULKAN_ROOT/manifest.json" build/vulkan-dependencies.json
 
     - name: Check launcher regressions before the full engine build
       if: ${{ ! inputs.package }}
@@ -262,6 +286,16 @@ jobs:
       if: ${{ ! inputs.package }}
       run: cmake --install ${{ github.workspace }}/build --prefix ${{ github.workspace }}/install
 
+    - name: Include isolated Vulkan test entry point
+      if: ${{ inputs.vulkan && ! inputs.package }}
+      run: |
+        Copy-Item custom/vulkan/Run-Vulkan.cmd install/
+        Copy-Item custom/vulkan/VULKAN-EXPERIMENTAL.txt install/
+        Copy-Item build/vulkan-dependencies.json install/
+        if (-not (Test-Path install/openmw.exe) -or -not (Test-Path install/resources) -or -not (Test-Path install/vulkan-1.dll)) {
+          throw 'Incomplete Vulkan engine distribution'
+        }
+
     - name: Include diagnostic capture instructions
       if: ${{ ! inputs.package && github.ref_name == 'diagnostic-timing-2829ae6d' }}
       run: |
@@ -293,7 +327,7 @@ jobs:
       env:
         GH_TOKEN: ${{ github.token }}
       run: |
-        job_url=$(gh run --repo ${{ github.repository }} view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name | endswith("windows-${{ inputs.msvc }}")) | .url')
+        job_url=$(gh run --repo ${{ github.repository }} view ${{ github.run_id }} --json jobs --jq '.jobs[] | select(.name | endswith("windows-${{ inputs.image }}${{ inputs.vulkan && '-vulkan' || '' }}")) | .url')
         printf "Ref ${{ github.ref }}\nJob ${job_url}\nCommit ${{ github.sha }}\n" > install/CI-ID.txt
         cp install/CI-ID.txt pdb/CI-ID.txt
         if [ '${{ inputs.diagnostic-fast }}' != 'true' ]; then
@@ -303,27 +337,27 @@ jobs:
     - name: Store OpenMW archived pdb files
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ inputs.msvc }}-pdb-${{ github.sha }}
+        name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}pdb-${{ github.sha }}
         path: ${{ github.workspace }}/pdb/*
 
     - name: Store OpenMW build artifacts
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ inputs.msvc }}-${{ github.sha }}
+        name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}${{ github.sha }}
         path: ${{ github.workspace }}/install/*
 
     - name: Store symbol server artifacts
       if: ${{ ! inputs.diagnostic-fast }}
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ inputs.msvc }}-sym-store-${{ github.sha }}
+        name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}sym-store-${{ github.sha }}
         path: ${{ github.workspace }}/SymStore/*
 
     - name: Store log etc. artifacts
       if: ${{ always() }}
       uses: actions/upload-artifact@v6
       with:
-        name: openmw-windows-${{ inputs.msvc }}-logs-and-stuff-${{ github.sha }}
+        name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}logs-and-stuff-${{ github.sha }}
         include-hidden-files: true
         path: |
           ${{ github.workspace }}/build/compile_commands.json
@@ -354,15 +388,30 @@ jobs:
 
     - name: Run components tests
       if: ${{ ! inputs.package }}
-      run: build/components-tests.exe
+      run: build/components-tests.exe --gtest_output=xml:build/components-tests.xml
 
     - name: Run OpenMW tests
       if: ${{ ! inputs.package }}
-      run: build/openmw-tests.exe
+      run: build/openmw-tests.exe --gtest_output=xml:build/openmw-tests.xml
 
     - name: Run OpenMW-CS tests
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}
-      run: build/openmw-cs-tests.exe
+      run: build/openmw-cs-tests.exe --gtest_output=xml:build/openmw-cs-tests.xml
+
+    - name: Record native execution and GPU availability
+      if: ${{ always() && ! inputs.package }}
+      run: python CI/report_windows_native_tests.py --build build ${{ inputs.vulkan && '--vulkan' || '' }}
+
+    - name: Store native test execution evidence
+      if: ${{ always() && ! inputs.package }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}native-tests-${{ github.sha }}
+        if-no-files-found: warn
+        path: |
+          build/*-tests.xml
+          build/native-execution-summary.json
+          build/vulkan-dependencies.json
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}

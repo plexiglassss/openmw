@@ -1,13 +1,15 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_fragment.glsl"
+#include "lib/core/scene.glsl"
 
-uniform sampler2D imageIn;
+osg_Sampler2D(imageIn, @imageInUnit)
 
 #define MAX_POSITIONS 100
-uniform vec3 positions[MAX_POSITIONS];
-uniform int positionCount;
-
-uniform float osg_SimulationTime;
-uniform vec2 offset;
+osg_ParamsBegin(RipplesBlobberParams, 2, 24)
+osg_Param(vec3, positions[MAX_POSITIONS])
+osg_Param(int, positionCount)
+osg_Param(vec2, offset)
+osg_ParamsEnd
 
 #include "lib/water/ripples.glsl"
 
@@ -24,5 +26,5 @@ void main()
         color.rg = mix(vec2(-1.0), color.rg, displace);
     }
 
-    gl_FragColor = color;
+    osg_FragColor = color;
 }

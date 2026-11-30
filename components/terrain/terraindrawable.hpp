@@ -49,6 +49,9 @@ namespace Terrain
         void accept(osg::NodeVisitor& nv) override;
         void cull(osgUtil::CullVisitor* cv);
 
+        /// Bounds the indexed vertices without a per-vertex virtual call.
+        osg::BoundingBox computeBoundingBox() const override;
+
         typedef std::vector<osg::ref_ptr<osg::StateSet>> PassVector;
         void setPasses(const PassVector& passes);
         const PassVector& getPasses() const { return mPasses; }
@@ -58,6 +61,7 @@ namespace Terrain
         void setVertexBuffer(std::shared_ptr<const VertexBuffer> vertices);
 
         void createClusterCullingCallback();
+        const osg::ClusterCullingCallback* getClusterCullingCallback() const { return mClusterCullingCallback; }
 
         void compileGLObjects(osg::RenderInfo& renderInfo) const override;
 

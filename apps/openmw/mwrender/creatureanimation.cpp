@@ -94,6 +94,7 @@ namespace MWRender
             updatePart(mWeapon, MWWorld::InventoryStore::Slot_CarriedRight);
         if (mShowCarriedLeft)
             updatePart(mShield, MWWorld::InventoryStore::Slot_CarriedLeft);
+        refreshGpuInstances();
     }
 
     void CreatureWeaponAnimation::updatePart(PartHolderPtr& scene, int slot)
@@ -198,6 +199,8 @@ namespace MWRender
     void CreatureWeaponAnimation::attachArrow()
     {
         WeaponAnimation::attachArrow(mPtr);
+        if (mAmmunition != nullptr)
+            markAttachedPart(*mAmmunition->getNode());
 
         const MWWorld::InventoryStore& inv = mPtr.getClass().getInventoryStore(mPtr);
         MWWorld::ConstContainerStoreIterator ammo = inv.getSlot(MWWorld::InventoryStore::Slot_Ammunition);
@@ -210,6 +213,7 @@ namespace MWRender
         }
 
         updateQuiver();
+        refreshGpuInstances();
     }
 
     void CreatureWeaponAnimation::releaseArrow(float attackStrength, float attackWindUp)

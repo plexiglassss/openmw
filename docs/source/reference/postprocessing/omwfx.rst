@@ -344,6 +344,9 @@ Exactly one ``technique`` block is required for every shader file. In this we de
 | glsl_extensions  | literal list       | ``,`` separated list of required GLSL extensions  |
 +------------------+--------------------+---------------------------------------------------+
 | hdr              | boolean            | Whether HDR eye adaptation is required.           |
+|                  |                    |                                                   |
+|                  |                    | Under Vulkan the chain also keeps 16-bit float    |
+|                  |                    | colour, so the effect reads values above 1.0.     |
 +------------------+--------------------+---------------------------------------------------+
 | pass_normals     | boolean            | Pass normals from the forward passes.             |
 |                  |                    |                                                   |

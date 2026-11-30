@@ -58,6 +58,8 @@ namespace MWInput
 
         void update(float dt, bool disableControls, bool disableEvents = false) override;
 
+        void setWindow(SDL_Window* window);
+
         void changeInputMode(bool guiMode) override;
 
         void setCursorMode(MWBase::CursorMode mode) override;

@@ -66,6 +66,7 @@ namespace SceneUtil
                 vertexArray->setVertexBufferObject(vbo);
                 to.setVertexArray(vertexArray);
             }
+            mGeometry[i]->setCullCallback(mInnerCull);
         }
     }
 
@@ -86,6 +87,14 @@ namespace SceneUtil
     osg::ref_ptr<osg::Geometry> MorphGeometry::getSourceGeometry() const
     {
         return mSourceGeometry;
+    }
+
+    void MorphGeometry::setInnerCull(osg::DrawableCullCallback* callback)
+    {
+        mInnerCull = callback;
+        for (osg::ref_ptr<osg::Geometry>& geometry : mGeometry)
+            if (geometry != nullptr)
+                geometry->setCullCallback(callback);
     }
 
     void MorphGeometry::accept(osg::NodeVisitor& nv)
@@ -175,19 +184,13 @@ namespace SceneUtil
         }
     }
 
-    void MorphGeometry::cull(osg::NodeVisitor* nv)
+    osg::Geometry& MorphGeometry::morph(unsigned int frame)
     {
-        if (mLastFrameNumber == nv->getTraversalNumber() || !mDirty || mMorphTargets.size() == 0)
-        {
-            osg::Geometry& geom = *getGeometry(mLastFrameNumber);
-            nv->pushOntoNodePath(&geom);
-            nv->apply(geom);
-            nv->popFromNodePath();
-            return;
-        }
+        if (mLastFrameNumber == frame || !mDirty || mMorphTargets.size() == 0)
+            return *getGeometry(mLastFrameNumber);
 
         mDirty = false;
-        mLastFrameNumber = nv->getTraversalNumber();
+        mLastFrameNumber = frame;
         osg::Geometry& geom = *getGeometry(mLastFrameNumber);
 
         const osg::Vec3Array* positionSrc = mMorphTargets[0].getOffsets();
@@ -210,6 +213,12 @@ namespace SceneUtil
 
         geom.osg::Drawable::dirtyGLObjects();
 
+        return geom;
+    }
+
+    void MorphGeometry::cull(osg::NodeVisitor* nv)
+    {
+        osg::Geometry& geom = morph(nv->getTraversalNumber());
         nv->pushOntoNodePath(&geom);
         nv->apply(geom);
         nv->popFromNodePath();

@@ -6,8 +6,10 @@
 #include <DbgHelp.h>
 
 #include <chrono>
+#include <fstream>
 #include <memory>
 #include <thread>
+#include <vector>
 
 #include <SDL_messagebox.h>
 
@@ -316,6 +318,7 @@ namespace Crash
                 failedDumping(ss.str());
                 return;
             }
+            copyArena(utf16Path);
 
             shmLock();
             mShm->mMonitorStatus = CrashSHM::Status::DumpedSuccessfully;
@@ -329,6 +332,26 @@ namespace Crash
         {
             failedDumping("Unknown exception");
         }
+    }
+
+    void CrashMonitor::copyArena(std::filesystem::path path)
+    {
+        shmLock();
+        const char* const address = mShm->mArena.mAddress;
+        const std::uint64_t size = mShm->mArena.mSize;
+        shmUnlock();
+        if (address == nullptr || size == 0)
+            return;
+        std::vector<char> bytes(static_cast<std::size_t>(size));
+        SIZE_T read = 0;
+        if (!ReadProcessMemory(mAppProcessHandle, address, bytes.data(), bytes.size(), &read) || read != bytes.size())
+        {
+            Log(Debug::Error) << "CrashMonitor: could not read the crash capture";
+            return;
+        }
+        path.replace_extension(".omwcap");
+        std::ofstream(path, std::ios::binary).write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        Log(Debug::Info) << "Crash capture: " << path;
     }
 
     void CrashMonitor::showFreezeMessageBox()

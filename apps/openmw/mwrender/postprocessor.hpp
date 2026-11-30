@@ -2,6 +2,7 @@
 #define OPENMW_MWRENDER_POSTPROCESSOR_H
 
 #include <array>
+#include <cstdint>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -143,6 +144,8 @@ namespace MWRender
 
         bool getSupportsNormalsRT() const { return mNormalsSupported; }
 
+        bool getNormals() const { return mNormals; }
+
         template <class T>
         void setUniform(std::shared_ptr<Fx::Technique> technique, const std::string& name, const T& value)
         {
@@ -178,6 +181,13 @@ namespace MWRender
         void setExteriorFlag(bool exterior) { mExteriorFlag = exterior; }
 
         void setUnderwaterFlag(bool underwater) { mUnderwater = underwater; }
+
+        bool getExteriorFlag() const { return mExteriorFlag; }
+
+        bool getUnderwaterFlag() const { return mUnderwater; }
+
+        /// Counts rebuilds of the technique list.
+        std::uint64_t getGeneration() const { return mGeneration; }
 
         void toggleMode();
 
@@ -245,6 +255,7 @@ namespace MWRender
         const VFS::Manager* mVFS;
 
         size_t mDirtyFrameId = 0;
+        std::uint64_t mGeneration = 0;
         size_t mLastFrameNumber = 0;
         double mLastSimulationTime = 0.0;
 

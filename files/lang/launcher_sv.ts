@@ -187,6 +187,14 @@
         <translation>Egen:</translation>
     </message>
     <message>
+        <source>Renderer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Device</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Standard:</source>
         <translation>Standard:</translation>
     </message>
@@ -404,6 +412,26 @@ de ordinarie fonterna i Morrowind. Bocka denna ruta om du ändå föredrar ordin
 </context>
 <context>
     <name>Launcher::GraphicsPage</name>
+    <message>
+        <source>Requested: %1.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Requested: %1. Last renderer: %2.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Previous renderer startup failed.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Renderer unavailable.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Automatic</source>
+        <translation type="unfinished">Automatisk</translation>
+    </message>
     <message>
         <source>Error receiving number of screens</source>
         <translation>Det gick inte att ta emot antalet skärmar</translation>
@@ -1048,6 +1076,10 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
         <translation>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Få förtrollade vapen utan Magisk-flagga att förbigå normal vapenmotståndskraft, såsom i Morrowind.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</translation>
     </message>
     <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Scales interior ambient and fill light; 1.0 keeps them.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source> cells</source>
         <translation> celler</translation>
     </message>
@@ -1192,6 +1224,34 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
         <translation>Använd automatiskt normalkartor på terräng</translation>
     </message>
     <message>
+        <source>Interior Fill</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Lights fade by the inverse square within their radius.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Physical Light Falloff</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Diffuse brightness bends lighting without normal maps.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Surface Relief</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Vulkan only. Bends stretched vertex normals toward their faces.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Face Normal Correction</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Auto Use Terrain Specular Maps</source>
         <translation>Använd automatiskt spekularitetskartor på terräng</translation>
     </message>
@@ -1202,6 +1262,10 @@ Loggar och inställningar som ändras genom startaren och inne i spelet kommer s
     <message>
         <source>Bump/Reflect Map Local Lighting</source>
         <translation>Bump/Reflektionskartor lokalt ljus</translation>
+    </message>
+    <message>
+        <source>Screen</source>
+        <translation type="obsolete">Skärm</translation>
     </message>
     <message>
         <source>Weather Particle Occlusion</source>

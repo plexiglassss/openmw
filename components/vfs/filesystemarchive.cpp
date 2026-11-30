@@ -87,6 +87,11 @@ namespace VFS
         return std::filesystem::last_write_time(mPath);
     }
 
+    const std::filesystem::path& FileSystemArchiveFile::getSourcePath() const
+    {
+        return mPath;
+    }
+
     std::string FileSystemArchiveFile::getStem() const
     {
         return Files::pathToUnicodeString(mPath.stem());

@@ -106,6 +106,7 @@ Video Settings
    A value of 0 disables anti-aliasing.
    Other values are supported according to the capabilities of your graphics hardware.
    Higher values do a better job of smoothing out the image but have a greater impact on frame rate.
+   OpenGL and Vulkan use a sample count supported by the device. Changes require a restart.
 
 .. omw-setting::
    :title: vsync mode
@@ -172,3 +173,46 @@ Video Settings
    .. warning::
 
       This setting is only supported on Windows platform. The setting will not be displayed in the in-game menu if not available.
+
+
+.. omw-setting::
+   :title: renderer
+   :type: string
+   :range: opengl, vulkan 1.4, vulkan 1.3, vulkan 1.2
+   :default: vulkan 1.4
+   :location: :bdg-success:`Launcher > Display` :bdg-info:`In Game > Options > Video`
+
+   Select the renderer for the next start. The game and launcher list only usable implemented entries.
+   The order is Vulkan 1.4, Vulkan 1.3, Vulkan 1.2, OpenGL. Vulkan 1.2 appears in the lists when it is
+   requested, running, or standing in for a refused Vulkan 1.3.
+   A suitable Vulkan device is required; surface support is checked when the game opens its window.
+   Unavailable entries fall back through the implemented entries to OpenGL without changing this saved request.
+   A build without Vulkan starts OpenGL for every entry and lists only OpenGL.
+   Opening the settings page or probing devices also leaves the request unchanged.
+
+   The game shows its actual renderer and fallback reason. The launcher shows the last startup result.
+   The in-game list switches renderers without a restart. The command-line option ``--renderer`` overrides
+   the request for one session. Case does not matter; an unknown value logs a warning and reads as ``opengl``.
+
+   ``renderer.status`` beside the log records startup and the first presented frame. If a previous Vulkan
+   start did not reach that frame, the next launch of the same build skips that entry and records the reason.
+   Blocked entries remain blocked after a successful fallback, preventing repeated crash attempts. A different
+   build, or removing the file, retries every entry. A different requested entry can start if it is supported
+   and not blocked. A clean device rejection does not count as a crash.
+
+
+.. omw-setting::
+   :title: vulkan device
+   :type: int32
+   :range: ≥ -1
+   :default: -1
+
+   This setting selects the physical device the Vulkan renderer runs on,
+   as an index into the list the Vulkan loader reports.
+   The default of -1 picks the first device that meets the renderer entry's
+   requirements. It prefers a discrete GPU over an integrated one.
+   An index that names no device, or a device the entry cannot run on,
+   logs a warning and falls back to that automatic choice.
+   The setting has no effect under the ``opengl`` renderer.
+   The UI shows Automatic and suitable devices when more than one device supports the selected entry.
+   Probing does not change a saved index. The in-game list switches devices without a restart.

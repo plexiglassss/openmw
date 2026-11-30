@@ -53,6 +53,7 @@ The ranges included with each setting are the physically possible ranges, not re
 
         Camera <camera>
         Cells <cells>
+        Diagnostics <diagnostics>
         Fog <fog>
         Game <game>
         General <general>
@@ -74,5 +75,7 @@ The ranges included with each setting are the physically possible ranges, not re
         Stereo View <stereoview>
         Terrain <terrain>
         Video <video>
+        Weather <weather>
         Water <water>
         Windows <windows>
+        Settings migrations <migrations>

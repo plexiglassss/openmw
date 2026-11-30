@@ -81,6 +81,7 @@ namespace SceneUtil
             if (it == bone->mChildren.end())
             {
                 bone = bone->mChildren.emplace_back(std::make_unique<Bone>()).get();
+                bone->mIndex = mBoneCount++;
                 mNeedToUpdateBoneMatrices = true;
             }
             else

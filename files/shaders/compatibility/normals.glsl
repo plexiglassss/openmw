@@ -1,4 +1,4 @@
-varying mat3 normalToViewMatrix;
+osg_Varying(mat3, normalToViewMatrix)
 
 mat3 generateTangentSpace(vec4 tangent, vec3 normal)
 {

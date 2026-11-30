@@ -1,10 +1,12 @@
 #include <components/debug/debugging.hpp>
+#include <components/diagnostics/identity.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/fallback/validate.hpp>
 #include <components/files/configurationmanager.hpp>
 #include <components/misc/osgpluginchecker.hpp>
 #include <components/misc/rng.hpp>
 #include <components/platform/platform.hpp>
+#include <components/settings/values.hpp>
 #include <components/version/version.hpp>
 #include <iostream>
 #include <string_view>
@@ -160,6 +162,60 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
     engine.setActivationDistanceOverride(variables["activate-dist"].as<int>());
     engine.enableFontExport(variables["export-fonts"].as<bool>());
     engine.setRandomSeed(variables["random-seed"].as<unsigned int>());
+
+    // diagnostics
+    OMW::RendererRequest rendererRequest;
+    rendererRequest.mEntry = Settings::rendererForBuild(Settings::video().mRenderer);
+    const std::string renderer = variables["renderer"].as<std::string>();
+    if (!renderer.empty())
+    {
+        try
+        {
+            rendererRequest.mEntry = Settings::parseRendererEntry(renderer);
+            Diagnostics::runtime().mCommandLineSettings.emplace_back(
+                "Video/renderer", Settings::rendererEntryName(rendererRequest.mEntry));
+        }
+        catch (const std::exception&)
+        {
+            Log(Debug::Warning) << "Unknown renderer entry: " << renderer;
+        }
+    }
+    rendererRequest.mHeadless = variables["headless"].as<bool>();
+    const std::string validation = variables["vulkan-validation"].as<std::string>();
+    if (const auto modes = Settings::parseValidationModes(validation))
+        rendererRequest.mValidation = *modes;
+    else
+        Log(Debug::Warning) << "Unknown Vulkan validation mode in: " << validation;
+    rendererRequest.mProfile = variables["vulkan-profile"].as<Files::MaybeQuotedPath>();
+    rendererRequest.mFullDiagnostics = variables["full-diagnostics"].as<bool>();
+    if (rendererRequest.mHeadless)
+    {
+        Diagnostics::runtime().mHeadless = true;
+        if (rendererRequest.mEntry == Settings::RendererEntry::OpenGL)
+            Log(Debug::Warning) << "Headless needs a Vulkan entry";
+    }
+    engine.setRendererRequest(rendererRequest);
+
+    OMW::CaptureRequest capture;
+    capture.mDirectory = variables["capture-dir"].as<Files::MaybeQuotedPath>();
+    capture.mNote = variables["capture-note"].as<std::string>();
+    capture.mSnapshotFrame = variables["snapshot-at-frame"].as<unsigned>();
+    capture.mTraceFrame = variables["trace-at-frame"].as<unsigned>();
+    capture.mTraceSeconds = variables["trace-seconds"].as<double>();
+    capture.mTraceDeltas = variables["trace-deltas"].as<bool>();
+    capture.mSnapshot = capture.mSnapshotFrame > 0;
+    capture.mTrace = capture.mTraceSeconds > 0 || capture.mTraceFrame > 0;
+    if (capture.mTrace && capture.mTraceSeconds <= 0)
+        capture.mTraceSeconds = Settings::diagnostics().mTraceSeconds;
+    capture.mDeveloperQuality = variables["capture-quality"].as<std::string>() == "dev";
+    capture.mGuiImage = variables["capture-gui"].as<bool>();
+    capture.mExitAfterCapture = variables["exit-after-capture"].as<bool>();
+    capture.mDumpDirectory = variables["dump-frames"].as<Files::MaybeQuotedPath>();
+    capture.mDumpRate = variables["dump-frames-rate"].as<double>();
+    capture.mDumpSeconds = variables["dump-frames-seconds"].as<double>();
+    capture.mDumpQuality = variables["dump-frames-quality"].as<int>();
+    capture.mDumpGui = variables["dump-frames-gui"].as<bool>();
+    engine.setCaptureRequest(capture);
 
     return true;
 }

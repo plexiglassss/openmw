@@ -1,13 +1,16 @@
-#version 120
+#version @glslVersion
+#include "lib/core/profile_vertex.glsl"
 
-uniform vec2 scaling = vec2(1.0, 1.0);
+osg_ParamsBegin(FullscreenTriVertexParams, 2, 23)
+osg_ParamInit(vec2, scaling, (vec2(1.0, 1.0)))
+osg_ParamsEnd
 
-varying vec2 uv;
+osg_Varying(vec2, uv)
 
 #include "lib/core/vertex.h.glsl"
 
 void main()
 {
-    gl_Position = vec4(gl_Vertex.xy, 0.0, 1.0);
+    gl_Position = vec4(osg_Vertex.xy, 0.0, 1.0);
     uv = (gl_Position.xy * 0.5 + 0.5) * scaling;
 }

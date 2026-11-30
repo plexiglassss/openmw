@@ -478,7 +478,11 @@ namespace Debug
                 ret = innerApplication(argc, argv);
             }
             else
+            {
+                // Harnesses turn the catcher off and keep the capture.
+                crashCaptureInstall();
                 ret = innerApplication(argc, argv);
+            }
         }
         catch (const std::exception& e)
         {

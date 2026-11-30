@@ -1,0 +1,40 @@
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 32) uniform sampler2DArray worldShadowDepth;
+layout(set = 3, binding = 18, rg32f) uniform writeonly image2DArray worldBounds;
+
+layout(push_constant) uniform BoundsParams
+{
+    uint layer;
+};
+
+shared vec2 ranges[64];
+
+void main()
+{
+    ivec2 size = textureSize(worldShadowDepth, 0).xy;
+    ivec2 first = ivec2(gl_WorkGroupID.xy) * 16 + ivec2(gl_LocalInvocationID.xy) * 2;
+    vec2 range = vec2(1.0, 0.0);
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 2; ++x)
+        {
+            float stored = texelFetch(worldShadowDepth, ivec3(min(first + ivec2(x, y), size - 1), layer), 0).r;
+            if (isnan(stored) || isinf(stored))
+                range = vec2(-uintBitsToFloat(0x7f800000u), uintBitsToFloat(0x7f800000u));
+            else
+                range = vec2(min(range.x, stored), max(range.y, stored));
+        }
+    uint lane = gl_LocalInvocationIndex;
+    ranges[lane] = range;
+    barrier();
+    for (uint stride = 32u; stride > 0u; stride >>= 1u)
+    {
+        if (lane < stride)
+            ranges[lane] = vec2(min(ranges[lane].x, ranges[lane + stride].x),
+                max(ranges[lane].y, ranges[lane + stride].y));
+        barrier();
+    }
+    if (lane == 0u)
+        imageStore(worldBounds, ivec3(gl_WorkGroupID.xy, layer), vec4(ranges[0], 0.0, 0.0));
+}

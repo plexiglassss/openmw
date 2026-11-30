@@ -23,6 +23,7 @@
 #include <components/esm3/loadench.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadlevlist.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadmgef.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/esm3/loadstat.hpp>
@@ -995,6 +996,10 @@ namespace MWWorld
 
             ptr.getCellRef().setCount(0);
 
+            if (ptr.isInCell() && ptr.getType() == ESM::Light::sRecordId
+                && ptr.getCellRef().getRefNum().hasContentFile())
+                mRendering->pagingEnableObject(ESM::REC_LIGH, ptr, true);
+
             if (ptr.isInCell()
                 && mWorldScene->getActiveCells().find(ptr.getCell()) != mWorldScene->getActiveCells().end()
                 && ptr.getRefData().isEnabled())
@@ -1620,9 +1625,12 @@ namespace MWWorld
 
         mPhysics->debugDraw();
 
+        // This frame's paging changes land before cell and view updates.
+
         mWorldScene->update(duration);
 
         mRendering->update(duration, paused);
+
 
         updateSoundListener();
 
@@ -1800,6 +1808,24 @@ namespace MWWorld
         return res.mHit;
     }
 
+    void World::asyncCastRenderingRay(MWBase::World::RenderingRayCallback callback, const osg::Vec3f& from,
+        const osg::Vec3f& to, bool ignorePlayer, bool ignoreActors, bool ignoreTerrain,
+        std::span<const MWWorld::Ptr> ignoreList)
+    {
+        mRendering->asyncCastRenderingRay(
+            [callback = std::move(callback)](MWRender::RenderingManager::RayResult rayRes) mutable {
+                MWPhysics::RayCastingResult result;
+                result.mHit = rayRes.mHit;
+                result.mHitPos = rayRes.mHitPointWorld;
+                result.mHitNormal = rayRes.mHitNormalWorld;
+                result.mHitObject = rayRes.mHitObject;
+                if (result.mHitObject.isEmpty() && rayRes.mHitRefnum.isSet())
+                    result.mHitObject = MWBase::Environment::get().getWorldModel()->getPtr(rayRes.mHitRefnum);
+                callback(result);
+            },
+            from, to, ignorePlayer, ignoreActors, ignoreTerrain, ignoreList);
+    }
+
     bool World::isCellExterior() const
     {
         const CellStore* currentCell = mWorldScene->getCurrentCell();
@@ -1849,6 +1875,11 @@ namespace MWWorld
     const MWWorld::Weather* World::getCurrentWeather() const
     {
         return mWeatherManager->getWeather();
+    }
+
+    const Weather* World::getRegionWeather(ESM::RefId region) const
+    {
+        return mWeatherManager->getRegionWeather(region);
     }
 
     int World::getNextWeatherScriptId() const
@@ -2221,6 +2252,14 @@ namespace MWWorld
     bool World::isOnGround(const MWWorld::Ptr& ptr) const
     {
         return mPhysics->isOnGround(ptr);
+    }
+
+    osg::Vec4f World::groundPlane(const MWWorld::Ptr& ptr) const
+    {
+        const MWPhysics::Actor* actor = mPhysics->getActor(ptr);
+        if (actor == nullptr || !actor->getOnGround() || !actor->getCollisionMode() || actor->isWalkingOnWater())
+            return {};
+        return actor->groundPlane();
     }
 
     void World::togglePOV(bool force)

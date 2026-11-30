@@ -1,7 +1,13 @@
 #include "skyutil.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
+#include <functional>
+#include <limits>
+#include <stdexcept>
+#include <typeinfo>
+#include <utility>
 
 #include <osg/AlphaFunc>
 #include <osg/BlendFunc>
@@ -15,9 +21,12 @@
 
 #include <osgUtil/CullVisitor>
 
+#include <osgParticle/BoxPlacer>
+#include <osgParticle/ModularProgram>
 #include <osgParticle/Particle>
 
 #include <components/misc/rng.hpp>
+#include <components/nifosg/particle.hpp>
 #include <components/stereo/multiview.hpp>
 #include <components/stereo/stereomanager.hpp>
 
@@ -25,8 +34,13 @@
 #include <components/resource/scenemanager.hpp>
 
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/particlesimulation.hpp>
+#include <components/sceneutil/particlesystem.hpp>
 #include <components/sceneutil/texmat.hpp>
 #include <components/sceneutil/texturetype.hpp>
+#include <components/sceneutil/visitor.hpp>
+#include <components/settings/values.hpp>
+#include <components/settings/weather.hpp>
 
 #include <components/fallback/fallback.hpp>
 
@@ -35,6 +49,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwworld/weather.hpp"
 
+#include "gpuscene.hpp"
 #include "renderbin.hpp"
 #include "vismask.hpp"
 
@@ -49,6 +64,8 @@ namespace
         Sun,
         Sunflash_Query,
         Sunglare,
+        Floor,
+        Bolt,
     };
 
     osg::ref_ptr<osg::Geometry> createTexturedQuad(int numUvSets = 1, float scale = 1.f)
@@ -208,12 +225,17 @@ namespace MWRender
         void setDefaults(osg::StateSet* stateset) override
         {
             stateset->addUniform(new osg::Uniform("opacity", mColor.a()));
+            stateset->addUniform(new osg::Uniform("diffuseColor", hue()));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor*) override
         {
             stateset->getUniform("opacity")->set(mColor.a());
+            stateset->getUniform("diffuseColor")->set(hue());
         }
+
+    private:
+        osg::Vec4f hue() const { return osg::Vec4f(mColor.r(), mColor.g(), mColor.b(), 1.f); }
     };
 
     OcclusionCallback::OcclusionCallback(
@@ -221,6 +243,14 @@ namespace MWRender
         : mOcclusionQueryVisiblePixels(std::move(oqnVisible))
         , mOcclusionQueryTotalPixels(std::move(oqnTotal))
     {
+    }
+
+    osg::StateSet* OcclusionCallback::getStateSet(osgUtil::CullVisitor* visitor)
+    {
+        auto& state = mStateSets[visitor];
+        if (!state)
+            state = new osg::StateSet;
+        return state;
     }
 
     float OcclusionCallback::getVisibleRatio(osg::Camera* camera)
@@ -231,6 +261,9 @@ namespace MWRender
         float visibleRatio = 0.f;
         if (total > 0)
             visibleRatio = static_cast<float>(visible) / static_cast<float>(total);
+        // No GL query runs there; the scene measured the depth.
+        if (mScene != nullptr)
+            visibleRatio = mScene->sunVisibility();
 
         float dt = MWBase::Environment::get().getFrameDuration();
 
@@ -248,8 +281,24 @@ namespace MWRender
         return visibleRatio;
     }
 
-    /// SunFlashCallback handles fading/scaling of a node depending on occlusion query result. Must be attached as a
-    /// cull callback.
+    /// The flash's opacity, written by its cull callback.
+    class SunFlashUpdater : public SceneUtil::StateSetUpdater
+    {
+    public:
+        float mOpacity = 1.f;
+
+        void setDefaults(osg::StateSet* stateset) override
+        {
+            stateset->addUniform(new osg::Uniform("opacity", mOpacity));
+        }
+
+        void apply(osg::StateSet* stateset, osg::NodeVisitor*) override
+        {
+            stateset->getUniform("opacity")->set(mOpacity);
+        }
+    };
+
+    /// Fades the flash by the visible share of the sun.
     class SunFlashCallback : public OcclusionCallback,
                              public SceneUtil::NodeCallback<SunFlashCallback, osg::Node*, osgUtil::CullVisitor*>
     {
@@ -257,65 +306,27 @@ namespace MWRender
         SunFlashCallback(
             osg::ref_ptr<osg::OcclusionQueryNode> oqnVisible, osg::ref_ptr<osg::OcclusionQueryNode> oqnTotal)
             : OcclusionCallback(std::move(oqnVisible), std::move(oqnTotal))
+            , mUpdater(new SunFlashUpdater)
             , mGlareView(1.f)
         {
         }
 
         void operator()(osg::Node* node, osgUtil::CullVisitor* cv)
         {
-            float visibleRatio = getVisibleRatio(cv->getCurrentCamera());
-
-            osg::ref_ptr<osg::StateSet> stateset;
-
+            const float visibleRatio = getVisibleRatio(cv->getCurrentCamera());
+            // Leaves dim the flash by the share they cover.
+            mUpdater->mOpacity = visibleRatio * mGlareView;
+            // Opacity alone: the flash keeps the sky's transform.
             if (visibleRatio > 0.f)
-            {
-                const float fadeThreshold = 0.1f;
-                if (visibleRatio < fadeThreshold)
-                {
-                    float fade = 1.f - (fadeThreshold - visibleRatio) / fadeThreshold;
-                    stateset = new osg::StateSet;
-                    stateset->addUniform(new osg::Uniform("opacity", fade * mGlareView),
-                        osg::StateAttribute::ON | osg::StateAttribute::OVERRIDE);
-                }
-                else if (visibleRatio < 1.f)
-                {
-                    const float threshold = 0.6f;
-                    visibleRatio = visibleRatio * (1.f - threshold) + threshold;
-                }
-            }
-
-            float scale = visibleRatio;
-
-            if (scale == 0.f)
-            {
-                // no traverse
-                return;
-            }
-            else if (scale == 1.f)
                 traverse(node, cv);
-            else
-            {
-                osg::Matrix modelView = *cv->getModelViewMatrix();
-
-                modelView.preMultScale(osg::Vec3f(scale, scale, scale));
-
-                if (stateset)
-                    cv->pushStateSet(stateset);
-
-                cv->pushModelViewMatrix(new osg::RefMatrix(modelView), osg::Transform::RELATIVE_RF);
-
-                traverse(node, cv);
-
-                cv->popModelViewMatrix();
-
-                if (stateset)
-                    cv->popStateSet();
-            }
         }
 
         void setGlareView(float value) { mGlareView = value; }
 
+        SunFlashUpdater* updater() const { return mUpdater.get(); }
+
     private:
+        osg::ref_ptr<SunFlashUpdater> mUpdater;
         float mGlareView;
     };
 
@@ -363,10 +374,13 @@ namespace MWRender
             }
             else
             {
-                osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
-
-                stateset->addUniform(
-                    new osg::Uniform("diffuseColor", osg::Vec4f(mColor.x(), mColor.y(), mColor.z(), fade)));
+                osg::StateSet* stateset = getStateSet(cv);
+                osg::Uniform* diffuse = stateset->getUniform("diffuseColor");
+                const osg::Vec4f color(mColor.x() * mHue.x(), mColor.y() * mHue.y(), mColor.z() * mHue.z(), fade);
+                if (diffuse)
+                    diffuse->set(color);
+                else
+                    stateset->addUniform(new osg::Uniform("diffuseColor", color));
 
                 cv->pushStateSet(stateset);
                 traverse(node, cv);
@@ -377,6 +391,8 @@ namespace MWRender
         void setTimeOfDayFade(float val) { mTimeOfDayFade = val; }
 
         void setGlareView(float glareView) { mGlareView = glareView; }
+
+        void setHue(const osg::Vec3f& hue) { mHue = hue; }
 
     private:
         float getAngleToSunInRadians(const osg::Matrix& viewMatrix) const
@@ -397,6 +413,7 @@ namespace MWRender
         float mTimeOfDayFade;
         float mGlareView;
         osg::Vec4f mColor;
+        osg::Vec3f mHue{ 1.f, 1.f, 1.f };
         float mSunGlareFaderMax;
         float mSunGlareFaderAngleMax;
     };
@@ -421,7 +438,7 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("moonBlend", osg::Vec4f{}));
             stateset->addUniform(new osg::Uniform("atmosphereFade", osg::Vec4f{}));
             stateset->addUniform(new osg::Uniform("diffuseMap", 0));
-            stateset->addUniform(new osg::Uniform("maskMap", 1));
+            stateset->addUniform(new osg::Uniform("maskMap", sSkyMaskMapUnit));
             stateset->setAttributeAndModes(
                 new osg::BlendFunc(osg::BlendFunc::ONE, osg::BlendFunc::ONE_MINUS_SRC_ALPHA), osg::StateAttribute::ON);
         }
@@ -747,6 +764,13 @@ namespace MWRender
         mGeom->getOrCreateStateSet()->setTextureAttribute(
             0, new SceneUtil::TextureType("diffuseMap"), osg::StateAttribute::ON);
         mGeom->getOrCreateStateSet()->addUniform(new osg::Uniform("pass", static_cast<int>(Pass::Sun)));
+        mGeom->getOrCreateStateSet()->addUniform(new osg::Uniform("diffuseColor", osg::Vec4f(1.f, 1.f, 1.f, 1.f)));
+
+        // sky.frag's query keeps texels over 0.8 alpha.
+        const osg::Image& texels = *sunTex->getImage();
+        for (unsigned cell = 0; cell < 256; ++cell)
+            if (texels.getColor(osg::Vec2f((cell % 16 + 0.5f) / 16.f, (cell / 16 + 0.5f) / 16.f)).a() > 0.8f)
+                mMask[cell / 32] |= 1u << (cell % 32);
 
         osg::ref_ptr<osg::Group> queryNode = new osg::Group;
         // Need to render after the world geometry so we can correctly test for occlusions
@@ -779,9 +803,24 @@ namespace MWRender
 
     void Sun::setColor(const osg::Vec4f& color)
     {
-        mUpdater->mColor.r() = color.r();
-        mUpdater->mColor.g() = color.g();
-        mUpdater->mColor.b() = color.b();
+        if (!mGpuSceneEnabled || Settings::effectiveWeather().mClassic)
+        {
+            mUpdater->mColor.r() = color.r();
+            mUpdater->mColor.g() = color.g();
+            mUpdater->mColor.b() = color.b();
+            if (mSunGlareCallback)
+                mSunGlareCallback->setHue(osg::Vec3f(1.f, 1.f, 1.f));
+            return;
+        }
+        // Hue only: the brightest channel becomes one.
+        const float peak = std::max({ color.r(), color.g(), color.b() });
+        const osg::Vec3f hue
+            = peak > 0.f ? osg::Vec3f(color.r(), color.g(), color.b()) / peak : osg::Vec3f(1.f, 1.f, 1.f);
+        mUpdater->mColor.r() = hue.x();
+        mUpdater->mColor.g() = hue.y();
+        mUpdater->mColor.b() = hue.z();
+        if (mSunGlareCallback)
+            mSunGlareCallback->setHue(hue);
     }
 
     void Sun::adjustTransparency(const float ratio)
@@ -813,6 +852,27 @@ namespace MWRender
     {
         mSunGlareNode->setNodeMask(enabled ? ~0u : 0);
         mSunFlashNode->setNodeMask(enabled ? ~0u : 0);
+    }
+
+    void Sun::setGpuScene(const GpuScene* scene)
+    {
+        mGpuSceneEnabled = scene != nullptr;
+        mSunFlashCallback->setGpuScene(scene);
+        mSunGlareCallback->setGpuScene(scene);
+    }
+
+    std::optional<SunDisc> Sun::disc() const
+    {
+        if (mTransform->getNodeMask() == 0 || mSunGlareNode->getNodeMask() == 0)
+            return std::nullopt;
+        const osg::Quat& attitude = mTransform->getAttitude();
+        const float size = static_cast<float>(mTransform->getScale().x());
+        SunDisc disc;
+        disc.mCentre = mTransform->getPosition();
+        disc.mRight = attitude * osg::Vec3f(size, 0.f, 0.f);
+        disc.mUp = attitude * osg::Vec3f(0.f, size, 0.f);
+        disc.mMask = mMask;
+        return disc;
     }
 
     osg::ref_ptr<osg::OcclusionQueryNode> Sun::createOcclusionQueryNode(osg::Group* parent, bool queryVisible)
@@ -896,12 +956,14 @@ namespace MWRender
 
         mSunFlashCallback = new SunFlashCallback(mOcclusionQueryVisiblePixels, mOcclusionQueryTotalPixels);
         mSunFlashNode->addCullCallback(mSunFlashCallback);
+        mSunFlashNode->addUpdateCallback(mSunFlashCallback->updater());
     }
 
     void Sun::destroySunFlash()
     {
         if (mSunFlashNode)
         {
+            mSunFlashNode->removeUpdateCallback(mSunFlashCallback->updater());
             mSunFlashNode->removeCullCallback(mSunFlashCallback);
             mSunFlashCallback = nullptr;
         }
@@ -1072,6 +1134,372 @@ namespace MWRender
         }
     }
 
+    WrapAroundOperator::WrapAroundOperator(osg::Camera* camera, const osg::Vec3f& range)
+        : mCamera(camera)
+        , mRange(range)
+    {
+        mPreviousCameraPosition = cameraPosition();
+    }
+
+    WrapAroundOperator::WrapAroundOperator(const WrapAroundOperator& copy, const osg::CopyOp& copyop)
+        : osgParticle::Operator(copy, copyop)
+        , mCamera(copy.mCamera)
+        , mPreviousCameraPosition(copy.mPreviousCameraPosition)
+        , mRange(copy.mRange)
+        , mToWorld(copy.mToWorld)
+        , mToLocal(copy.mToLocal)
+        , mDetached(copy.mDetached)
+    {
+    }
+
+    osg::Vec3f WrapAroundOperator::cameraPosition() const
+    {
+        osg::ref_ptr<osg::Camera> camera;
+        if (mCamera.lock(camera))
+            return camera->getInverseViewMatrix().getTrans();
+        return mPreviousCameraPosition;
+    }
+
+    void WrapAroundOperator::setTail(const osg::Matrixd* world)
+    {
+        mDetached = world != nullptr;
+        if (world != nullptr)
+        {
+            mToWorld = *world;
+            mToLocal.makeIdentity();
+            mToLocal.invert(mToWorld);
+        }
+    }
+
+    void WrapAroundOperator::operateParticles(osgParticle::ParticleSystem* particles, double)
+    {
+        const osg::Vec3f position = mDetached ? mPreviousCameraPosition : cameraPosition();
+        const osg::Vec3f difference = position - mPreviousCameraPosition;
+        if (!mDetached)
+        {
+            mToWorld.makeIdentity();
+            mToLocal.makeIdentity();
+            const auto matrices = particles->getWorldMatrices();
+            if (!matrices.empty())
+            {
+                mToWorld = matrices.front();
+                mToLocal.invert(mToWorld);
+            }
+        }
+        const auto* system = dynamic_cast<const SceneUtil::ParticleSystem*>(particles);
+        const auto simulation = system != nullptr ? system->getSimulation() : nullptr;
+        if (simulation != nullptr)
+        {
+            std::array<SceneUtil::ParticleStep, 2> packet;
+            auto& step = packet.front();
+            step.mAction = SceneUtil::ParticleAction::Wrap;
+            step.mTransform = mToWorld;
+            step.mBoxMin.set(mRange.x(), mRange.y(), mRange.z(), 0.f);
+            step.mBoxMax.set(difference.x(), difference.y(), difference.z(), 0.f);
+            packet.back().mTransform = mToLocal;
+            simulation->addPacket(packet);
+        }
+        else
+        {
+            const osg::Vec3f half = mRange / 2.f;
+            for (int i = 0; i < particles->numParticles(); ++i)
+            {
+                auto* particle = particles->getParticle(i);
+                osg::Vec3f point = mToWorld.preMult(particle->getPosition()) - difference;
+                for (unsigned int axis = 0; axis < 3; ++axis)
+                {
+                    if (point[axis] < -half[axis])
+                        point[axis] = half[axis] + fmod(point[axis] - half[axis], mRange[axis]);
+                    else if (point[axis] > half[axis])
+                        point[axis] = fmod(point[axis] + half[axis], mRange[axis]) - half[axis];
+                }
+                particle->setPosition(mToLocal.preMult(point));
+            }
+        }
+        mPreviousCameraPosition = position;
+    }
+
+    WeatherAlphaOperator::WeatherAlphaOperator(std::shared_ptr<const float> alpha, bool rain)
+        : mAlpha(std::move(alpha))
+        , mRain(rain)
+    {
+    }
+
+    WeatherAlphaOperator::WeatherAlphaOperator(const WeatherAlphaOperator& copy, const osg::CopyOp& copyop)
+        : osgParticle::Operator(copy, copyop)
+        , mAlpha(copy.mAlpha)
+        , mFrozenAlpha(copy.mFrozenAlpha)
+        , mRain(copy.mRain)
+        , mDetached(copy.mDetached)
+    {
+    }
+
+    float WeatherAlphaOperator::alpha() const
+    {
+        return mDetached ? mFrozenAlpha : mRain ? *mAlpha * 0.6f : *mAlpha;
+    }
+
+    void WeatherAlphaOperator::setTail(bool detached)
+    {
+        if (detached && !mDetached)
+            mFrozenAlpha = alpha();
+        mDetached = detached;
+    }
+
+    void WeatherAlphaOperator::operate(osgParticle::Particle* particle, double)
+    {
+        const float value = alpha();
+        particle->setAlphaRange(osgParticle::rangef(value, value));
+    }
+
+    void WeatherAlphaOperator::operateParticles(osgParticle::ParticleSystem* particles, double dt)
+    {
+        if (!isEnabled())
+            return;
+        const auto* system = dynamic_cast<const SceneUtil::ParticleSystem*>(particles);
+        const auto simulation = system != nullptr ? system->getSimulation() : nullptr;
+        if (simulation == nullptr)
+        {
+            osgParticle::Operator::operateParticles(particles, dt);
+            return;
+        }
+        SceneUtil::ParticleStep step;
+        step.mAction = SceneUtil::ParticleAction::WeatherAlpha;
+        step.mBoxMin.x() = alpha();
+        simulation->addStep(step);
+    }
+
+    RainEmitter::RainEmitter(const RainEmitter& copy, const osg::CopyOp& copyop)
+        : osgParticle::ModularEmitter(copy, copyop)
+    {
+    }
+
+    bool RainEmitter::supportsGpu() const
+    {
+        if (getCounter() == nullptr || typeid(*getCounter()) != typeid(RainCounter) || getPlacer() == nullptr
+            || typeid(*getPlacer()) != typeid(osgParticle::BoxPlacer) || getShooter() == nullptr
+            || typeid(*getShooter()) != typeid(RainShooter) || getNumParticlesToCreateMovementCompensationRatio() != 0.f
+            || !getUseDefaultTemplate())
+            return false;
+        const auto& counter = *static_cast<const RainCounter*>(getCounter());
+        const double rate = counter.getNumberOfParticlesPerSecondToCreate();
+        return counter.getMinimumNumberOfParticlesToCreate() == 0 && std::isfinite(rate) && rate >= 0.0
+            && rate <= std::numeric_limits<int>::max();
+    }
+
+    void RainEmitter::traverse(osg::NodeVisitor& visitor)
+    {
+        const osg::FrameStamp* stamp = visitor.getFrameStamp();
+        auto* system = dynamic_cast<SceneUtil::ParticleSystem*>(getParticleSystem());
+        const bool resets = _resetTime > 0.0 && _currentTime >= _resetTime;
+        if (visitor.getVisitorType() == osg::NodeVisitor::CULL_VISITOR && stamp != nullptr && system != nullptr
+            && _frameNumber < stamp->getFrameNumber() && _t0 != -1.0 && !resets && _enabled
+            && _currentTime >= _startTime && (_endless || _currentTime < _startTime + _lifeTime) && !system->isFrozen()
+            && (!system->getFreezeOnCull() || stamp->getFrameNumber() - system->getLastFrameNumber() <= 2))
+        {
+            std::shared_ptr<SceneUtil::ParticleSimulation> simulation;
+            std::function<void()> handoff;
+            {
+                SceneUtil::ParticleSystem::ScopedReadLock lock(*system->getReadWriteMutex());
+                simulation = system->getSimulation();
+                if (simulation != nullptr)
+                {
+                    bool fits = supportsGpu();
+                    if (fits)
+                    {
+                        const double rate
+                            = static_cast<const RainCounter*>(getCounter())->getNumberOfParticlesPerSecondToCreate();
+                        const double maximum = rate == 0.0 ? 0.0 : std::ceil(rate * 0.2) + 1.0;
+                        fits = maximum <= simulation->getCapacity()
+                            && simulation->canSpawn(static_cast<std::uint64_t>(maximum));
+                    }
+                    if (!fits)
+                        handoff = simulation->mHandoff;
+                    if (!fits && !handoff)
+                        throw std::runtime_error("Rain handoff is unavailable");
+                }
+            }
+            if (handoff)
+                handoff();
+        }
+        osgParticle::ModularEmitter::traverse(visitor);
+    }
+
+    void RainEmitter::emitParticles(double dt)
+    {
+        auto* system = dynamic_cast<SceneUtil::ParticleSystem*>(getParticleSystem());
+        const auto simulation = system != nullptr ? system->getSimulation() : nullptr;
+        if (simulation == nullptr)
+        {
+            osgParticle::ModularEmitter::emitParticles(dt);
+            return;
+        }
+        if (!supportsGpu())
+            throw std::runtime_error("Rain emitter requires CPU handoff");
+        osg::Matrix worldToSystem;
+        const auto matrices = system->getWorldMatrices();
+        if (!matrices.empty())
+            worldToSystem.invert(matrices.front());
+        std::array<SceneUtil::ParticleStep, 2> packet;
+        auto& step = packet.front();
+        step.mAction = SceneUtil::ParticleAction::SpawnRain;
+        const bool relative = getReferenceFrame() == RELATIVE_RF;
+        if (relative)
+        {
+            step.mTransform = getLocalToWorldMatrix() * worldToSystem;
+            packet.back().mTransform = getPreviousLocalToWorldMatrix() * worldToSystem;
+        }
+        else
+            step.mTransform = worldToSystem;
+        const auto& model = system->getDefaultParticleTemplate();
+        double duration = model.getLifeTime();
+        if (!getEndless() && getLifeTime() < duration)
+            duration = getLifeTime();
+        const auto estimate = getCounter()->getEstimatedMaxNumOfParticles(duration);
+        setEstimatedMaxNumOfParticles(static_cast<unsigned int>(std::ceil(static_cast<float>(estimate) * 1.1f)));
+        simulation->reserveSteps(packet.size());
+        const int count = getCounter()->numParticlesToCreate(dt);
+        if (count <= 0)
+            return;
+        if (!simulation->canSpawn(static_cast<std::uint64_t>(count)))
+            throw std::runtime_error("Rain reservation is exhausted");
+        step.mCount = static_cast<std::uint32_t>(count);
+        step.mSeed = static_cast<std::uint32_t>(Misc::Rng::rollDice(std::numeric_limits<int>::max()));
+        const auto& box = *static_cast<const osgParticle::BoxPlacer*>(getPlacer());
+        const auto& center = box.getCenter();
+        step.mBoxMin.set(center.x() + box.getXRange().minimum, center.y() + box.getYRange().minimum,
+            center.z() + box.getZRange().minimum, relative ? 1.f : 0.f);
+        step.mBoxMax.set(center.x() + box.getXRange().maximum, center.y() + box.getYRange().maximum,
+            center.z() + box.getZRange().maximum, 0.f);
+        osgParticle::Particle initial = model;
+        getShooter()->shoot(&initial);
+        step.mTemplate = SceneUtil::packParticle(initial);
+        simulation->addPacket(packet, step.mCount);
+    }
+
+    void prepareWeatherFlakes(osg::Node& effect)
+    {
+        // Unsorted, a big system's update spans workgroups.
+        SceneUtil::FindByClassVisitor systems("ParticleSystem");
+        effect.accept(systems);
+        for (osg::Node* node : systems.mFoundNodes)
+            if (auto* particles = dynamic_cast<osgParticle::ParticleSystem*>(node))
+                particles->setSortMode(osgParticle::ParticleSystem::NO_SORT);
+    }
+
+    void scaleWeatherParticles(osg::Node& effect, float scale)
+    {
+        // Rate, quota and initial particles scale together.
+        SceneUtil::FindByClassVisitor emitters("Emitter");
+        effect.accept(emitters);
+        for (osg::Node* node : emitters.mFoundNodes)
+            if (auto* emitter = dynamic_cast<NifOsg::Emitter*>(node))
+                emitter->scaleRate(scale);
+        SceneUtil::FindByClassVisitor systems("ParticleSystem");
+        effect.accept(systems);
+        for (osg::Node* node : systems.mFoundNodes)
+            if (auto* particles = dynamic_cast<NifOsg::ParticleSystem*>(node))
+                particles->scaleQuota(scale);
+    }
+
+    bool wrapsWeather(
+        const osgParticle::ParticleSystem& particles, int weatherScriptId, bool rain, bool modern)
+    {
+        if (rain || weatherScriptId == MWWorld::sSnowWeather)
+            return true;
+        // Wrapped mist sprites would fill the camera's box.
+        constexpr float mistSize = 300.f;
+        return modern && weatherScriptId == MWWorld::sBlizzardWeather
+            && particles.getDefaultParticleTemplate().getSizeRange().maximum < mistSize;
+    }
+
+    bool supportsWeather(const osgParticle::ParticleProcessor& processor)
+    {
+        if (typeid(processor) == typeid(RainEmitter))
+            return static_cast<const RainEmitter&>(processor).supportsGpu();
+        if (typeid(processor) != typeid(osgParticle::ModularProgram))
+            return false;
+        const auto& program = static_cast<const osgParticle::ModularProgram&>(processor);
+        for (int i = 0; i < program.numOperators(); ++i)
+        {
+            const auto& type = typeid(*program.getOperator(i));
+            if (type != typeid(WrapAroundOperator) && type != typeid(WeatherAlphaOperator))
+                return false;
+        }
+        return true;
+    }
+
+    void setWeatherTail(osg::Node& node, const osg::Matrixd* world,
+        std::vector<std::pair<osg::ref_ptr<osgParticle::Operator>, osg::ref_ptr<osgParticle::Operator>>>& saved)
+    {
+        auto* program = dynamic_cast<osgParticle::ModularProgram*>(&node);
+        if (program == nullptr)
+            return;
+        if (world == nullptr)
+        {
+            if (saved.empty())
+                return;
+            const int count = program->numOperators();
+            for (int i = 0; i < count; ++i)
+            {
+                osg::ref_ptr<osgParticle::Operator> op = program->getOperator(0);
+                for (const auto& [original, installed] : saved)
+                    if (op == installed)
+                    {
+                        op = original;
+                        break;
+                    }
+                program->removeOperator(0);
+                program->addOperator(op);
+            }
+            saved.clear();
+            return;
+        }
+        if (!saved.empty())
+            return;
+        bool weather = false;
+        for (int i = 0; i < program->numOperators(); ++i)
+        {
+            const auto& type = typeid(*program->getOperator(i));
+            weather = weather || type == typeid(WrapAroundOperator) || type == typeid(WeatherAlphaOperator);
+        }
+        if (!weather)
+            return;
+        std::vector<osg::ref_ptr<osgParticle::Operator>> replacements;
+        std::vector<std::pair<osg::ref_ptr<osgParticle::Operator>, osg::ref_ptr<osgParticle::Operator>>> copies;
+        replacements.reserve(program->numOperators());
+        copies.reserve(program->numOperators());
+        for (int i = 0; i < program->numOperators(); ++i)
+        {
+            auto* original = program->getOperator(i);
+            osg::ref_ptr<osgParticle::Operator> installed = original;
+            if (typeid(*original) == typeid(WrapAroundOperator))
+            {
+                osg::ref_ptr<WrapAroundOperator> copy
+                    = new WrapAroundOperator(*static_cast<WrapAroundOperator*>(original), osg::CopyOp::SHALLOW_COPY);
+                copy->setTail(world);
+                installed = copy;
+            }
+            else if (typeid(*original) == typeid(WeatherAlphaOperator))
+            {
+                osg::ref_ptr<WeatherAlphaOperator> copy = new WeatherAlphaOperator(
+                    *static_cast<WeatherAlphaOperator*>(original), osg::CopyOp::SHALLOW_COPY);
+                copy->setTail(true);
+                installed = copy;
+            }
+            if (installed != original)
+                copies.emplace_back(original, installed);
+            replacements.push_back(std::move(installed));
+        }
+        if (copies.empty())
+            return;
+        saved.swap(copies);
+        while (program->numOperators() != 0)
+            program->removeOperator(program->numOperators() - 1);
+        for (const auto& op : replacements)
+            program->addOperator(op);
+    }
+
     int RainCounter::numParticlesToCreate(double dt) const
     {
         // limit dt to avoid large particle emissions if there are jumps in the simulation time
@@ -1091,14 +1519,11 @@ namespace MWRender
         particle->setAngle(osg::Vec3f(-mAngle, 0.f, 0.f));
     }
 
-    void RainShooter::setVelocity(const osg::Vec3f& velocity)
+    void RainShooter::setVelocity(float speed, float wind)
     {
-        mVelocity = velocity;
-    }
-
-    void RainShooter::setAngle(float angle)
-    {
-        mAngle = angle;
+        const float slope = wind / 50.f;
+        mVelocity.set(0.f, -speed * slope, -speed);
+        mAngle = std::atan(slope);
     }
 
     osg::Object* RainShooter::cloneType() const
@@ -1159,5 +1584,44 @@ namespace MWRender
         }
 
         geometry.setColorArray(colors, osg::Array::BIND_PER_VERTEX);
+    }
+
+    osg::ref_ptr<osg::Node> createSkyFloor()
+    {
+        osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
+        // The vertex shader takes these as clip positions.
+        osg::ref_ptr<osg::Vec3Array> corners = new osg::Vec3Array;
+        corners->push_back(osg::Vec3f(-1.f, -1.f, 0.f));
+        corners->push_back(osg::Vec3f(3.f, -1.f, 0.f));
+        corners->push_back(osg::Vec3f(-1.f, 3.f, 0.f));
+        geometry->setVertexArray(corners);
+        geometry->addPrimitiveSet(new osg::DrawArrays(osg::PrimitiveSet::TRIANGLES, 0, 3));
+        // Bounds around the eye pass every cull.
+        geometry->setInitialBound(osg::BoundingBox(-64.f, -64.f, -64.f, 64.f, 64.f, 64.f));
+
+        osg::StateSet* stateset = geometry->getOrCreateStateSet();
+        stateset->addUniform(new osg::Uniform("pass", static_cast<int>(Pass::Floor)));
+        // Its own bin draws it under every sky layer.
+        stateset->setRenderBinDetails(RenderBin_Sky - 1, "RenderBin");
+        stateset->setNestRenderBins(false);
+        return geometry;
+    }
+
+    osg::ref_ptr<osg::Group> createSkyBolt()
+    {
+        osg::ref_ptr<osg::Group> group = new osg::Group;
+        // Drawn dark until a strike, which builds its pipelines.
+        osg::ref_ptr<osg::Geometry> dark = createTexturedQuad();
+        dark->setColorArray(new osg::Vec4ubArray(4), osg::Array::BIND_PER_VERTEX);
+        group->addChild(dark);
+        osg::StateSet* stateset = group->getOrCreateStateSet();
+        stateset->addUniform(new osg::Uniform("pass", static_cast<int>(Pass::Bolt)));
+        // After the land, before the water: both hide it.
+        stateset->setRenderBinDetails(RenderBin_OpaqueResolve - 1, "RenderBin");
+        stateset->setNestRenderBins(false);
+        // The channel's light adds to whatever lies behind it.
+        stateset->setAttributeAndModes(new osg::BlendFunc(osg::BlendFunc::ONE, osg::BlendFunc::ONE));
+        stateset->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
+        return group;
     }
 }

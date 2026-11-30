@@ -14,9 +14,13 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <mutex>
+#include <string>
 
 namespace
 {
+    constexpr int sDiffuseMapUnit = 0;
+    constexpr int sBlendMapUnit = 1;
+
     class BlendmapTexMat
     {
     public:
@@ -169,8 +173,8 @@ namespace
         osg::ref_ptr<osg::Uniform> mColorMode;
 
         UniformCollection()
-            : mDiffuseMap(new osg::Uniform("diffuseMap", 0))
-            , mBlendMap(new osg::Uniform("blendMap", 1))
+            : mDiffuseMap(new osg::Uniform("diffuseMap", sDiffuseMapUnit))
+            , mBlendMap(new osg::Uniform("blendMap", sBlendMapUnit))
             , mNormalMap(new osg::Uniform("normalMap", 2))
             , mColorMode(new osg::Uniform("colorMode", 2))
         {
@@ -180,10 +184,20 @@ namespace
 
 namespace Terrain
 {
+    DetailFade compositeDetailFade(float compositeLevel, int cellSize, float lodFactor)
+    {
+        // Quadtree picks size s from s * cellSize * lodFactor.
+        const float end = compositeLevel * static_cast<float>(cellSize) * lodFactor;
+        if (!(end > 0.f))
+            return {};
+        return { end / 2.f, end };
+    }
+
     std::vector<osg::ref_ptr<osg::StateSet>> createPasses(Resource::SceneManager* sceneManager,
         const std::vector<TextureLayer>& layers, const std::vector<osg::ref_ptr<osg::Texture2D>>& blendmaps,
-        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain)
+        int blendmapScale, float layerTileSize, bool isComposite, bool esm4terrain, const DetailFade& fade)
     {
+        const bool detailFade = fade.mEnd > fade.mStart;
         auto& shaderManager = sceneManager->getShaderManager();
         std::vector<osg::ref_ptr<osg::StateSet>> passes;
 
@@ -229,8 +243,10 @@ namespace Terrain
             }
             if (isComposite)
             {
-                stateset->setAttributeAndModes(
-                    shaderManager.getProgram("terrain_composite", { { "blendMap", !blendmaps.empty() ? "1" : "0" } }));
+                stateset->setAttributeAndModes(shaderManager.getProgram("terrain_composite",
+                    { { "blendMap", !blendmaps.empty() ? "1" : "0" },
+                        { "diffuseMapUnit", std::to_string(sDiffuseMapUnit) },
+                        { "blendMapUnit", std::to_string(sBlendMapUnit) } }));
             }
             else
             {
@@ -262,11 +278,18 @@ namespace Terrain
                 defineMap["normalMap"] = (it->mNormalMap) ? "1" : "0";
                 defineMap["blendMap"] = (!blendmaps.empty()) ? "1" : "0";
                 defineMap["specularMap"] = it->mSpecular ? "1" : "0";
+                // Lighting maps need per-pixel lighting.
+                if (it->mNormalMap || it->mSpecular)
+                    defineMap["forcePPL"] = "1";
                 defineMap["parallax"] = parallax ? "1" : "0";
                 defineMap["reconstructNormalZ"] = reconstructNormalZ ? "1" : "0";
+                defineMap["detailFade"] = detailFade ? "1" : "0";
+                defineMap["detailFadeStart"] = std::to_string(fade.mStart);
+                defineMap["detailFadeEnd"] = std::to_string(fade.mEnd);
                 Stereo::shaderStereoDefines(defineMap);
 
-                stateset->setAttributeAndModes(shaderManager.getProgram("terrain", defineMap));
+                stateset->setAttributeAndModes(shaderManager.getProgram("terrain", defineMap, nullptr, {},
+                    Shader::ProgramCapability::Instanced | Shader::ProgramCapability::ArrayMaterial));
                 stateset->addUniform(UniformCollection::value().mColorMode);
             }
 

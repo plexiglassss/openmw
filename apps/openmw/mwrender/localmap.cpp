@@ -177,6 +177,7 @@ namespace MWRender
         MapSegment& segment = mInterior ? mInteriorSegments[std::make_pair(segmentX, segmentY)]
                                         : mExteriorSegments[std::make_pair(segmentX, segmentY)];
         segment.mMapTexture = static_cast<osg::Texture2D*>(mLocalMapRTTs.back()->getColorTexture(nullptr));
+        segment.mRender = MapSegment::RenderRequest{ left, top, upVector, zmin, zmax };
     }
 
     void LocalMap::requestMap(const MWWorld::CellStore* cell)
@@ -261,6 +262,31 @@ namespace MWRender
         }
     }
 
+    void LocalMap::refreshRenderer()
+    {
+        for (const auto& rtt : mLocalMapRTTs)
+            mRoot->removeChild(rtt);
+        mLocalMapRTTs.clear();
+
+        SegmentMap& segments = mInterior ? mInteriorSegments : mExteriorSegments;
+        for (auto& [position, segment] : segments)
+        {
+            if (!segment.mRender)
+                continue;
+            const MapSegment::RenderRequest request = *segment.mRender;
+            setupRenderToTexture(position.first, position.second, request.mLeft, request.mTop, request.mUp,
+                request.mZMin, request.mZMax);
+        }
+
+        SegmentMap& inactive = mInterior ? mExteriorSegments : mInteriorSegments;
+        for (auto& item : inactive)
+        {
+            MapSegment& segment = item.second;
+            segment.mLastRenderNeighbourFlags = 0;
+            segment.mMapTexture = nullptr;
+        }
+    }
+
     void LocalMap::requestExteriorMap(const MWWorld::CellStore* cell, MapSegment& segment)
     {
         mInterior = false;
@@ -300,7 +326,7 @@ namespace MWRender
     void LocalMap::requestInteriorMap(const MWWorld::CellStore* cell)
     {
         osg::ComputeBoundsVisitor computeBoundsVisitor;
-        computeBoundsVisitor.setTraversalMask(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static);
+        computeBoundsVisitor.setTraversalMask(Mask_Scene | Mask_Terrain | Mask_Object | Mask_Static | Mask_GpuProxy);
         mSceneRoot->accept(computeBoundsVisitor);
 
         osg::BoundingBox bounds = computeBoundsVisitor.getBoundingBox();

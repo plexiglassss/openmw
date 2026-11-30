@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-set_directory_properties(PROPERTIES EXCLUDE_FROM_ALL on)
+set_directory_properties(PROPERTIES EXCLUDE_FROM_ALL on SYSTEM on)
 set(CMAKE_CXX_CLANG_TIDY "")
+
+include(FetchContent)
 
 if(NOT OPENMW_USE_SYSTEM_BULLET)
 
@@ -31,7 +33,6 @@ if(NOT OPENMW_USE_SYSTEM_BULLET)
         set(USE_MSVC_RUNTIME_LIBRARY_DLL ON CACHE BOOL "" FORCE)
     endif()
 
-    include(FetchContent)
     FetchContent_Declare(bullet
         URL https://github.com/bulletphysics/bullet3/archive/refs/tags/3.25.tar.gz
         URL_HASH SHA512=7086e5fcf69635801bb311261173cb8d173b712ca1bd78be03df48fad884674e85512861190e45a1a62d5627aaad65cde08c175c44a3be9afa410d3dfd5358d4
@@ -61,7 +62,6 @@ if(NOT OPENMW_USE_SYSTEM_MYGUI)
         set(BUILD_SHARED_LIBS ON CACHE BOOL "" FORCE)
     endif()
 
-    include(FetchContent)
     FetchContent_Declare(mygui
         URL https://github.com/MyGUI/mygui/archive/refs/tags/MyGUI3.4.3.zip
         URL_HASH SHA512=c804ef665e786076582367f171082cd2181fdbd214300ddcca4a4245c5a0f45e62e72778ee2d96ec46b393e22477dd729f9bb3006e6eecbf536674e34a057721
@@ -127,11 +127,12 @@ if(NOT OPENMW_USE_SYSTEM_OSG)
     endif()
 
     # OSGoS branch 3.6
-    include(FetchContent)
+    # Its block-compressed image sizes count four times the data.
     FetchContent_Declare(osg
         URL https://github.com/OpenMW/osg/archive/9b384d5439977784e5cd250ff8ff7966928ddd27.zip
         URL_HASH SHA512=3d3db3b735658bfe743b82aa2fc1892bc5eb6a7da324ee55f7d0f980472fdcc76c80c4afd2e3361e84e933d088baf12a14c9d48fb21708f42f4d11ba2a82a171
         SOURCE_DIR fetched/osg
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/osg-image-size.cmake
     )
     FetchContent_MakeAvailable(osg)
 
@@ -158,17 +159,16 @@ if(NOT OPENMW_USE_SYSTEM_RECASTNAVIGATION)
     set(RECASTNAVIGATION_TESTS OFF CACHE BOOL "")
     set(RECASTNAVIGATION_EXAMPLES OFF CACHE BOOL "")
 
-    include(FetchContent)
     FetchContent_Declare(recastnavigation
         URL https://github.com/OpenMW/recastnavigation/archive/03259f3287ff8330f0d66fcd98d022edddffaa97.zip
         URL_HASH SHA512=63db2ac90904764d7f1466d3c95994ec51d777cddd870b70f8ef674c09ed166b3d16ffc4ac1d18d0eab865fda4bf51b6ea17049025b66a338d3cadd0f48dc712
         SOURCE_DIR fetched/recastnavigation
+        PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_SOURCE_DIR}/recast-finite.cmake
     )
     FetchContent_MakeAvailable(recastnavigation)
 endif()
 
 if (NOT OPENMW_USE_SYSTEM_SQLITE3)
-    include(FetchContent)
     FetchContent_Declare(sqlite3
         URL https://www.sqlite.org/2023/sqlite-amalgamation-3410100.zip
         URL_HASH SHA512=7de291709e88fffc693cf24ac675950cfc35c1bf7631cfea95167105720a05cf37fb943c57c5c985db2eeaa57b31894b3c0df98a7bd2939b5746fc5a24b5ae87
@@ -185,6 +185,26 @@ if (NOT OPENMW_USE_SYSTEM_SQLITE3)
     add_library(SQLite3::SQLite3 ALIAS sqlite3)
 endif()
 
+if (OPENMW_USE_VULKAN)
+    if (OPENMW_USE_SYSTEM_VMA)
+        find_package(VulkanMemoryAllocator 3.4.0 CONFIG REQUIRED)
+        add_library(vma INTERFACE)
+        target_link_libraries(vma INTERFACE GPUOpen::VulkanMemoryAllocator)
+    else()
+        # Offline builds can override the standard FetchContent source.
+        FetchContent_Declare(vma
+            URL https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator/archive/refs/tags/v3.4.0.zip
+            URL_HASH SHA512=f32821ee0fe7e56743dbea9b16716d686ea12b25cc7eebe1f43eb1d6faee910ff4f76fca8b1a9d1ab84b4ba281df10be91ac085c0ba2caae593ff55476dcdb16
+            SOURCE_DIR fetched/vma
+            SOURCE_SUBDIR include
+        )
+        FetchContent_MakeAvailable(vma)
+
+        add_library(vma INTERFACE)
+        target_include_directories(vma SYSTEM INTERFACE ${vma_SOURCE_DIR}/include)
+    endif()
+endif()
+
 add_subdirectory(smhasher)
 
 if (BUILD_BENCHMARKS AND NOT OPENMW_USE_SYSTEM_BENCHMARK)
@@ -194,7 +214,6 @@ if (BUILD_BENCHMARKS AND NOT OPENMW_USE_SYSTEM_BENCHMARK)
     set(BENCHMARK_ENABLE_GTEST_TESTS OFF)
     set(BENCHMARK_ENABLE_WERROR OFF)
 
-    include(FetchContent)
     FetchContent_Declare(benchmark
         URL https://github.com/google/benchmark/archive/refs/tags/v1.8.3.zip
         URL_HASH SHA512=d73587ad9c49338749e1d117a6f8c7ff9c603a91a2ffa91a7355c7df7dea82710b9a810d34ddfef20973ecdc77092ec10fb2b4e4cc8d2e7810cbed79617b3828
@@ -210,7 +229,6 @@ if (NOT OPENMW_USE_SYSTEM_YAML_CPP)
         set(YAML_BUILD_SHARED_LIBS ON)
     endif()
 
-    include(FetchContent)
     # One commit after the 0.8.0 tag for CMake 4.x compatibility
     FetchContent_Declare(yaml-cpp
         URL https://github.com/jbeder/yaml-cpp/archive/c2680200486572baf8221ba052ef50b58ecd816e.zip
@@ -281,7 +299,6 @@ endif()
 
 if ((BUILD_COMPONENTS_TESTS OR BUILD_OPENCS_TESTS OR BUILD_OPENMW_TESTS) AND NOT OPENMW_USE_SYSTEM_GOOGLETEST)
 
-    include(FetchContent)
     FetchContent_Declare(googletest
         URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.zip
         URL_HASH SHA512=2712d6f6e7f38eb0c8d5ebba957588c70aff68ea433c7aa0b31bde8cacfbe47de908a6e5a99a021969da568f5075daa2c45fca602bbf56711d146d333b76562b

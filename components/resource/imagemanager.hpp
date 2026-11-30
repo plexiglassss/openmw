@@ -26,7 +26,8 @@ namespace Resource
     class ImageManager : public ResourceManager<osg::ref_ptr<osg::Image>>
     {
     public:
-        explicit ImageManager(const VFS::Manager* vfs, double expiryDelay);
+        /// Header images keep size and format, never pixels.
+        explicit ImageManager(const VFS::Manager* vfs, double expiryDelay, bool headersOnly = false);
         ~ImageManager();
 
         /// Create or retrieve an Image
@@ -54,11 +55,16 @@ namespace Resource
             std::array<CompanionEntry, 128> mEntries;
         };
         std::array<CompanionBucket, 16> mCompanions;
+        bool mHeadersOnly;
 
         ImageManager(const ImageManager&);
         void operator=(const ImageManager&);
     };
 
+    /// Bytes an image holds, sized by blocks when compressed.
+    std::size_t imageBytes(const osg::Image& image);
+    /// Bytes in one mip level, including partial compressed blocks.
+    std::size_t imageLevelBytes(const osg::Image& image, unsigned int level);
 }
 
 #endif
