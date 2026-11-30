@@ -5849,9 +5849,9 @@
       },
       "ported": {
         "mode": "100755",
-        "blob": "40d428f159e2c717aaf6726c8e60e1f46ed246a4"
+        "blob": "b75626ddc92582536ef5d16f366c64be850c4dd8"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     }
   },
   "changes": {
@@ -6132,7 +6132,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "108c60a80973b73b11d6fa34f98169a4ce93cb5e"
+        "blob": "91ab40745910a35d44f5df5bbc297e551f5069b6"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6140,7 +6140,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "d05c0e82993bdc8a0f99064c4fb503c1a466169f"
+        "blob": "fb07e9fc591642ba80ba300deacbcf60c65dcad7"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6175,7 +6175,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "1929771e2435e268178d2b912daebb8b551de9f5"
+        "blob": "36a536ebb00a2fe4cc967aa359da5a5420d1e38f"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6195,6 +6195,14 @@
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
+    "CI/vulkan/scripts/vulkan_host_content.lua": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "4520fd585b8dc7ebdcd90ef175a1e2af0549833d"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
     "CI/vulkan/scripts/vulkan_host_menu.lua": {
       "upstream": null,
       "ported": {
@@ -6207,7 +6215,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "53b4f5dceae45a6e10bd890ed64b7024d7b0145e"
+        "blob": "c7d8471266edcdfee5c51e2e61c21c50d5cdcd66"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -9177,7 +9185,15 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "8240cea89ba1e5b7dbbb8ea3c80d8949d0ce46b1"
+        "blob": "b72e0f17ed05890d4a0400529a96bfc6cd5e1a51"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
+    },
+    "apps/openmw/mwrender/clockwork/scene/modelreaders.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "b9d4d4638439073e70326ae574baad5148655101"
       },
       "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
     },
@@ -10739,7 +10755,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b8ab7a0bc07198acd689b182c1dd777319f73aaa"
+        "blob": "6dff42d185a20bdb10edd4e29a4311ac3fc2b0b3"
       },
       "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
     },
@@ -17703,7 +17719,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "3b032b9b56382a2d65f2b84b9d9aabcf471aae94"
+        "blob": "ef242c3d1b3411081238247c1fe8f2b1e9c4d6ad"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -17711,7 +17727,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "351d2e4897ed6b7261bebe1d94d190a4d2b944b9"
+        "blob": "bcb711dd8be2299b2b2bd8263a32c91bc0663aad"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -17727,7 +17743,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "6f2a2b9b9f3b5995d0c5e9af23cfb518c088e87d"
+        "blob": "6241fa509f26b4d0b480da63d55f836f63092d2a"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -17735,7 +17751,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "4400dad41d76120f4a112ab00bf8c5ed77e69165"
+        "blob": "249f36c3559f189b549d92ac9aa6b29958282dfb"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -20269,9 +20285,9 @@
       "upstream": null,
       "ported": {
         "mode": "100755",
-        "blob": "40d428f159e2c717aaf6726c8e60e1f46ed246a4"
+        "blob": "b75626ddc92582536ef5d16f366c64be850c4dd8"
       },
-      "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API."
+      "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Select the actual OpenGL GLSL 120 entry in the shared shader fixture; retain every original location-profile link and GPU-skinning case."
     }
   },
   "intentional_retirements": {

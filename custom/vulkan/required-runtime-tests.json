@@ -29,6 +29,7 @@
     "RigGeometryTest.GpuRigDropsCopies",
     "MWRenderGpuSceneVk.stages_compressed_gui_pixels_exactly",
     "MWRenderGpuSceneVk.samples_every_gui_texture_format",
-    "MWRenderGpuSceneVk.reattaches_particle_tail_once"
+    "MWRenderGpuSceneVk.reattaches_particle_tail_once",
+    "MaterialModelReaderTest.DiscoveryDoesNotParseDummyResources"
   ]
 }

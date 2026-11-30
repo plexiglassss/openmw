@@ -1,5 +1,6 @@
 #include <apps/components_tests/shader/shadertemplates.hpp>
 #include <apps/openmw/mwrender/clockwork/scene/materialcatalog.hpp>
+#include <apps/openmw/mwrender/clockwork/scene/modelreaders.hpp>
 
 #include <components/bsa/bsafile.hpp>
 #include <components/resource/bgsmfilemanager.hpp>
@@ -44,6 +45,46 @@
 namespace
 {
     using namespace MWRender::Clockwork;
+
+    TEST(MaterialModelReaderTest, DiscoveryDoesNotParseDummyResources)
+    {
+        struct Reader final : osgDB::ReaderWriter
+        {
+            mutable unsigned mReads = 0;
+            mutable unsigned mFeatureProbes = 0;
+            ReadResult readNode(const std::string&, const Options*) const override
+            {
+                ++mReads;
+                return ReadResult::ERROR_IN_READING_FILE;
+            }
+            ReadResult readNode(std::istream&, const Options*) const override
+            {
+                ++mReads;
+                return ReadResult::ERROR_IN_READING_FILE;
+            }
+            Features supportedFeatures() const override
+            {
+                ++mFeatureProbes;
+                return FEATURE_READ_NODE;
+            }
+        };
+        osgDB::Registry::ReaderWriterList registered;
+        EXPECT_TRUE(materialModelCandidate("nif", registered));
+        EXPECT_FALSE(materialModelCandidate("dae", registered));
+        osg::ref_ptr<Reader> reader = new Reader;
+        registered.push_back(reader);
+        for (const std::string extension : { "osg", "osgt", "osgb", "osgx", "osg2", "dae" })
+        {
+            EXPECT_FALSE(materialModelCandidate(extension, registered));
+            reader->supportsExtension(extension, "test model format");
+            EXPECT_TRUE(materialModelCandidate(extension, registered));
+        }
+        reader->supportsExtension("jpg", "non-model format");
+        EXPECT_FALSE(materialModelCandidate("jpg", registered));
+        EXPECT_FALSE(materialModelCandidate("unknown", registered));
+        EXPECT_EQ(reader->mReads, 0u);
+        EXPECT_EQ(reader->mFeatureProbes, 0u);
+    }
 
     MaterialStamps stampsOf(const VFS::Manager& vfs)
     {

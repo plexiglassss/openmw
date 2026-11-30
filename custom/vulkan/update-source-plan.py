@@ -49,6 +49,8 @@ def purpose(path):
         return "Extend counted interfaces for pending terrain and native preparation, execute the new routing, and retain all existing traversal, invalidation, cancellation and publication assertions."
     if path == "custom/performance-tests/test-loading-progress.py":
         return "Represent injected frame submission and frozen native loading in the production-body fixture while retaining all admission, widget-write, input, OpenGL service and compile-budget assertions."
+    if path == "scripts/test_location_rendering_shaders.py":
+        return "Select the actual OpenGL GLSL 120 entry in the shared shader fixture; retain every original location-profile link and GPU-skinning case."
     if path == "custom/performance-tests/verify-loading-quality.py":
         return "Bind the authorized renderer hook adaptation to exact source bytes while retaining Reporter, OpenGL service, progress, admission and save preservation checks."
     if path.endswith("CMakeLists.txt") or path.startswith(("cmake/", "extern/")):

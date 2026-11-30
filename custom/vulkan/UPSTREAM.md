@@ -49,6 +49,19 @@ regressions. Passing source checks or compilation alone is not a gameplay or
 modlist compatibility result. Exact execution logs and any skipped GPU tests
 must accompany an acceptance decision.
 
+The host-game gate runs OpenMW's pinned open example game with the preserved
+Lua host: controlled horizontal movement, screenshots, a saved state, movement
+away from that state, reload and position restoration, then clean shutdown.
+It requires native Vulkan capture metadata and active core/synchronization
+validation. The isolated fixture supplies missing texture aliases from that
+same game's artwork and omits unavailable commercial weather-particle meshes.
+It is not a Morrowind modlist playthrough or a hardware performance comparison.
+
+The material preparation catalogue discovers registered known model formats
+without feeding invalid empty resources to their parsers. Real model loading
+still goes through SceneManager. Its cache identity version changes with this
+discovery representation, and a regression test forbids dummy parse calls.
+
 The 21 November user configuration includes an external post-processing chain
 (`ssao_hq`, underwater effects, clouds, godrays, wetworld, bloomlinear, hdr,
 war_adjustments, SSR, sunshafts, water and detd_rainbows). The external effect

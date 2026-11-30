@@ -15,6 +15,7 @@
 #include "../device/renderer.hpp"
 #include "../frame/preparation.hpp"
 #include "materialcatalog.hpp"
+#include "modelreaders.hpp"
 
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadarmo.hpp>
@@ -82,42 +83,14 @@ namespace MWRender
         using Request = Shader::ShaderManager::SpirvRequest;
         using Program = std::shared_ptr<const Shader::SpirvProgram>;
 
-        struct ModelReader
+        std::map<std::string, bool> modelReaders(const VFS::Manager& vfs)
         {
-            bool mNode = false;
-            bool mStream = false;
-        };
-
-        std::map<std::string, ModelReader> modelReaders(const VFS::Manager& vfs)
-        {
-            std::map<std::string, ModelReader> result;
+            std::map<std::string, bool> result;
             for (const auto& path : vfs.getRecursiveDirectoryIterator())
                 result.try_emplace(std::string(Misc::getFileExtension(path.value())));
-            // The scene manager's model types; probing others loads foreign plugins.
-            constexpr std::string_view meshTypes[] = { "osg", "osgt", "osgb", "osgx", "osg2", "dae" };
-            for (auto& [extension, kind] : result)
-            {
-                if (extension == "nif")
-                    kind = { true, true };
-                else if (std::find(std::begin(meshTypes), std::end(meshTypes), extension) != std::end(meshTypes))
-                {
-                    const auto& list = osgDB::Registry::instance()->getReaderWriterList();
-                    const auto found = std::find_if(
-                        list.begin(), list.end(), [&](const osg::ref_ptr<osgDB::ReaderWriter>& candidate) {
-                            return candidate->acceptsExtension(extension);
-                        });
-                    if (found == list.end())
-                        continue;
-                    osgDB::ReaderWriter* reader = found->get();
-                    kind.mNode = reader->readNode(std::string(), nullptr).status()
-                        != osgDB::ReaderWriter::ReadResult::NOT_IMPLEMENTED;
-                    std::istringstream empty;
-                    kind.mStream
-                        = reader->readNode(empty, nullptr).status() != osgDB::ReaderWriter::ReadResult::NOT_IMPLEMENTED;
-                    if (kind.mNode && !kind.mStream)
-                        Log(Debug::Warning) << "Model reader lacks stream loading: " << extension;
-                }
-            }
+            const auto& registered = osgDB::Registry::instance()->getReaderWriterList();
+            for (auto& [extension, candidate] : result)
+                candidate = Clockwork::materialModelCandidate(extension, registered);
             return result;
         }
 
@@ -133,13 +106,13 @@ namespace MWRender
         }
 
         std::string materialConfiguration(Shader::MaterialMode mode,
-            const std::vector<Clockwork::PassProfile>& profiles, const std::map<std::string, ModelReader>& readers,
+            const std::vector<Clockwork::PassProfile>& profiles, const std::map<std::string, bool>& readers,
             const MWWorld::WeatherStore& weather, const std::vector<VFS::Path::Normalized>& grass, bool esm4)
         {
             std::ostringstream stream;
             stream.imbue(std::locale::classic());
             stream << std::setprecision(std::numeric_limits<double>::max_digits10);
-            identityField(stream, 3);
+            identityField(stream, 4);
             identityField(stream, static_cast<unsigned>(mode));
             identityField(stream, esm4);
             const auto settings = Clockwork::materialSettings();
@@ -165,8 +138,7 @@ namespace MWRender
             for (const auto& [extension, kind] : readers)
             {
                 identityField(stream, extension);
-                identityField(stream, kind.mNode);
-                identityField(stream, kind.mStream);
+                identityField(stream, kind);
             }
             std::set<std::pair<std::string, std::string>> weatherModels;
             for (const MWWorld::Weather* item : weather)
@@ -877,7 +849,7 @@ namespace MWRender
             auto cachedIndex = indexRead.get();
             const auto isModel = [&](VFS::Path::NormalizedView path) {
                 const auto reader = readers.find(std::string(Misc::getFileExtension(path.value())));
-                return reader != readers.end() && (reader->second.mNode || reader->second.mStream);
+                return reader != readers.end() && reader->second;
             };
             std::vector<VFS::Path::Normalized> modelPaths;
             for (const auto& path : vfs.getRecursiveDirectoryIterator())

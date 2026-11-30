@@ -1,6 +1,7 @@
 local debug = require('openmw.debug')
 local self = require('openmw.self')
 local types = require('openmw.types')
+local interfaces = require('openmw.interfaces')
 local frames = 0
 local origin
 local savedPosition
@@ -22,6 +23,7 @@ return {
         end,
         onUpdate = function()
             frames = frames + 1
+            if frames == 1 then interfaces.Controls.overrideMovementControls(true) end
             if restored then
                 self.controls.movement = 0
                 if frames == 45 then
@@ -32,13 +34,14 @@ return {
             if frames == 20 then
                 assert(self.cell.name == 'Chamber of Initiation', 'Unexpected initial test cell')
                 origin = self.position
+                print('Vulkan host movement origin: ' .. tostring(origin))
             end
             self.controls.movement = frames >= 20 and frames < 80 and 0.1 or 0
             if frames >= 160 and frames < 220 then self.controls.movement = -0.1 end
             if frames == 90 then
                 local delta = self.position - origin
                 local moved = math.sqrt(delta.x * delta.x + delta.y * delta.y)
-                assert(moved > 1, 'Player controls did not move the actor')
+                assert(moved > 1, 'Player controls did not move the actor: ' .. tostring(self.position))
                 print('Vulkan host movement passed: ' .. moved)
                 debug.toggleRenderMode(debug.RENDER_MODE.Wireframe)
             elseif frames == 105 or frames == 135 then

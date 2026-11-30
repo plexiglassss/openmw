@@ -1,2 +1,3 @@
+LOAD: scripts/vulkan_host_content.lua
 PLAYER: scripts/vulkan_host_player.lua
 MENU: scripts/vulkan_host_menu.lua

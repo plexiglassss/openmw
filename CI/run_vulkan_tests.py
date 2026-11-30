@@ -205,6 +205,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--entry", default="vulkan 1.3")
     parser.add_argument("--icd", type=Path)
+    parser.add_argument("--layer-path", type=Path, help="Explicit non-system validation-layer directory")
     parser.add_argument("--timeout", default=1200, type=int)
     parser.add_argument("--cache", type=Path)
     parser.add_argument("--all", action="store_true")
@@ -236,6 +237,8 @@ def main():
             "LP_NUM_THREADS": "2",
         }
     )
+    if args.layer_path:
+        env["VK_LAYER_PATH"] = str(args.layer_path.resolve())
     if args.shards > 1:
         suites = [("components", args.components), ("openmw", args.openmw)]
         runs = run_sharded(suites, args.output, env, args.timeout, args.all, args.shards, cache)
@@ -247,7 +250,7 @@ def main():
     result = {
         "entry": args.entry,
         "icd": str(icd),
-        "layer_path": None,
+        "layer_path": str(args.layer_path.resolve()) if args.layer_path else None,
         "runs": runs,
     }
     (args.output / "runner.json").write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

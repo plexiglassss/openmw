@@ -212,6 +212,8 @@ def compile_one(shader_type: int, source: str, label: str) -> int:
 
 
 def compile_stage(name: str, shader_type: int, defines: dict[str, str]) -> list[int]:
+    # LightManager selects the matching separately linked lighting module.
+    defines = dict(defines, legacyLightList="0" if truthy(defines.get("lightingMethodClustered", "0")) else "1")
     sources: list[tuple[str, str]] = []
     pending = [name]
     seen: set[str] = set()
@@ -255,7 +257,9 @@ def link_case(prefix: str, defines: dict[str, str]) -> dict[str, object]:
 def base_defines() -> dict[str, str]:
     tokens: set[str] = set()
     pending = ["compatibility/objects.vert", "compatibility/objects.frag",
-               "compatibility/bs/default.vert", "compatibility/bs/default.frag"]
+               "compatibility/bs/default.vert", "compatibility/bs/default.frag",
+               "compatibility/shadowcasting.vert", "compatibility/shadowcasting.frag",
+               "compatibility/depthclipped.vert", "compatibility/depthclipped.frag"]
     seen: set[str] = set()
     while pending:
         name = pending.pop()
@@ -272,6 +276,7 @@ def base_defines() -> dict[str, str]:
         pending.extend(raw_link_re.findall(source))
     values = {token: "0" for token in tokens if token not in ("foreach", "endforeach", "link", "shadow_texture_unit_index")}
     values.update({
+        "glslVersion": "120",
         "shadow_texture_unit_list": "8,9,10",
         "shadowNormalOffset": "0.1",
         "maxLights": "8",
