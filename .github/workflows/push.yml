@@ -29,7 +29,7 @@ jobs:
       SCCACHE_IGNORE_SERVER_IO_ERROR: "1"
       SCCACHE_IDLE_TIMEOUT: "0"
       OPENMW_TEST_SHADER_DIR: ${{ github.workspace }}/files/shaders
-      OPENMW_SHADER_DUMP_DIR: ${{ runner.temp }}/openmw-preservation-shader-dump
+      OPENMW_SHADER_DUMP_DIR: ${{ github.workspace }}/build/shader-test-dump
       GALLIUM_DRIVER: llvmpipe
     steps:
       - uses: actions/checkout@v6
