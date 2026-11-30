@@ -18,7 +18,7 @@ jobs:
       # exact source commit at the usual workspace, with helpers kept separate.
       - uses: actions/checkout@v6
         with:
-          ref: 5dd2ac9a308a5b1d1df40d0e2d7a5216da9fa40c
+          ref: 65fad808787054e2ee8c495ced3a9172caff1fa1
       - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
@@ -29,12 +29,17 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: >
           python ci-replay/CI/replay_vulkan_windows.py
-          --source-run 46411227284
-          --source-sha 5dd2ac9a308a5b1d1df40d0e2d7a5216da9fa40c
+          --source-run 46409046262
+          --source-sha 65fad808787054e2ee8c495ced3a9172caff1fa1
           --root "${{ github.workspace }}"
       - name: Restore private test registry entries
         if: always()
         run: python ci-replay/CI/replay_vulkan_windows.py --root "${{ github.workspace }}" --cleanup
+      - uses: actions/upload-artifact@v6
+        with:
+          name: OpenMW-Vulkan-Windows-65fad808-verified
+          if-no-files-found: error
+          path: portable/
       - uses: actions/upload-artifact@v6
         if: always()
         with:

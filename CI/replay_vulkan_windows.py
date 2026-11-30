@@ -247,14 +247,59 @@ def execute(args, evidence):
     save(evidence / 'source-artifacts.json', {'run': args.source_run, 'commit': args.source_sha,
         'tree': subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True).strip(),
         'artifacts': artifacts})
-    build = root / 'build'
-    build.mkdir()
-    extract_zip(cache / 'package.zip', build)
-    original = {str(p.relative_to(build)).replace('\\', '/'): sha(p) for p in build.rglob('*') if p.is_file()}
+    install = root / 'portable'
+    install.mkdir()
+    extract_zip(cache / 'package.zip', install)
+    original = {p.relative_to(install).as_posix(): sha(p) for p in install.rglob('*') if p.is_file()}
     for path in original:
         if Path(path).name in set(SDK_FILES) | set(LVP_FILES) | set(WGL_FILES):
             raise ValueError('Test graphics runtime unexpectedly included in source package')
     save(evidence / 'original-package-files.json', original)
+    # The earlier successful build predates the complete CRT staging step.
+    # Keep every original file, adding only the existing helper's signed-runtime
+    # payload. The final package stays separate from the native test directory.
+    powershell = Path(os.environ['WINDIR']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    require_command([powershell, '-NoProfile', '-NonInteractive', '-File',
+        root / 'custom/combined-performance/stage-msvc-runtime.ps1', '-PackageRoot', install],
+        evidence / 'crt-stage.log', root)
+    installed = {p.relative_to(install).as_posix(): sha(p) for p in install.rglob('*') if p.is_file()}
+    if any(installed.get(name) != digest for name, digest in original.items()):
+        raise ValueError('CRT staging changed an original package file')
+    additions = {name: digest for name, digest in installed.items() if name not in original}
+    crt_root = Path(os.environ['VCToolsRedistDir']) / 'x64/Microsoft.VC143.CRT'
+    allowed = {p.name for p in crt_root.glob('*.dll')} | {'redist/vc_redist.x64.exe'}
+    if not additions or set(additions) != allowed:
+        raise ValueError('Recovered package contains unaccounted runtime additions')
+    for name in allowed - {'redist/vc_redist.x64.exe'}:
+        if sha(crt_root / name) != additions[name]:
+            raise ValueError('Staged CRT does not match the selected Microsoft toolset')
+    provenance_script = r'''
+$ErrorActionPreference = 'Stop'
+$crt = Join-Path $env:VCToolsRedistDir 'x64/Microsoft.VC143.CRT'
+$files = @(Get-ChildItem -LiteralPath $crt -Filter '*.dll' -File)
+$files += Get-Item -LiteralPath '__REDIST__'
+$rows = @($files | ForEach-Object {
+    $signature = Get-AuthenticodeSignature -LiteralPath $_.FullName
+    @{ name = $_.Name; source = $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash;
+       file_version = $_.VersionInfo.FileVersion; product_version = $_.VersionInfo.ProductVersion;
+       signature = [string]$signature.Status; signer = $signature.SignerCertificate.Subject }
+})
+@{ toolset = $env:VCToolsVersion; redist_directory = $env:VCToolsRedistDir; files = $rows } | ConvertTo-Json -Depth 5
+'''.replace('__REDIST__', str(install / 'redist/vc_redist.x64.exe').replace("'", "''"))
+    require_command([powershell, '-NoProfile', '-NonInteractive', '-Command', provenance_script],
+        evidence / 'crt-provenance.json', root)
+    crt_provenance = json.loads((evidence / 'crt-provenance.json').read_text(encoding='utf-8-sig'))
+    restaging = {'source_run': args.source_run, 'source_commit': args.source_sha,
+        'source_tree': subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=root, text=True).strip(),
+        'source_artifact': artifacts['package'], 'original_files': original, 'added_files': additions,
+        'crt_provenance': crt_provenance,
+        'sdl_provenance': {'basis': 'Unchanged bytes from authenticated original compiled artifact',
+            'sha256': original['SDL2.dll'], 'source_recipe': 'CI/setup_vulkan_windows.ps1',
+            'source_recipe_sha256': sha(root / 'CI/setup_vulkan_windows.ps1')},
+        'meaning': 'Original compiled executables, DLLs, resources and CI-ID preserved; Microsoft CRT/bootstrap added by the existing staging helper.'}
+    save(evidence / 'restaging.json', restaging)
+    build = root / 'build'
+    shutil.copytree(install, build)
     logs = cache / 'source-logs'
     extract_zip(cache / 'logs.zip', logs)
     # FetchContent has its own CMake caches. Select the engine cache by both
@@ -271,6 +316,7 @@ def execute(args, evidence):
     if len(caches) != 1:
         raise ValueError('Missing or ambiguous engine configuration at the original source/build roots')
     shutil.copy2(caches[0], evidence / 'source-CMakeCache.txt')
+    shutil.copy2(caches[0], build / 'CMakeCache.txt')
     save(evidence / 'build-config-binding.json', {'member': str(caches[0].relative_to(logs)),
         'sha256': sha(caches[0]), 'source_root': str(root), 'build_root': str(build)})
     symbols = cache / 'symbols'
@@ -326,6 +372,12 @@ def execute(args, evidence):
     require_command([build / 'openmw.exe', '--version'], evidence / 'source-version.log', build)
     if args.source_sha[:10] not in (evidence / 'source-version.log').read_text():
         raise ValueError('Package version is not the pinned build')
+    # This uses the original binary's source root, not the helper checkout.
+    # Verify the clean portable directory before any test graphics DLLs appear.
+    require_command([sys.executable, Path(__file__).with_name('verify_vulkan_windows_package.py'),
+        '--source-root', root, '--source-package-receipt', evidence / 'restaging.json',
+        '--build', build, '--install', install, '--output', evidence / 'windows-package-verification.json'],
+        evidence / 'windows-package-verification.log', root, timeout=300)
     runtime = cache / 'software-vulkan'
     runtime.mkdir()
     sdk = cache / 'vulkansdk-windows-X64-1.4.357.0.exe'
@@ -436,8 +488,15 @@ def execute(args, evidence):
             or any(row['returncode'] for row in runs)):
         raise ValueError('A native suite failed or did not complete')
     for name, digest in original.items():
-        if sha(build / name) != digest:
+        if sha(build / name) != digest or sha(install / name) != digest:
             raise ValueError('Original package file changed during replay: ' + name)
+    final = {p.relative_to(install).as_posix(): sha(p) for p in install.rglob('*') if p.is_file()}
+    report = json.loads((evidence / 'windows-package-verification.json').read_bytes())
+    restaging = json.loads((evidence / 'restaging.json').read_bytes())
+    expected = {**restaging['original_files'], **restaging['added_files']}
+    if (set(restaging['original_files']) & set(restaging['added_files'])
+            or final != expected or final != report['files']):
+        raise ValueError('The verified portable package changed before artifact upload')
     return {'result': 'PASS', 'source_run': args.source_run, 'source_commit': args.source_sha,
         'native_executables': restored, 'registered_cases': len(cases), 'profile_controls_completed': sorted(PROFILE_TESTS),
         'scope': 'Exact compiled Windows native tests with software Vulkan and WGL; separate from physical-GPU or user-modlist gameplay.'}
