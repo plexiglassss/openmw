@@ -67,7 +67,11 @@ if (-not (Test-Path symstore-venv\Scripts\symstore.exe) -or -not ((symstore-venv
     }
 }
 
-$artifacts = $artifacts | Where-Object { Test-Path $_ }
+# Shared-library targets also list their .lib import libraries. Symbol stores
+# accept PE images and PDBs, not COFF archives; keep every actual runtime image.
+$artifacts = $artifacts | Where-Object {
+    ([IO.Path]::GetExtension($_) -in ".exe", ".dll", ".pdb") -and (Test-Path $_ -PathType Leaf)
+} | Sort-Object -Unique
 
 Write-Output "Storing symbols..."
 
