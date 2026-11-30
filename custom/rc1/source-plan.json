@@ -5953,7 +5953,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "dd0558ad58a711d6dc24cf8d5bb54f9701c41050"
+        "blob": "f9c4d62e86579c721cf5d5b43a16315fe83af60d"
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -6181,6 +6181,14 @@
         "blob": "ae3d162c92abf5c6517f690afc0b609792c5ee7b"
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1."
+    },
+    "CI/verify_vulkan_windows_package.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "633782914a581d522fa9850362ba8433451ed1c7"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
     "CI/vulkan/host.omwscripts": {
       "upstream": null,

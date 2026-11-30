@@ -299,6 +299,11 @@ jobs:
           throw 'Incomplete Vulkan engine distribution'
         }
 
+    - name: Stage the complete Vulkan Windows runtime
+      if: ${{ inputs.vulkan && ! inputs.package }}
+      run: |
+        ./custom/combined-performance/stage-msvc-runtime.ps1 -PackageRoot install
+
     - name: Include diagnostic capture instructions
       if: ${{ ! inputs.package && github.ref_name == 'diagnostic-timing-2829ae6d' }}
       run: |
@@ -336,6 +341,12 @@ jobs:
         if [ '${{ inputs.diagnostic-fast }}' != 'true' ]; then
           cp install/CI-ID.txt SymStore/CI-ID.txt
         fi
+
+    - name: Verify the final Vulkan Windows distribution
+      if: ${{ inputs.vulkan && ! inputs.package }}
+      run: |
+        python CI/verify_vulkan_windows_package.py --build build --install install --output build/vulkan-package-verification.json
+        if ($LASTEXITCODE) { throw 'Installed Vulkan Windows package verification failed' }
 
     - name: Store OpenMW archived pdb files
       uses: actions/upload-artifact@v6
@@ -415,6 +426,7 @@ jobs:
           build/*-tests.xml
           build/native-execution-summary.json
           build/vulkan-dependencies.json
+          build/vulkan-package-verification.json
 
     - name: Run detournavigator navmeshtilescache benchmark
       if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}
