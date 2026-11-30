@@ -19,9 +19,16 @@ TEST WITH A COPY OF YOUR PROFILE AND SAVE
 
 1. Create a new directory for a copied configuration, for example
    F:\Modding\OpenMW-Vulkan-Profile.
-2. Copy your active openmw.cfg and settings.cfg into that directory. Copy the
-   shared location-rendering.yaml there too if you use it. Keep your data and
-   content entries intact. Check that paths in the copy still resolve to the
+2. Copy your active openmw.cfg and settings.cfg into that directory. Also copy
+   these files from the active configuration directory when present:
+
+     global_storage.bin and player_storage.bin (Lua mod settings/storage)
+     input_v3.xml, or input_v2.xml if that is the file you use (key bindings)
+     gamecontrollerdb.txt (custom controller mappings)
+     shaders.yaml (post-processing configuration)
+     location-rendering.yaml (shared location rendering profiles)
+
+   Keep your data and content entries intact. Check that paths in the copy resolve to the
    intended existing mod files. The copied openmw.cfg must be self-contained:
    resolve any config= includes into the copy, keeping their effective order,
    rather than pointing at an active configuration directory. The wrapper
@@ -35,7 +42,10 @@ TEST WITH A COPY OF YOUR PROFILE AND SAVE
 
    The wrapper replaces the bootstrap config-directory list with the copied
    directory, sets user-data to its userdata subdirectory and explicitly
-   requests the Vulkan 1.3 renderer.
+   requests the Vulkan 1.3 renderer. Engine shaders and UI resources come from
+   this experimental package's resources directory, even if the copied
+   openmw.cfg points resources= at your ordinary engine. Mod data/content
+   paths remain those in the copied configuration.
    Its first argument must be a COPY, not your active configuration directory.
    Normal engine settings writes go to the selected configuration directory.
 

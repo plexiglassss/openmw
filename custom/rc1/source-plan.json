@@ -5953,7 +5953,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "c8412f6255722134e6e1404058914a0221cb7980"
+        "blob": "dd0558ad58a711d6dc24cf8d5bb54f9701c41050"
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -17730,7 +17730,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "ef242c3d1b3411081238247c1fe8f2b1e9c4d6ad"
+        "blob": "8789064baf066efd3917d298dbbf4fbf141bfbfe"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
@@ -17746,7 +17746,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b881689d24be671ae6f6c76ab0da7c8687506d13"
+        "blob": "1cc09039db7b09af7b29f511620401a5eb84dedf"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },

@@ -292,6 +292,9 @@ jobs:
         Copy-Item custom/vulkan/Run-Vulkan.cmd install/
         Copy-Item custom/vulkan/VULKAN-EXPERIMENTAL.txt install/
         Copy-Item build/vulkan-dependencies.json install/
+        New-Item -ItemType Directory -Force install/licenses | Out-Null
+        Copy-Item build/licenses/VulkanRT-License.txt install/licenses/
+        Copy-Item build/licenses/SDL2-License.txt install/licenses/
         if (-not (Test-Path install/openmw.exe) -or -not (Test-Path install/resources) -or -not (Test-Path install/vulkan-1.dll)) {
           throw 'Incomplete Vulkan engine distribution'
         }
