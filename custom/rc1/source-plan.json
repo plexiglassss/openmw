@@ -5946,6 +5946,14 @@
       },
       "purpose": "Retain both cumulative spell/UI gates and the latest cell-streaming batch verification. Retained or adapted to the official RC1 source/API.; 2026-11-20: Run loading worker/progress regression and visual-source preservation checks on Windows; include their results in the cumulative package. Require executed Smart Map policy, native controls and settings tests; package guide and receipt with existing cumulative/performance tests retained. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Fix interior map icon exposure during dragging by retaining each cell door widget set, immediately restoring fog depth after new artwork, and executing production lifecycle plus real MyGUI draw-order regressions. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Require all eight standalone custom-category cases and the three actual dialogue-colour widget cases. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
+    ".github/workflows/vulkan-windows-native-replay.yml": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "e005c79a3ecfefe9f96f4aed6a499570a2738efa"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
     ".github/workflows/windows.yml": {
       "upstream": {
         "mode": "100644",
@@ -6080,6 +6088,14 @@
       "ported": {
         "mode": "100644",
         "blob": "28fbeeef264ec1ff82033827656c0597967f87d0"
+      },
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
+    "CI/replay_vulkan_windows.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "350e8375110d59a762d53dea249b0b6746beb0b3"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
