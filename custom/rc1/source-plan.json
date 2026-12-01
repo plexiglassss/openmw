@@ -5728,7 +5728,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a1ab725e53e09d23d13f7a2140bd92b68f556e7e"
+        "blob": "a4ebbbcbd9319dda028b72604a85509d8f70deb7"
       },
       "status": "adapted_for_rc1"
     },
@@ -5761,7 +5761,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5e5ab1b070e0b61118906f9ca949dc11bec071fe"
+        "blob": "aba62f46c6fe21bfd4b71208f76a28ad74340d30"
       },
       "status": "adapted_for_rc1"
     },
@@ -5883,9 +5883,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b0c0cbe9c99790a14c6e99eca11645e40862b42c"
+        "blob": "446af8cf83546287637dd2bf53775a07d512dc6e"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks. 2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates."
     },
     ".github/workflows/framegen-loading.yml": {
       "upstream": null,
@@ -6187,6 +6187,14 @@
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
     },
+    "CI/test_vulkan_llvm22_runtime.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "b235246a2a938614216d47c27815c4622df38132"
+      },
+      "purpose": "2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates."
+    },
     "CI/test_vulkan_progress.py": {
       "upstream": null,
       "ported": {
@@ -6277,6 +6285,22 @@
         "blob": "b1b709cfa782caf42ee62d39ab61a676350acd41"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
+    "CI/vulkan_llvm22_runtime.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "489590b8ebb190ce46849810b7e573e9a89ebd68"
+      },
+      "purpose": "2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates."
+    },
+    "CI/vulkan_llvm22_runtime_inputs.json": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "80aa50e451507ab5f6b2555f00689b6298983eef"
+      },
+      "purpose": "2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates."
     },
     "CI/vulkan_startup_probe.py": {
       "upstream": null,
@@ -10761,9 +10785,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "a7f4aedfaa544cecefaa48afa041c7a72a02bea3"
+        "blob": "7a1011833f2b16ccf7bf5611d24a1bd2b0f88b04"
       },
-      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final native regression repair: coalesce duplicate cold shader source work and clamp Vulkan object normal reconstruction for quantized grazing-angle inputs; verify actual normal/cutout pixels and preparation after hidden/dropped frames."
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final native regression repair: coalesce duplicate cold shader source work and clamp Vulkan object normal reconstruction for quantized grazing-angle inputs; verify actual normal/cutout pixels and preparation after hidden/dropped frames. 2026-12-01 final-source material/runtime validation: Require real groundcover, BS and terrain finite-normal output and preserve half-float Inf/NaN in readback so non-finite native output cannot pass as finite."
     },
     "apps/openmw_tests/mwrender/testgpuscenevkocclusion.cpp": {
       "upstream": null,
@@ -17845,9 +17869,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "2ac5a08b9d803d8bcc065447fa87a4a0a68f1ad0"
+        "blob": "20044c4e73e62549d2e40c9c69a31e9236f84538"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final-source material/runtime validation: Add the three new native material regressions and half-float decoder case to the mandatory no-skip list; retain all existing requirements."
     },
     "custom/vulkan/update-source-plan.py": {
       "upstream": null,
@@ -18836,9 +18860,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a1ab725e53e09d23d13f7a2140bd92b68f556e7e"
+        "blob": "a4ebbbcbd9319dda028b72604a85509d8f70deb7"
       },
-      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics."
+      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final-source material/runtime validation: Extend finite Vulkan RG normal reconstruction to groundcover, BS, default and terrain material paths while preserving the OpenGL expression and automatic-normal semantics."
     },
     "files/shaders/compatibility/bs/default.vert": {
       "upstream": {
@@ -19227,9 +19251,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "7686c81e80bc28640bd6d284f1d68820f85de5ba"
+        "blob": "492a525bf9fa9cad698906d996997600bc724f8e"
       },
-      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics."
+      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final-source material/runtime validation: Extend finite Vulkan RG normal reconstruction to groundcover, BS, default and terrain material paths while preserving the OpenGL expression and automatic-normal semantics."
     },
     "files/shaders/compatibility/groundcover.vert": {
       "upstream": {
@@ -19323,9 +19347,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "36c46a6e221f5252921831877c00ef047fcba9fa"
+        "blob": "3f99fe9223ce67673dc27c72a376c5226cfe06d9"
       },
-      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics."
+      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final-source material/runtime validation: Extend finite Vulkan RG normal reconstruction to groundcover, BS, default and terrain material paths while preserving the OpenGL expression and automatic-normal semantics."
     },
     "files/shaders/compatibility/objects.frag": {
       "upstream": {
@@ -19334,9 +19358,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "5e5ab1b070e0b61118906f9ca949dc11bec071fe"
+        "blob": "aba62f46c6fe21bfd4b71208f76a28ad74340d30"
       },
-      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final native regression repair: coalesce duplicate cold shader source work and clamp Vulkan object normal reconstruction for quantized grazing-angle inputs; verify actual normal/cutout pixels and preparation after hidden/dropped frames."
+      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final native regression repair: coalesce duplicate cold shader source work and clamp Vulkan object normal reconstruction for quantized grazing-angle inputs; verify actual normal/cutout pixels and preparation after hidden/dropped frames. 2026-12-01 final-source material/runtime validation: Extend finite Vulkan RG normal reconstruction to groundcover, BS, default and terrain material paths while preserving the OpenGL expression and automatic-normal semantics."
     },
     "files/shaders/compatibility/objects.vert": {
       "upstream": {
@@ -19482,9 +19506,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "b724eb48ee9d228a5f661ead19cff287a9dfebfc"
+        "blob": "ab7012d33cd8a42d5b92cfb336649c51cc741460"
       },
-      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics."
+      "purpose": "2026-11-30 Vulkan migration: Compile the native SPIR-V path and preserve custom profile, authored-map and OpenGL shader semantics. 2026-12-01 final-source material/runtime validation: Extend finite Vulkan RG normal reconstruction to groundcover, BS, default and terrain material paths while preserving the OpenGL expression and automatic-normal semantics."
     },
     "files/shaders/compatibility/terrain.vert": {
       "upstream": {

@@ -145,7 +145,11 @@ void main()
         vec4 normalTex = sampleNormalMap(normalMapUV);
         vec3 normal = normalTex.xyz * 2.0 - 1.0;
 #if @reconstructNormalZ
+#if __VERSION__ >= 450
+        normal.z = reconstructNormalZ(normal.xy);
+#else
         normal.z = sqrt(1.0 - dot(normal.xy, normal.xy));
+#endif
 #endif
         viewNormal = normalToView(normal);
         specularColor *= normalTex.a;

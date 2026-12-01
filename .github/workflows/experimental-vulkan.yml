@@ -42,29 +42,49 @@ jobs:
         run: |
           python3 -m unittest discover -s CI -p test_windows_vulkan_native.py
           python3 -m unittest discover -s CI -p test_vulkan_progress.py
+          python3 -m unittest discover -s CI -p test_vulkan_llvm22_runtime.py
 
       - name: Install native Vulkan and virtual display dependencies
         run: |
           sudo bash CI/install_debian_deps.sh gcc openmw-deps openmw-deps-dynamic openmw-deps-static openmw-vulkan
           sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev python3-pil git-lfs
-          # Ubuntu's older Lavapipe lacks pixel interlock and skips the real
-          # transparency regressions. Install the pinned Noble driver build;
-          # keep the strict skip checker and every native testcase intact.
+          # Retain the existing system graphics packages. Native Vulkan uses
+          # the separately pinned LLVM22 driver below, selected by exact ICD.
           sudo add-apt-repository -y ppa:kisak/kisak-mesa
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers=26.3.1~kisak3~n
           sudo bash CI/install_vulkan_validation.sh
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config bison flex glslang-tools \
+            python3-venv python3-mako python3-yaml python3-ply python3-packaging \
+            libdrm-dev libexpat1-dev libx11-dev libx11-xcb-dev libxext-dev libxshmfence-dev \
+            libxcb-dri3-dev libxcb-present-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-sync-dev \
+            libxcb-shm0-dev libxrandr-dev x11proto-dev xcb-proto libzstd-dev zlib1g-dev \
+            libelf-dev libudev-dev libunwind-dev libgl1-mesa-dri libglx-mesa0 gnupg
+
+      - name: Authenticate the pinned LLVM22, Mesa and Meson build inputs
+        run: python3 CI/vulkan_llvm22_runtime.py download --output runtime-evidence
+
+      - name: Build the pinned native Vulkan test runtime
+        run: |
+          sudo apt-get install -y --no-install-recommends ./runtime-evidence/downloads/*.deb
+          /usr/bin/python3 -m venv --system-site-packages runtime-evidence/venv
+          runtime-evidence/venv/bin/pip install --no-index --no-deps ./runtime-evidence/downloads/meson-1.9.2-py3-none-any.whl
+          python3 CI/vulkan_llvm22_runtime.py build --output runtime-evidence
+          python3 CI/vulkan_llvm22_runtime.py verify --output runtime-evidence
+          echo "LD_LIBRARY_PATH=$PWD/runtime-evidence/payload${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" >> "$GITHUB_ENV"
+          echo "OPENMW_TEST_ICD=$PWD/runtime-evidence/payload/lvp_icd.json" >> "$GITHUB_ENV"
 
       - name: Require the software driver's transparency capabilities
         run: |
-          icd="$(python3 CI/vulkan_ci.py)"
-          xvfb-run -a -s '-screen 0 1280x720x24 -noreset' env VK_DRIVER_FILES="$icd" vulkaninfo > vulkan-capabilities.txt
+          python3 CI/vulkan_llvm22_runtime.py verify --output runtime-evidence
+          xvfb-run -a -s '-screen 0 1280x720x24 -noreset' env VK_DRIVER_FILES="$OPENMW_TEST_ICD" GALLIUM_DUMP_CPU=1 vulkaninfo > vulkan-capabilities.txt 2> vulkan-capabilities-stderr.txt
+          grep -Eq 'deviceName.*llvmpipe \(LLVM 22\.1\.8,' vulkan-capabilities.txt
           grep -Eq 'fragmentShaderPixelInterlock[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
           grep -Eq 'shaderBufferInt64Atomics[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
           grep -Eq 'shaderInt64[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
           grep -Eq 'fragmentStoresAndAtomics[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
           grep -Eq 'bufferDeviceAddress[[:space:]]*=[[:space:]]*true' vulkan-capabilities.txt
-          dpkg-query -W -f='${Package}\t${Version}\n' mesa-vulkan-drivers libllvm21 >> vulkan-capabilities.txt
+          dpkg-query -W -f='${Package}\t${Version}\n' mesa-vulkan-drivers libllvm21 libllvm22 libgl1-mesa-dri libglx-mesa0 >> vulkan-capabilities.txt
 
       - name: Configure the preserved host with native Vulkan
         run: >
@@ -89,9 +109,8 @@ jobs:
 
       - name: Record the actual Vulkan driver and validation layer
         run: |
-          icd="$(python3 CI/vulkan_ci.py)"
-          echo "OPENMW_TEST_ICD=$icd" >> "$GITHUB_ENV"
-          xvfb-run -a -s '-screen 0 1280x720x24 -noreset' env VK_DRIVER_FILES="$icd" vulkaninfo --summary > build-vulkan/vulkan-environment.txt
+          python3 CI/vulkan_llvm22_runtime.py verify --output runtime-evidence
+          xvfb-run -a -s '-screen 0 1280x720x24 -noreset' env VK_DRIVER_FILES="$OPENMW_TEST_ICD" vulkaninfo --summary > build-vulkan/vulkan-environment.txt
           dpkg-query -W -f='${Package}\t${Version}\n' mesa-vulkan-drivers libvulkan1 vulkan-validationlayers >> build-vulkan/vulkan-environment.txt
 
       - name: Execute native Vulkan, shader, window and preserved host tests
@@ -147,6 +166,10 @@ jobs:
           --icd "$OPENMW_TEST_ICD" --cache-directory build-vulkan/host-postprocessing-cache
           --post-processing enabled
 
+      - name: Recheck the exact runtime after native and actual-game execution
+        if: always()
+        run: python3 CI/vulkan_llvm22_runtime.py verify --output runtime-evidence
+
       - uses: actions/upload-artifact@v6
         if: always()
         with:
@@ -154,6 +177,14 @@ jobs:
           if-no-files-found: warn
           path: |
             vulkan-capabilities.txt
+            vulkan-capabilities-stderr.txt
+            runtime-evidence/payload/
+            runtime-evidence/build-binding.json
+            runtime-evidence/download-binding.json
+            runtime-evidence/metadata/
+            runtime-evidence/logs/
+            runtime-evidence/build/meson-logs/
+            runtime-evidence/build/meson-info/
             build-vulkan/vulkan-tests/
             build-vulkan/vulkan-host-game/
             build-vulkan/vulkan-host-game-warm/

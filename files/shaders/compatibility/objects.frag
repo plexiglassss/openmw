@@ -482,9 +482,7 @@ vec2 screenCoords = gl_FragCoord.xy / screenRes;
         vec3 normal = normalTex.xyz * 2.0 - 1.0;
 #if @reconstructNormalZ
 #if __VERSION__ >= 450
-        // BC5/UNORM quantization can put a grazing normal just outside
-        // the unit circle. Keep its reconstructed Z finite.
-        normal.z = sqrt(max(0.0, 1.0 - dot(normal.xy, normal.xy)));
+        normal.z = reconstructNormalZ(normal.xy);
 #else
         normal.z = sqrt(1.0 - dot(normal.xy, normal.xy));
 #endif
