@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import struct
 import tempfile
 import types
 import unittest
@@ -16,6 +17,32 @@ import vulkan_particle_timeout_replay as replay
 import windows_vulkan_native as gate
 
 TARGET = 'MWRenderGpuSceneVk.particle_bounds_lag_two_frames'
+
+
+def raw_name_archive(path, names):
+    """Preserve deliberately invalid names in both headers, even on Windows."""
+    with zipfile.ZipFile(path, 'w') as stream:
+        for name in names:
+            info = zipfile.ZipInfo('placeholder')
+            info.filename = info.orig_filename = name
+            stream.writestr(info, b'bad')
+    data = path.read_bytes()
+    local, central = [], []
+    with zipfile.ZipFile(path) as stream:
+        position = stream.start_dir
+        for entry in stream.infolist():
+            offset = entry.header_offset
+            assert data[offset:offset + 4] == b'PK\x03\x04'
+            size = struct.unpack_from('<H', data, offset + 26)[0]
+            local.append(data[offset + 30:offset + 30 + size])
+            assert data[position:position + 4] == b'PK\x01\x02'
+            name_size, extra_size, comment_size = struct.unpack_from('<HHH', data, position + 28)
+            central.append(data[position + 46:position + 46 + name_size])
+            position += 46 + name_size + extra_size + comment_size
+    expected = [name.encode('ascii') for name in names]
+    assert local == central == expected, (local, central, expected)
+    return {'local_names_hex': [name.hex() for name in local],
+        'central_names_hex': [name.hex() for name in central], 'sha256': replay.sha(path)}
 
 
 def api_fixture():
@@ -69,14 +96,18 @@ class ReplayControls(unittest.TestCase):
                 archive.writestr('payload/file.txt', b'bound')
             members = replay.unpack(valid, root / 'valid')
             self.assertEqual(members, {'payload/file.txt': hashlib.sha256(b'bound').hexdigest()})
-            for index, names in enumerate([['../escape'], ['/absolute'], ['C:/escape'],
-                    ['payload/../escape'], ['payload\\escape'], ['A/file', 'a/FILE'], ['a//file']]):
-                archive = root / f'bad{index}.zip'
-                with zipfile.ZipFile(archive, 'w') as stream:
-                    for name in names:
-                        stream.writestr(name, b'bad')
-                with self.assertRaises(ValueError):
-                    replay.unpack(archive, root / f'bad{index}')
+            for separator in ('/', '\\'):
+                with patch.object(zipfile.os, 'sep', separator), \
+                        patch.object(zipfile.os, 'altsep', '/' if separator == '\\' else None):
+                    for index, names in enumerate([['../escape'], ['/absolute'], ['C:/escape'],
+                            ['payload/../escape'], ['payload\\escape'], ['A/file', 'a/FILE'],
+                            ['a//file'], ['payload/escape\x00hidden']]):
+                        with self.subTest(separator=separator, names=names):
+                            tag = ('windows' if separator == '\\' else 'posix') + str(index)
+                            archive = root / (tag + '.zip')
+                            raw_name_archive(archive, names)
+                            with self.assertRaises(ValueError):
+                                replay.unpack(archive, root / tag)
             linked = root / 'linked.zip'
             with zipfile.ZipFile(linked, 'w') as stream:
                 info = zipfile.ZipInfo('link')

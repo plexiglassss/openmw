@@ -24,7 +24,31 @@ jobs:
           fetch-depth: 0
       - name: Check replay provenance and failure controls
         shell: pwsh
-        run: python diagnostic-harness/CI/test_vulkan_particle_timeout_replay.py
+        run: |
+          @'
+          import json, os, pathlib, subprocess, sys
+          folder = pathlib.Path('particle-replay-controls')
+          folder.mkdir(parents=True, exist_ok=True)
+          log = folder / 'controls.log'
+          command = [sys.executable, 'diagnostic-harness/CI/test_vulkan_particle_timeout_replay.py']
+          receipt = {'scope': 'PORTABLE_CONTROLS_NOT_NATIVE_ACCEPTANCE', 'command': command,
+              'execution': {key: os.environ.get(key) for key in ('GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT')},
+              'returncode': 1, 'timed_out': False, 'timeout_seconds': 120}
+          try:
+              with log.open('w', encoding='utf-8') as stream:
+                  process = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, timeout=120)
+              receipt['returncode'] = process.returncode
+          except subprocess.TimeoutExpired:
+              receipt.update(returncode=124, timed_out=True)
+          except Exception as error:
+              receipt['exception'] = type(error).__name__ + ': ' + str(error)
+          finally:
+              (folder / 'controls-result.json').write_text(json.dumps(receipt, indent=2) + '\n', encoding='utf-8')
+              if log.exists():
+                  print(log.read_text(encoding='utf-8', errors='replace'), end='')
+          sys.exit(receipt['returncode'])
+          '@ | python -
+          exit $LASTEXITCODE
       - name: Authenticate and preserve exact producer bundle and original failure
         shell: pwsh
         env:
@@ -47,6 +71,7 @@ jobs:
           retention-days: 90
           if-no-files-found: error
           path: |
+            particle-replay-controls/**
             native-part-2/**
             particle-replay-inputs/prepared.json
             particle-replay-inputs/producer-api.json

@@ -142,6 +142,7 @@ def unpack(archive, destination):
     with zipfile.ZipFile(archive) as source:
         require(sum(x.file_size for x in source.infolist()) <= 2 * 1024 ** 3, 'Oversized artifact')
         for entry in source.infolist():
+            require(entry.orig_filename == entry.filename, 'Archive member name was normalized')
             path, mode = PurePosixPath(entry.filename), entry.external_attr >> 16
             require(not path.is_absolute() and path.parts and '\\' not in entry.filename
                 and all(p not in ('.', '..') and ':' not in p for p in path.parts)
