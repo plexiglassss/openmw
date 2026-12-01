@@ -47,7 +47,7 @@ jobs:
       - name: Install runtime build tools and X11 test display on this isolated runner
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential pkg-config ninja-build bison flex \
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config ninja-build bison flex glslang-tools \
             python3-venv python3-mako python3-yaml python3-ply python3-packaging \
             libdrm-dev libexpat1-dev libx11-dev libx11-xcb-dev libxext-dev libxshmfence-dev \
             libxcb-dri3-dev libxcb-present-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-sync-dev \
