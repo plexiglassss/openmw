@@ -5859,7 +5859,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "7d413f3501c2e0dd770e9d084d37ee349ae7b6fa"
+        "blob": "6001ea190ca19cd648c63df094f001cdc0410c72"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
     },
@@ -6210,7 +6210,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "6d0d0faae8ca605e2f98b8542c8ced9d7f523b5e"
+        "blob": "2c061c7aee700f8600c9496499726812abed7bc1"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
     },

@@ -41,6 +41,17 @@ def verify(build, install, output):
     tree = subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], cwd=ROOT, text=True).strip()
     require(commit == os.environ['GITHUB_SHA'], 'Checkout differs from workflow source')
     subprocess.run(['git', 'diff', '--exit-code', 'HEAD', '--'], cwd=ROOT, check=True)
+    # Git status normalizes CRLF. Compare actual tracked bytes to blobs as well.
+    tracked_sources = 0
+    for row in subprocess.check_output(['git','ls-files','-s','-z'],cwd=ROOT).split(b'\0'):
+        if not row: continue
+        metadata, name = row.split(b'\t',1)
+        mode, expected_blob, stage = metadata.decode().split()
+        path = ROOT / name.decode('utf-8')
+        data = path.read_bytes()
+        actual_blob = hashlib.sha1(b'blob '+str(len(data)).encode()+b'\0'+data).hexdigest()
+        require(actual_blob == expected_blob, 'Working source bytes differ from reviewed git blob: '+str(path))
+        tracked_sources += 1
     cache = (build / 'CMakeCache.txt').read_text(encoding='utf-8-sig')
     flags = {}
     expected = {'BUILD_ASSET_AUDIT': True, 'OPENMW_LOCAL_INSTALL': True, 'USE_LUAJIT': True,
@@ -140,7 +151,7 @@ def verify(build, install, output):
     require(inventory(install) == before, 'Auditor changed installed inputs during verification')
     result = {'result': 'PASS', 'commit': commit, 'tree': tree, 'run_id': os.environ['GITHUB_RUN_ID'],
         'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'flags': flags, 'files': before,
-        'cmake_sha256': sha(build / 'CMakeCache.txt'), 'imports': imports, 'commands': commands,
+        'tracked_source_bytes_verified':tracked_sources, 'cmake_sha256': sha(build / 'CMakeCache.txt'), 'imports': imports, 'commands': commands,
         'fixture_receipt': receipt, 'usage_fixture_receipt':usage_receipt, 'evidence_files': inventory(output),
         'scope': 'Actual standalone x64 Windows CLI and declared native asset fixtures. No gameplay or full user modlist scan is claimed.'}
     (output / 'package-verification.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
