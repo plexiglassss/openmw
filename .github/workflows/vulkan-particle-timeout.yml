@@ -1,4 +1,4 @@
-name: Isolated immutable Windows particle prefix controls
+name: Isolated immutable Windows particle timeline observation
 on:
   workflow_dispatch:
   push:
@@ -57,10 +57,20 @@ jobs:
           python diagnostic-harness/CI/vulkan_particle_timeout_replay.py prepare
           --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
           --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
-      - name: Run fresh target and conditional bounded prefix controls
+      - name: Activate x64 observer compiler
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Build private observer and run CPU-only dispatch and DLL lifetime controls
         shell: pwsh
         run: >-
-          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py run-isolated
+          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py build-observer
+          --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
+          --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
+      - name: Smoke actual loader privately then observe the unchanged full partition
+        shell: pwsh
+        run: >-
+          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py run-observed
           --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
           --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
       - name: Retain diagnostic results regardless of disposition
@@ -72,6 +82,11 @@ jobs:
           if-no-files-found: error
           path: |
             particle-replay-controls/**
+            particle-observer/*.json
+            particle-observer/*.jsonl
+            particle-observer/*.log
+            particle-observer/*.dll
+            particle-observer/*.exe
             native-isolated-controls/**
             native-part-2/**
             particle-replay-inputs/prepared.json

@@ -11,6 +11,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import tarfile
 import urllib.parse
 import urllib.request
 import xml.etree.ElementTree as ET
@@ -32,7 +33,8 @@ ARTIFACTS = {
         207702, '9bd8d07599c40c03870cb10782f39b7383a87e7df7ac38c64c94a3c0db1768f0'),
 }
 ADDITIONS = {'.github/workflows/vulkan-particle-timeout.yml',
-    'CI/vulkan_particle_timeout_replay.py', 'CI/test_vulkan_particle_timeout_replay.py'}
+    'CI/vulkan_particle_timeout_replay.py', 'CI/test_vulkan_particle_timeout_replay.py',
+    'CI/particle_timeline_layer.cpp', 'CI/test_particle_timeline_layer.cpp'}
 SCOPE = 'DIAGNOSTIC_EXACT_WINDOWS_PARTITION_NOT_NORMAL_RUN_OR_RELEASE_ACCEPTANCE'
 TARGET = 'MWRenderGpuSceneVk.particle_bounds_lag_two_frames'
 NEW_PREFIX = 'MWRenderGpuSceneVk.renders_quantized_groundcover_normals'
@@ -47,6 +49,9 @@ COMMON_SUFFIX = ['MWRenderGpuSceneVk.' + name for name in (
     'retries_particle_task_batch', 'sorts_like_bitonic_reference', 'animates_gpu_ripple_tails',
     'particle_bounds_lag_two_frames')]
 FOCUSED_SCOPE = 'DIAGNOSTIC_FRESH_PROCESSES_NOT_FULL_PARTITION_OR_RELEASE_ACCEPTANCE'
+OBSERVER_NAME = 'VK_LAYER_OPENMW_particle_trace'
+HEADER_URL = 'https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v1.4.357.tar.gz'
+HEADER_SHA512 = 'd55c2c18da18e2adbcaa349d305f2c215842d34f020c356d0c1d87806ccb1897c38910a92f5a8b7b1be2b1e1a0dc87ad93bde6493911a9280284a5cdcbe2e776'
 
 
 def require(condition, message):
@@ -525,15 +530,293 @@ def execute_focused(root, harness, output):
         'Focused diagnostic failed; raw disposition retained in diagnostic-result.json')
 
 
+def trace_readback(path, mode, require_pinned=True):
+    require(mode in ('full', 'fake-driver', 'smoke', 'dll-lifetimes'), 'Unknown trace validation mode')
+    require(path.stat().st_size <= 32 * 1024 * 1024, 'Observer output exceeded its total byte cap')
+    rows = [json.loads(line) for line in path.read_text(encoding='utf-8').splitlines()]
+    require(rows and rows[0]['event'] == 'trace_start' and rows[-1]['event'] == 'trace_end', 'Incomplete trace session')
+    require(sum(r['event'] == 'trace_start' for r in rows) == sum(r['event'] == 'trace_end' for r in rows) == 1,
+        'Trace session was reset or appended ambiguously')
+    require(rows[0]['schema'] == 1 and rows[0]['max_bytes'] == 32 * 1024 * 1024
+        and rows[0]['passive'] is True and rows[0]['sampler'] is False
+        and rows[0]['extra_waits_or_counter_queries'] == 0 and rows[-1]['complete'] is True,
+        'Trace is incomplete or added active Vulkan observations')
+    require(not require_pinned or rows[0]['module_pinned'] is True, 'Observer module is not retained across instance lifetimes')
+    require(not require_pinned or rows[0]['local_timezone_available'] is True, 'Native XML local-time offset is unknown')
+    events = rows[1:-1]
+    require([r.get('sequence') for r in events] == list(range(1, len(events) + 1))
+        and rows[-1]['events'] == len(events), 'Trace event sequence/count differs')
+    require(not any(r['event'] in ('trace_truncated', 'array_truncated', 'observer_error') for r in events),
+        'Observer omitted or failed to record events')
+    enters = {r['call']: r for r in events if r['event'] in ('submit', 'wait', 'idle_wait')}
+    exits = {r['call']: r for r in events if r['event'] == 'call_return'}
+    require(len(enters) == sum(r['event'] in ('submit', 'wait', 'idle_wait') for r in events)
+        and len(exits) == sum(r['event'] == 'call_return' for r in events) and set(enters) == set(exits),
+        'Missing/duplicate original call entry or return')
+    for number, row in exits.items():
+        require(row['sequence'] > enters[number]['sequence'] and row['api'] == enters[number]['api']
+            and row['actual_device_lost'] == (row['result'] == -4),
+            'Original Vulkan result was mislabeled')
+    for row in events:
+        if row['event'] == 'submit':
+            require(row['count'] == len(row['submits']), 'Submission array incomplete')
+            for entry in row['submits']:
+                require(all(entry[k + '_count'] == len(entry[k + 's']) for k in ('wait', 'command', 'signal')),
+                    'Submission dependencies/commands incomplete')
+        if row['event'] == 'wait':
+            require(row['count'] == len(row['semaphores']), 'Wait semaphore array incomplete')
+    counts = {name: sum(r['event'] == name for r in events) for name in {r['event'] for r in events}}
+    require(counts.get('instance_create', 0) > 0 and counts.get('instance_destroy', 0) > 0, 'Layer did not observe real instance lifetimes')
+    if mode == 'dll-lifetimes':
+        require(counts.get('instance_create') == counts.get('instance_destroy') == 2, 'Both DLL reference lifetimes were not retained')
+    else:
+        require(all(counts.get(n, 0) > 0 for n in ('device_create', 'device_destroy', 'queue', 'submit', 'counter', 'idle_wait')),
+            'Layer did not observe device/queue/timeline/idle dispatch')
+        names = {r['name'] for r in events if r['event'] == 'object_name'}
+        require('frame timeline' in names and any(n.startswith('frame commands ') for n in names), 'Frame names/mappings missing')
+    if mode in ('full', 'fake-driver'):
+        require(any(r['event'] == 'wait' and r['timeout_ns'] == 5000000000 for r in events), 'Original five-second waits absent')
+    timeouts = []
+    for number, row in exits.items():
+        entry = enters[number]
+        if entry['event'] != 'wait' or entry['timeout_ns'] == 0 or row['result'] != 2:
+            continue
+        semaphores = {s['semaphore']['handle'] for s in entry['semaphores']}
+        timeouts.append({'entry': entry, 'return': row,
+            'subsequent_application_counters': [r for r in events if r['event'] == 'counter'
+                and r['device'] == entry['device'] and r['semaphore']['handle'] in semaphores and r['sequence'] > row['sequence']][:4],
+            'subsequent_idle_returns': [r for r in events if r['event'] == 'call_return'
+                and r['api'] in ('vkDeviceWaitIdle', 'vkQueueWaitIdle') and enters[r['call']]['device'] == entry['device']
+                and r['sequence'] > row['sequence']][:2]})
+    return {'scope': 'PASSIVE_TRACE_COMPLETENESS_NOT_NATIVE_TEST_ACCEPTANCE', 'sha256': sha(path),
+        'bytes': path.stat().st_size, 'header': rows[0], 'counts': counts, 'timeouts': timeouts,
+        'limits': ['Last observed counters are prior application queries, not fresh wait-entry or timeout queries.',
+            'Subsequent application counter calls occur after the timeout-only OS snapshot; they are not values at timeout.',
+            'Logging and timeout-only OS observations can change host scheduling.',
+            'Trace timestamps use the captured wall/monotonic anchor; native XML retains case timestamps separately.']}
+
+
+def build_observer(root, harness):
+    execution = identities(root, harness)
+    gate = helpers(root)
+    folder = root / 'particle-observer'
+    folder.mkdir()
+    binding = {'scope': 'DIAGNOSTIC_OBSERVER_BUILD_AND_CPU_CONTROLS_NOT_NATIVE_ACCEPTANCE',
+        'execution': execution, 'result': 'FAIL', 'commands': []}
+    try:
+        require(os.environ.get('VSCMD_ARG_TGT_ARCH') == 'x64', 'Observer requires the selected x64 MSVC environment')
+        cmake = (root / 'cmake/OpenMWVulkan.cmake').read_text(encoding='utf-8')
+        require(HEADER_URL in cmake and HEADER_SHA512 in cmake, 'Header pin differs from compiled source')
+        archive = folder / 'vulkan-headers.tar.gz'
+        with urllib.request.urlopen(HEADER_URL, timeout=120) as source, archive.open('xb') as target:
+            shutil.copyfileobj(source, target)
+        with archive.open('rb') as stream:
+            require(hashlib.file_digest(stream, 'sha512').hexdigest() == HEADER_SHA512, 'Observer header archive differs')
+        with tarfile.open(archive) as source:
+            source.extractall(folder / 'headers', filter='data')
+        headers = folder / 'headers/Vulkan-Headers-1.4.357/include'
+        common = ['cl', '/nologo', '/O2', '/EHsc', '/std:c++17', '/W4', '/WX', '/D_CRT_SECURE_NO_WARNINGS',
+            '/UNDEBUG', '/I' + str(headers)]
+        binding['compiler'] = str(Path(shutil.which('cl')).resolve())
+        binding['compiler_version'] = gate.native.command(['cl', '/Bv'], folder / 'compiler-version.log', folder, timeout=30)
+        for name, command in [
+            ('layer-compile', common + ['/LD', str(harness / 'CI/particle_timeline_layer.cpp'), '/Fe:particle_observer.dll', '/link', '/MACHINE:X64']),
+            ('control-compile', common + [str(harness / 'CI/test_particle_timeline_layer.cpp'), '/Fe:observer-controls.exe', '/link', '/MACHINE:X64']),
+            ('exports', ['dumpbin', '/exports', folder / 'particle_observer.dll']),
+            ('imports', ['dumpbin', '/imports', folder / 'particle_observer.dll']),
+            ('fake-driver', [folder / 'observer-controls.exe', folder / 'fake-driver.jsonl']),
+            ('byte-cap', [folder / 'observer-controls.exe', folder / 'byte-cap.jsonl', '--cap']),
+            ('dll-lifetimes', [folder / 'observer-controls.exe', folder / 'dll-lifetimes.jsonl', folder / 'particle_observer.dll'])]:
+            row = gate.native.command(command, folder / (name + '.log'), folder, timeout=120)
+            binding['commands'].append(dict(row, name=name))
+            require(row['returncode'] == 0 and row['timed_out'] is False, 'Observer build/control failed: ' + name)
+        for name in ('particle_observer.dll', 'observer-controls.exe'):
+            gate.pe64(folder / name)
+        require('vulkan-1.dll' not in (folder / 'imports.log').read_text().lower(), 'Observer unexpectedly links a Vulkan loader')
+        exports = (folder / 'exports.log').read_text()
+        require(all(n in exports for n in ('vkNegotiateLoaderLayerInterfaceVersion', 'vkGetInstanceProcAddr', 'vkGetDeviceProcAddr')),
+            'Observer loader exports absent')
+        binding['fake_driver'] = trace_readback(folder / 'fake-driver.jsonl', 'fake-driver')
+        binding['dll_lifetimes'] = trace_readback(folder / 'dll-lifetimes.jsonl', 'dll-lifetimes')
+        capped = folder / 'byte-cap.jsonl'
+        cap_rows = [json.loads(line) for line in capped.read_text().splitlines()]
+        require(capped.stat().st_size <= 32 * 1024 * 1024 and cap_rows[-1]['event'] == 'trace_end'
+            and cap_rows[-1]['complete'] is False and sum(r['event'] == 'trace_truncated' for r in cap_rows) == 1,
+            'Observer output cap did not retain an incomplete terminal state')
+        binding['byte_cap'] = {'bytes': capped.stat().st_size, 'sha256': sha(capped), 'complete': False}
+        save(folder / 'VkLayer_openmw_particle_trace.json', {'file_format_version': '1.2.0', 'layer': {
+            'name': OBSERVER_NAME, 'type': 'GLOBAL', 'library_path': str(folder / 'particle_observer.dll'),
+            'api_version': '1.4.357', 'implementation_version': 1,
+            'description': 'Diagnostic passive queue and timeline observation; no extra GPU waits or counter queries',
+            'functions': {'vkNegotiateLoaderLayerInterfaceVersion': 'vkNegotiateLoaderLayerInterfaceVersion'}}})
+        binding['files'] = {name: sha(folder / name) for name in ('particle_observer.dll', 'observer-controls.exe',
+            'VkLayer_openmw_particle_trace.json', 'vulkan-headers.tar.gz')}
+        binding['sources'] = {name: sha(harness / name) for name in ('CI/particle_timeline_layer.cpp', 'CI/test_particle_timeline_layer.cpp')}
+        binding['header_files'] = gate.files(headers)
+        binding['result'] = 'PASS_BUILD_CONTROLS_ONLY'
+    finally:
+        save(folder / 'build-binding.json', binding)
+
+
+def register_observer(manifest, receipt):
+    import winreg
+    key = r'SOFTWARE\Khronos\Vulkan\ExplicitLayers'
+    value = str(manifest.resolve())
+    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key, 0,
+            winreg.KEY_READ | winreg.KEY_WRITE | winreg.KEY_WOW64_64KEY) as handle:
+        try:
+            previous, kind = winreg.QueryValueEx(handle, value)
+        except FileNotFoundError:
+            previous, kind = None, None
+        state = {'state': 'planned', 'entries': [{'key': key, 'value': value, 'previous': previous, 'kind': kind}]}
+        save(receipt, state)
+        winreg.SetValueEx(handle, value, 0, winreg.REG_DWORD, 0)
+    state['state'] = 'registered'
+    save(receipt, state)
+
+
+def check_observer(root, harness, gate, execution):
+    folder = root / 'particle-observer'
+    binding = read(folder / 'build-binding.json')
+    require(binding['result'] == 'PASS_BUILD_CONTROLS_ONLY' and binding['execution'] == execution, 'Observer producer differs')
+    require(all(sha(folder / n) == d for n, d in binding['files'].items())
+        and all(sha(harness / n) == d for n, d in binding['sources'].items()), 'Observer bytes changed')
+    require(gate.files(folder / 'headers/Vulkan-Headers-1.4.357/include') == binding['header_files'], 'Observer headers changed')
+    return binding
+
+
+def execute_observed(root, harness, output):
+    gate = helpers(root)
+    execution = identities(root, harness)
+    require(read(output / 'prepared.json')['execution'] == execution, 'Observed execution differs from preparation')
+    manifest = verify_inputs(root, output, gate)
+    observer = root / 'particle-observer'
+    binding = check_observer(root, harness, gate, execution)
+    build, results = root / 'build', root / 'native-part-2'
+    require(not build.exists() and not results.exists(), 'Observed build/result directory is not fresh')
+    shutil.copytree(output / 'bundle/payload', build)
+    results.mkdir()
+    current = build / 'windows-vulkan-tests'
+    current.mkdir()
+    result = {'scope': 'DIAGNOSTIC_PASSIVE_OBSERVED_FULL_PARTITION_NOT_NORMAL_ACCEPTANCE',
+        'result': 'DIAGNOSTIC_FAIL', 'producer': manifest['source'], 'execution': execution,
+        'bundle_manifest_sha256': MANIFEST, 'observer_build_binding_sha256': sha(observer / 'build-binding.json'),
+        'runs': [], 'errors': []}
+    try:
+        result['context_before'] = context(gate.native, root, results, 'cpu-before.json')
+        gate.native.require_command(['pwsh', '-NoProfile', '-File', root / 'CI/setup_windows_gl_tests.ps1',
+            '-BuildDirectory', build, '-DepsDirectory', root / 'deps'], results / 'stage-wgl.log', root)
+        gate.native.stage(root, build, current)
+        result['runtime_before'], pins = runtime_snapshot(gate, root)
+        require(result['runtime_before'] == pins, 'Observed runtime differs from original pins')
+        base_env = gate.native.cleaned_test_env(root, build, current)
+        listing = results / 'openmw-tests-registrations.log'
+        gate.native.require_command([build / 'openmw-tests.exe', '--gtest_list_tests', '--gtest_color=no'], listing, build, base_env, 120)
+        ordered = gate.native.registered_tests(listing.read_text(encoding='utf-8', errors='replace'))
+        expected = catalog_check(ordered)
+        save(results / 'openmw-tests-registrations.json', ordered)
+        register_observer(observer / 'VkLayer_openmw_particle_trace.json', results / 'observer-registry.json')
+        env = dict(base_env, VK_LAYER_PATH=str(observer) + os.pathsep + base_env['VK_LAYER_PATH'],
+            VK_INSTANCE_LAYERS=OBSERVER_NAME, OPENMW_PARTICLE_TRACE_FILE=str(results / 'timeline.jsonl'))
+        result['observer_environment_changes'] = {k: {'original': base_env.get(k), 'observed': v}
+            for k, v in env.items() if base_env.get(k) != v}
+        # Actual loader smoke uses an immutable empty-frame test, in a separate child and private caches.
+        smoke = results / 'loader-smoke'
+        smoke.mkdir()
+        private = observer / 'smoke-private'
+        for name in ('tmp', 'mesa', 'xdg'):
+            (private / name).mkdir(parents=True)
+        require(not gate.files(private), 'Loader smoke cache is not empty')
+        smoke_env = dict(env, TMP=str(private / 'tmp'), TEMP=str(private / 'tmp'), TMPDIR=str(private / 'tmp'),
+            MESA_SHADER_CACHE_DIR=str(private / 'mesa'), XDG_CACHE_HOME=str(private / 'xdg'),
+            OPENMW_PARTICLE_TRACE_FILE=str(smoke / 'timeline.jsonl'),
+            OPENMW_TEST_SHADER_DUMP_DIR=str(smoke / 'shader-dump'), OPENMW_SHADER_DUMP_DIR=str(smoke / 'shader-dump'))
+        (smoke / 'shader-dump').mkdir()
+        smoke_case = 'VulkanFrame.submits_ten_empty_frames'
+        smoke_row = gate.native.command([build / 'components-tests.exe', '--gtest_filter=' + smoke_case, '--gtest_color=no',
+            '--gtest_output=xml:' + str(smoke / 'components.xml')], smoke / 'components.log', build, smoke_env, 120)
+        smoke_row.update(binary_sha256=sha(build / 'components-tests.exe'), timeout_seconds=120,
+            scope='ACTUAL_LOADER_SMOKE_ONLY_NOT_ENGINE_PARTITION', private_cache_before={},
+            private_cache_after=gate.files(private), environment={k: smoke_env[k] for k in
+                ('TMP', 'TEMP', 'TMPDIR', 'MESA_SHADER_CACHE_DIR', 'XDG_CACHE_HOME', 'VK_LAYER_PATH', 'VK_INSTANCE_LAYERS', 'OPENMW_PARTICLE_TRACE_FILE')})
+        save(smoke / 'process.json', smoke_row)
+        require(smoke_row['returncode'] == 0 and smoke_row['timed_out'] is False, 'Actual observer loader smoke failed')
+        smoke_counts = gate.check_xml(smoke / 'components.xml', [smoke_case])
+        require(smoke_counts['completed'] == 1 and smoke_counts['skipped'] == 0, 'Loader smoke did not execute')
+        smoke_errors = []
+        gate.strict.scan_log(smoke / 'components.log', smoke_errors)
+        require(not smoke_errors, 'Loader smoke validation failed: ' + str(smoke_errors))
+        result['loader_smoke'] = trace_readback(smoke / 'timeline.jsonl', 'smoke')
+        save(smoke / 'trace-readback.json', result['loader_smoke'])
+        # Full process keeps the original TEMP/cache policy, partition/filter and 3600s deadline.
+        env.update(GTEST_TOTAL_SHARDS='8', GTEST_SHARD_INDEX='2', GTEST_SHARD_STATUS_FILE=str(results / 'shard-ack'))
+        xml, log = results / 'openmw-tests.xml', results / 'openmw-tests.log'
+        row = gate.native.command([build / 'openmw-tests.exe', '--gtest_filter=*', '--gtest_color=no',
+            '--gtest_output=xml:' + str(xml)], log, build, env, 3600)
+        row.update(name='openmw-tests', expected_cases=expected, timeout_seconds=3600,
+            binary_sha256=sha(build / 'openmw-tests.exe'), xml_sha256=sha(xml) if xml.is_file() else None,
+            log_sha256=sha(log), shard_acknowledged=(results / 'shard-ack').is_file(),
+            environment={k: v for k, v in env.items() if k.startswith(('GTEST_', 'VK_', 'OPENMW_TEST_', 'OPENMW_SHADER_', 'OPENMW_PARTICLE_'))
+                or k in ('LP_NUM_THREADS', 'GALLIUM_DRIVER', 'LIBGL_ALWAYS_SOFTWARE', 'TMP', 'TEMP', 'TMPDIR', 'MESA_SHADER_CACHE_DIR', 'XDG_CACHE_HOME')})
+        result['runs'].append(row)
+        save(results / 'openmw-tests-run.json', row)
+        shutil.copytree(current, results / 'windows-vulkan-tests')
+        result['validation'] = validate_result(gate, root, results, row, expected)
+    except Exception as error:
+        result['errors'].append(type(error).__name__ + ': ' + str(error))
+    finally:
+        if (results / 'timeline.jsonl').is_file():
+            try:
+                result['trace'] = trace_readback(results / 'timeline.jsonl', 'full')
+                save(results / 'trace-readback.json', result['trace'])
+            except Exception as error:
+                result['errors'].append('Trace: ' + type(error).__name__ + ': ' + str(error))
+        try:
+            result['runtime_after'], pins = runtime_snapshot(gate, root)
+            require(result['runtime_after'] == result.get('runtime_before') == pins, 'Observed runtime changed')
+            check_observer(root, harness, gate, execution)
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        # The observer, ordinary registry and WGL restorations are independent attempts.
+        try:
+            gate.native.cleanup(results / 'observer-registry.json')
+        except Exception as error:
+            result['errors'].append('Observer cleanup: ' + type(error).__name__ + ': ' + str(error))
+        result['errors'].extend(cleanup(gate, root, build, current, results))
+        try:
+            result['context_after'] = context(gate.native, root, results, 'cpu-after.json')
+            shutil.copytree(current, results / 'windows-vulkan-tests', dirs_exist_ok=True)
+            gl = build / 'windows-gl-test-runtime.json'
+            if gl.is_file(): shutil.copy2(gl, results / gl.name)
+            require(read(current / 'registry.json')['state'] == 'restored'
+                and read(results / 'observer-registry.json')['state'] == 'restored', 'Observed registry remains')
+            require(read(gl)['state'] == 'removed-before-packaging-or-after-tests', 'Observed WGL runtime remains')
+            require(all(sha(build / n) == d for n, d in manifest['files'].items()), 'Observed compiled input changed')
+            require(identities(root, harness) == execution, 'Observed source/execution changed')
+            verify_inputs(root, output, gate)
+            result['inputs_revalidated'] = True
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        if not result['errors'] and 'validation' in result and 'trace' in result:
+            result['result'] = 'DIAGNOSTIC_OBSERVED_PARTITION_PASS_NOT_NORMAL_ACCEPTANCE'
+        result['evidence_files'] = gate.files(results)
+        save(results / 'diagnostic-result.json', result)
+    require(result['result'] == 'DIAGNOSTIC_OBSERVED_PARTITION_PASS_NOT_NORMAL_ACCEPTANCE',
+        'Observed diagnostic failed; original result and trace retained')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('prepare', 'run', 'run-isolated'))
+    parser.add_argument('action', choices=('prepare', 'run', 'run-isolated', 'build-observer', 'run-observed'))
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--harness', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     require(os.name == 'nt', 'This replay requires its actual Windows runner')
-    function = {'prepare': prepare, 'run': execute, 'run-isolated': execute_focused}[args.action]
+    if args.action == 'build-observer':
+        build_observer(args.source.resolve(), args.harness.resolve())
+        return
+    function = {'prepare': prepare, 'run': execute, 'run-isolated': execute_focused, 'run-observed': execute_observed}[args.action]
     function(args.source.resolve(), args.harness.resolve(), args.output.resolve())
 
 

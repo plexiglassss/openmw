@@ -391,6 +391,49 @@ class ReplayControls(unittest.TestCase):
                 if fail_at == 0:
                     self.assertIn('followups_not_run', result)
 
+    def test_trace_rejects_truncation_reset_missing_return_and_false_device_loss(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / 'trace.jsonl'
+            semaphore = {'handle': 4, 'name': 'frame timeline'}
+            rows = [{'event': 'trace_start', 'schema': 1, 'max_bytes': 33554432, 'passive': True,
+                'sampler': False, 'extra_waits_or_counter_queries': 0, 'module_pinned': True,
+                'local_timezone_available': True, 'local_utc_offset_seconds': 3600},
+                {'event': 'instance_create', 'instance': 1}, {'event': 'device_create', 'device': 2},
+                {'event': 'queue', 'device': 2, 'queue': 3},
+                {'event': 'object_name', 'name': 'frame timeline'}, {'event': 'object_name', 'name': 'frame commands 0'},
+                {'event': 'submit', 'device': 2, 'call': 1, 'api': 'vkQueueSubmit2', 'count': 1,
+                    'submits': [{'wait_count': 0, 'waits': [], 'command_count': 1, 'commands': [{'handle': 5}],
+                        'signal_count': 1, 'signals': [{'semaphore': semaphore, 'value': 2}]}]},
+                {'event': 'call_return', 'call': 1, 'api': 'vkQueueSubmit2', 'result': 0, 'actual_device_lost': False},
+                {'event': 'counter', 'device': 2, 'semaphore': semaphore, 'value': 1},
+                {'event': 'wait', 'device': 2, 'call': 2, 'api': 'vkWaitSemaphores', 'timeout_ns': 5000000000,
+                    'count': 1, 'semaphores': [{'semaphore': semaphore, 'target': 2, 'last_observed_counter': None}]},
+                {'event': 'call_return', 'call': 2, 'api': 'vkWaitSemaphores', 'result': 2, 'actual_device_lost': False},
+                {'event': 'counter', 'device': 999, 'semaphore': semaphore, 'value': 999},
+                {'event': 'counter', 'device': 2, 'semaphore': semaphore, 'value': 2},
+                {'event': 'idle_wait', 'device': 2, 'call': 3, 'api': 'vkDeviceWaitIdle'},
+                {'event': 'call_return', 'call': 3, 'api': 'vkDeviceWaitIdle', 'result': 0, 'actual_device_lost': False},
+                {'event': 'device_destroy', 'device': 2}, {'event': 'instance_destroy', 'instance': 1}]
+            for index, row in enumerate(rows[1:], 1):
+                row['sequence'] = index
+            rows.append({'event': 'trace_end', 'complete': True, 'events': len(rows) - 1})
+            def write(value):
+                path.write_text(''.join(json.dumps(r) + '\n' for r in value))
+            write(rows)
+            result = replay.trace_readback(path, 'full')
+            self.assertEqual([r['value'] for r in result['timeouts'][0]['subsequent_application_counters']], [2])
+            self.assertEqual(result['header']['local_utc_offset_seconds'], 3600)
+            mutations = [(0, 'module_pinned', False), (0, 'sampler', True), (0, 'local_timezone_available', False),
+                (-1, 'complete', False), (-1, 'events', 1), (10, 'actual_device_lost', True), (6, 'count', 2)]
+            for index, key, value in mutations:
+                altered = copy.deepcopy(rows); altered[index][key] = value; write(altered)
+                with self.subTest(index=index, key=key), self.assertRaises(ValueError):
+                    replay.trace_readback(path, 'full')
+            for altered in (rows[:-1], rows[:10] + rows[11:], rows + rows, rows[:1] + [{'event': 'trace_truncated'}] + rows[1:]):
+                write(altered)
+                with self.assertRaises(ValueError):
+                    replay.trace_readback(path, 'full')
+
 
 if __name__ == '__main__':
     unittest.main()
