@@ -662,6 +662,14 @@ Logi i ustawienia zmienione za pomocą programu uruchamiającego i w grze zostan
         <source>User config directory used because %1 contains the line config=%2.</source>
         <translation>Katalog konfiguracyjny użytkownika używany, ponieważ %1 zawiera wiersz config=%2.</translation>
     </message>
+    <message>
+        <source>Use interface font size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use current layout</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>MainWindow</name>
@@ -1480,6 +1488,58 @@ Logi i ustawienia zmienione za pomocą programu uruchamiającego i w grze zostan
     <message>
         <source>Active Config Directories</source>
         <translation>Aktywne katalogi konfiguracyjne</translation>
+    </message>
+    <message>
+        <source>Journal Text</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Size of journal entries, quest and topic text, quest/topic lists and the alphabetical index. Page numbers and button labels have separate size controls.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alignment</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alignment of journal prose. Justified text expands spaces on wrapped lines; the last line of each paragraph stays left aligned. Headings keep their original alignment.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Centred</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Right</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Justified</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Page Number Size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Font size of the journal page numbers. Use current layout preserves their original font height.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Button Label Scale</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Scale of the journal button artwork, including Options, Close, navigation and quest/topic controls. 100% is the original size; lower values make the labels smaller.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 </TS>

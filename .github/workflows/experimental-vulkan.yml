@@ -39,7 +39,9 @@ jobs:
       - uses: actions/checkout@v6
 
       - name: Check native evidence verifier controls
-        run: python3 -m unittest discover -s CI -p test_windows_vulkan_native.py
+        run: |
+          python3 -m unittest discover -s CI -p test_windows_vulkan_native.py
+          python3 -m unittest discover -s CI -p test_vulkan_progress.py
 
       - name: Install native Vulkan and virtual display dependencies
         run: |

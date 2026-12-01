@@ -170,6 +170,14 @@ jobs:
         ${{ inputs.package && '-D "VCREDIST64=$env:VCToolsRedistDir/vc_redist.x64.exe"' || '' }}
         -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
 
+    - name: Check generated translations before expensive native compilation
+      if: ${{ inputs.defer-vulkan-native }}
+      run: |
+        cmake --build build --target translations
+        if ($LASTEXITCODE) { throw 'Qt translation generation failed' }
+        git diff --exit-code HEAD --
+        if ($LASTEXITCODE) { throw 'Generated translations changed the pinned source' }
+
     - name: Check compiler cache configuration
       if: ${{ inputs.diagnostic-fast }}
       run: |
@@ -361,23 +369,21 @@ jobs:
         python CI/verify_vulkan_windows_package.py --build build --install install --output build/vulkan-package-verification.json
         if ($LASTEXITCODE) { throw 'Installed Vulkan Windows package verification failed' }
 
-    - name: Preserve exact compiled inputs for separate native runners
-      if: ${{ inputs.defer-vulkan-native }}
-      run: python CI/windows_vulkan_native.py bundle --build build --install install --output native-windows-bundle
-
-    - name: Store exact native execution bundle
-      if: ${{ inputs.defer-vulkan-native }}
-      uses: actions/upload-artifact@v6
-      with:
-        name: openmw-windows-${{ inputs.msvc }}-vulkan-native-bundle-${{ github.sha }}
-        if-no-files-found: error
-        path: native-windows-bundle/
-
     - name: Store OpenMW archived pdb files
       uses: actions/upload-artifact@v6
       with:
         name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}pdb-${{ github.sha }}
         path: ${{ github.workspace }}/pdb/*
+
+    - name: Retain package verification with native execution still pending
+      if: ${{ inputs.defer-vulkan-native }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ inputs.msvc }}-vulkan-package-verified-native-pending-${{ github.sha }}
+        if-no-files-found: error
+        path: |
+          build/vulkan-package-verification.json
+          build/vulkan-package-*.log
 
     - name: Store OpenMW build artifacts
       uses: actions/upload-artifact@v6
@@ -391,6 +397,59 @@ jobs:
       with:
         name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}sym-store-${{ github.sha }}
         path: ${{ github.workspace }}/SymStore/*
+
+    - name: Record unverified native inputs for recovery only
+      if: ${{ inputs.defer-vulkan-native }}
+      shell: pwsh
+      run: |
+        $recovery = @{
+          result = 'UNVERIFIED_RECOVERY_INPUTS_ONLY'
+          commit = (git rev-parse HEAD)
+          tree = (git rev-parse 'HEAD^{tree}')
+          run_id = $env:GITHUB_RUN_ID
+          run_attempt = $env:GITHUB_RUN_ATTEMPT
+          native_binaries = @{}
+        }
+        foreach ($name in @('components-tests', 'openmw-tests', 'openmw-cs-tests')) {
+          $recovery.native_binaries[$name] = (Get-FileHash "build/$name.exe" -Algorithm SHA256).Hash.ToLowerInvariant()
+        }
+        $recovery | ConvertTo-Json -Depth 4 | Set-Content -Encoding utf8 build/unverified-native-recovery.json
+        git diff --binary HEAD -- | Set-Content -Encoding utf8 build/unverified-native-source.diff
+
+    - name: Retain unverified native inputs before the bundle guard
+      if: ${{ inputs.defer-vulkan-native }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ inputs.msvc }}-vulkan-UNVERIFIED-native-inputs-${{ github.sha }}
+        if-no-files-found: error
+        path: |
+          build/components-tests.exe
+          build/openmw-tests.exe
+          build/openmw-cs-tests.exe
+          build/*.dll
+          build/apps/components_tests/data/
+          build/apps/openmw_tests/data/
+          build/CMakeCache.txt
+          build/compile_commands.json
+          build/vulkan-package-verification.json
+          build/vulkan-package-*.log
+          build/unverified-native-recovery.json
+          build/unverified-native-source.diff
+
+    # Retain the verified distribution and compiled PEs before creating the
+    # native-test bundle. A later evidence-checker failure must not discard
+    # the exact compiled inputs needed for a source-bound replay.
+    - name: Preserve exact compiled inputs for separate native runners
+      if: ${{ inputs.defer-vulkan-native }}
+      run: python CI/windows_vulkan_native.py bundle --build build --install install --output native-windows-bundle
+
+    - name: Store exact native execution bundle
+      if: ${{ inputs.defer-vulkan-native }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ inputs.msvc }}-vulkan-native-bundle-${{ github.sha }}
+        if-no-files-found: error
+        path: native-windows-bundle/
 
     - name: Store log etc. artifacts
       if: ${{ always() }}
@@ -407,6 +466,9 @@ jobs:
           ${{ github.workspace }}/build/build.ninja
           ${{ github.workspace }}/build/CMakeFiles/rules.ninja
           ${{ github.workspace }}/build/sccache-stats.*
+          ${{ github.workspace }}/build/vulkan-package-verification.json
+          ${{ github.workspace }}/build/unverified-native-recovery.json
+          ${{ github.workspace }}/build/unverified-native-source.diff
 
     - name: Upload to symbol server
       env:

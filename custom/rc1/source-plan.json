@@ -5115,7 +5115,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f6b3372c9ba8b2266a765b83054b64d2e01696c3"
+        "blob": "0d84a2acaab000a84a9f54e81968d087f97d01bf"
       },
       "status": "adapted_for_rc1"
     },
@@ -5883,9 +5883,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "9c05af27947f2f6dfe11bc88c972826447783d79"
+        "blob": "b0c0cbe9c99790a14c6e99eca11645e40862b42c"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks."
     },
     ".github/workflows/framegen-loading.yml": {
       "upstream": null,
@@ -5953,9 +5953,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "57229e17218fab4765a68385c31abab5e0ff3b3b"
+        "blob": "824cb4aab08d97885e45b191bc1a77ff43b04b51"
       },
-      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods."
+      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "CI/Store-Symbols.ps1": {
       "upstream": {
@@ -6151,9 +6151,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "fb07e9fc591642ba80ba300deacbcf60c65dcad7"
+        "blob": "324d4fafbf898cf749881a0cbc1c9ff8e70d9f3a"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks."
     },
     "CI/setup_vulkan_windows.ps1": {
       "upstream": null,
@@ -6186,6 +6186,14 @@
         "blob": "43cf23c8496ca3b630aa1c979d0980332d360fd2"
       },
       "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips."
+    },
+    "CI/test_vulkan_progress.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "eb2129398c1e1510d6f979650cd8cd8b6859f395"
+      },
+      "purpose": "Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks."
     },
     "CI/test_windows_vulkan_native.py": {
       "upstream": null,
@@ -6282,9 +6290,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "0de82962d87be97d74c1e7b43297299f3732454d"
+        "blob": "e9c758b14af98cb506fde49084f0ad285b1ed94e"
       },
-      "purpose": "2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods."
+      "purpose": "2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "CMakeLists.txt": {
       "upstream": {
@@ -16981,9 +16989,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f6b3372c9ba8b2266a765b83054b64d2e01696c3"
+        "blob": "0d84a2acaab000a84a9f54e81968d087f97d01bf"
       },
-      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Keep complete distant scenery during asynchronous optimized-batch preparation; retain validated arrivals and ready sibling batches, bound optional work and retirement, prepare static next-grid resources without gameplay side effects, and verify production handover/ownership plus real graphics compilation. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Update the streaming routing fixture to the reviewed seven-argument AsyncPreparation constructor and explicitly verify CPU2/unresolved8 for normal requests, CPU2/unresolved2 for diagnostic bridges; production engine bytes unchanged. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Extend counted interfaces for pending terrain and native preparation, execute the new routing, and retain all existing traversal, invalidation, cancellation and publication assertions."
+      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Keep complete distant scenery during asynchronous optimized-batch preparation; retain validated arrivals and ready sibling batches, bound optional work and retirement, prepare static next-grid resources without gameplay side effects, and verify production handover/ownership plus real graphics compilation. Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Update the streaming routing fixture to the reviewed seven-argument AsyncPreparation constructor and explicitly verify CPU2/unresolved8 for normal requests, CPU2/unresolved2 for diagnostic bridges; production engine bytes unchanged. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Extend counted interfaces for pending terrain and native preparation, execute the new routing, and retain all existing traversal, invalidation, cancellation and publication assertions. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "custom/performance-tests/test-transition-preload.py": {
       "upstream": null,
@@ -18445,9 +18453,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "d2d6cf876a94853079f2f725e7891cafce1a0a9a"
+        "blob": "b13b2bfbc90f66de41092b1df3b5daa360d6cbc0"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_de.ts": {
       "upstream": {
@@ -18456,9 +18464,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "c35ef45b10403efa0a28a7d6086f4de0302cc40e"
+        "blob": "350b2c2db4c9992b91c1618879b11025e6c61d71"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_en.ts": {
       "upstream": {
@@ -18467,9 +18475,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "95d5a5b4d93420e0c754a273f24381ce6ef318e1"
+        "blob": "b5c49f69d94686f706f4ad1a6ac5e77979b975c8"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_fr.ts": {
       "upstream": {
@@ -18478,9 +18486,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "7062f7d957a2e95a1511ccb924ee90db02e72185"
+        "blob": "8e8b1956a8177fd83be4750bbebe5f1e59289bd0"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_pl.ts": {
       "upstream": {
@@ -18489,9 +18497,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "e248eca019c26c45d3029f95af18a1fb1932dbdf"
+        "blob": "7b68f702cb75b22fbc98232ab79c40e268084b2f"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_ru.ts": {
       "upstream": {
@@ -18500,9 +18508,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "75b9ed4051bdc0136266c884ec37138db7865331"
+        "blob": "6d9cceba9d856584c94583f4f5bca52894742c3b"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/lang/launcher_sv.ts": {
       "upstream": {
@@ -18511,9 +18519,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "3a6d2f972ed9de89a7b09559e03252daa00447c4"
+        "blob": "fe4d69a157bd70e032e19314cfbf06fbcee8c3aa"
       },
-      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite."
+      "purpose": "2026-11-30 Vulkan migration: Supply renderer resources, translations, licenses or documentation without importing the donor Lua/UI rewrite. Record exact generated Qt catalogs, strict early source verification, retained Windows outputs, linear evidence enumeration, and corrected production streaming fixture; renderer source and native gates unchanged."
     },
     "files/licenses/glslang.txt": {
       "upstream": null,

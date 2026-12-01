@@ -59,11 +59,13 @@ def read(path):
 
 def files(root):
     result = {}
+    folded = set()
     for path in sorted(root.rglob('*')):
         require(not path.is_symlink(), 'Symbolic link in native artifact: ' + str(path))
         if path.is_file():
             name = path.relative_to(root).as_posix()
-            require(name.casefold() not in {n.casefold() for n in result}, 'Ambiguous Windows artifact path')
+            require(name.casefold() not in folded, 'Ambiguous Windows artifact path')
+            folded.add(name.casefold())
             result[name] = sha(path)
     return result
 

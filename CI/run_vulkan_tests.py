@@ -9,6 +9,7 @@ import sys
 import tempfile
 import time
 import xml.etree.ElementTree as ET
+from datetime import datetime, timezone
 from pathlib import Path
 
 import check_vulkan_tests
@@ -46,8 +47,82 @@ def split_log(text, folder):
 def clear_results(output):
     for name in ("components.xml", "components.log", "openmw.xml", "openmw.log", "runner.json"):
         (output / name).unlink(missing_ok=True)
-    for name in ("tests", "shader-dump", "shards"):
+    for name in ("tests", "shader-dump", "shards", "diagnostics"):
         shutil.rmtree(output / name, ignore_errors=True)
+
+
+def read_diagnostic(path, limit=16384):
+    """Bounded, read-only process information; an unavailable field is not a test failure."""
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as source:
+            return {"text": source.read(limit)}
+    except OSError as error:
+        return {"unavailable": str(error)}
+
+
+def diagnostic_snapshot(job, started, event, proc_root=Path("/proc")):
+    process = job["process"]
+    snapshot = {
+        "event": event,
+        "observed_utc": datetime.now(timezone.utc).isoformat(),
+        "elapsed_seconds": round(time.monotonic() - started, 3),
+        "pid": process.pid,
+        "suite": job["name"],
+        "shard": job["index"],
+        "returncode": process.returncode,
+        "note": "Diagnostic observation only; native results and timeout policy are unchanged.",
+    }
+    try:
+        with job["log"].open("rb") as source:
+            source.seek(0, 2)
+            size = source.tell()
+            source.seek(max(0, size - 65536))
+            tail = source.read(65536).decode("utf-8", errors="replace")
+        markers = re.findall(r"^\[ RUN      \] (\S+)", tail, re.MULTILINE)
+        if markers:
+            job["diagnostic_testcase"] = markers[-1]
+        snapshot.update(log_bytes=size, latest_observed_testcase=job.get("diagnostic_testcase"))
+        if event == "timeout":
+            snapshot["log_tail"] = tail.splitlines()[-100:]
+    except OSError as error:
+        snapshot["log_unavailable"] = str(error)
+    proc = proc_root / str(process.pid)
+    snapshot["process"] = {name: read_diagnostic(proc / name) for name in ("status", "stat", "wchan")}
+    if event == "timeout":
+        try:
+            tasks = sorted((proc / "task").iterdir(), key=lambda path: int(path.name))
+            snapshot["thread_count"] = len(tasks)
+            snapshot["threads_truncated"] = len(tasks) > 512
+            snapshot["threads"] = [
+                {"tid": int(task.name), **{name: read_diagnostic(task / name) for name in ("comm", "stat", "wchan", "stack")}}
+                for task in tasks[:512]
+            ]
+        except (OSError, ValueError) as error:
+            snapshot["threads_unavailable"] = str(error)
+    return snapshot
+
+
+def record_diagnostic(job, output, started, event):
+    """Never let optional observation alter process execution or the native verdict."""
+    try:
+        snapshot = diagnostic_snapshot(job, started, event)
+        folder = output / "diagnostics" / f"{job['name']}-{job['index']}"
+        folder.mkdir(parents=True, exist_ok=True)
+        with (folder / "progress.jsonl").open("a", encoding="utf-8") as target:
+            target.write(json.dumps(snapshot) + "\n")
+        if event == "timeout":
+            (folder / "timeout.json").write_text(json.dumps(snapshot, indent=2) + "\n", encoding="utf-8")
+        print(
+            f"Native progress {snapshot['observed_utc']}: {job['name']}-{job['index']} "
+            f"pid={snapshot['pid']} {event} elapsed={snapshot['elapsed_seconds']}s "
+            f"latest={snapshot.get('latest_observed_testcase')}",
+            flush=True,
+        )
+    except Exception as error:
+        try:
+            print(f"Optional native diagnostic unavailable: {error}", file=sys.stderr, flush=True)
+        except Exception:
+            pass
 
 
 def run_suite(name, binary, output, env, timeout, run_all):
@@ -163,14 +238,23 @@ def run_sharded(suites, output, env, timeout, run_all, shards, cache):
     for job in jobs:
         job.update(timed_out=False, seconds=0.0)
     waiting = [job for job in jobs if "process" in job]
+    next_progress = started
     while waiting:
         late = time.monotonic() > started + timeout
+        progress_due = time.monotonic() >= next_progress
+        if progress_due:
+            next_progress = time.monotonic() + 60
         for job in list(waiting):
             if job["process"].poll() is None and not late:
+                if progress_due:
+                    record_diagnostic(job, output, started, "running")
                 continue
             if job["process"].poll() is None:
+                record_diagnostic(job, output, started, "timeout")
                 vulkan_ci.stop_group(job["process"])
                 job["timed_out"] = True
+            else:
+                record_diagnostic(job, output, started, "completed")
             job["returncode"] = job["process"].returncode
             job["seconds"] = round(time.monotonic() - started, 1)
             waiting.remove(job)
