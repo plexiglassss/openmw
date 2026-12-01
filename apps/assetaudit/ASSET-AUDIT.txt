@@ -1,3 +1,6 @@
+For the new usage follow-up and failed-load trace, read ASSET-USAGE.txt.
+The full-scan instructions below describe Run-Asset-Audit.cmd.
+
 OpenMW Asset Audit — separate read-only diagnostic
 
 From Command Prompt in the extracted tool folder, run Run-Asset-Audit.cmd "F:\Modding\OpenMW-Vulkan-Profile"
@@ -13,7 +16,7 @@ configuration chain, case-insensitive VFS and loose-file/BSA precedence.
 The convenience launcher forwards up to eight extra command-line tokens; use
 openmw-asset-audit.exe directly for longer advanced option lists.
 
-This tool does not start the game, render a world, run Lua/MWScript, load saves,
+This tool does not start the game, render a world, run Lua/MWScript, restore saved games,
 compile gameplay shaders, or modify any data/mod/profile files. It only creates
 a new report directory. Models and decoded image/material caches are released
 after every asset; geometry and textures are not accumulated for the whole loadout.

@@ -3,7 +3,7 @@ name: Standalone asset audit tool
 on:
   workflow_dispatch:
   push:
-    branches: [experimental/asset-audit-20261201]
+    branches: [experimental/asset-audit-20261201, experimental/asset-usage-20261201]
 
 permissions:
   contents: read
@@ -74,6 +74,9 @@ jobs:
           if ($LASTEXITCODE) { throw 'Auditor installation failed' }
           ./custom/combined-performance/stage-msvc-runtime.ps1 -PackageRoot install-audit
           "Ref ${{ github.ref }}`nRun ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`nCommit ${{ github.sha }}`n" | Set-Content -Encoding utf8 install-audit/CI-ID.txt
+
+      - name: Stage the checksum-pinned portable analysis runtime
+        run: python CI/stage_asset_usage_runtime.py --install install-audit --download python-embed.zip
 
       - name: Verify DLL closure, installed bytes, source identity and actual native asset fixtures
         run: python CI/verify_asset_audit_package.py --build build-audit --install install-audit --output audit-verification

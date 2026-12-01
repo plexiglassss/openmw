@@ -8,7 +8,8 @@ if (WIN32)
 endif()
 if (NOT APPLE)
     install(TARGETS openmw-asset-audit ${runtime_dependency_arguments})
-    install(FILES Run-Asset-Audit.cmd ASSET-AUDIT.txt DESTINATION ${CMAKE_INSTALL_BINDIR})
+    install(FILES Run-Asset-Audit.cmd ASSET-AUDIT.txt Run-Asset-Usage-Review.cmd Trace-Asset-Failures.cmd
+        asset_usage.py asset_trace.py asset_usage_wizard.py engine-resource-rules.json ASSET-USAGE.txt DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()
 
 if (MINGW)

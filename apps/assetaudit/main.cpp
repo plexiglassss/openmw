@@ -57,6 +57,8 @@
 #include <components/vfs/manager.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
 
+#include "usage.hpp"
+
 namespace
 {
     namespace fs = std::filesystem;
@@ -251,6 +253,10 @@ namespace
         bool incomplete = false;
         std::size_t nextRecord = 0;
         std::size_t limit = 0;
+        bool targeted = false, fingerprintOnly = false;
+        std::set<std::string> targets;
+        std::string indexSha256;
+        std::unique_ptr<AssetAudit::Usage> usage;
         std::chrono::steady_clock::time_point start = std::chrono::steady_clock::now();
         std::chrono::steady_clock::time_point lastProgress = start;
 
@@ -464,6 +470,7 @@ namespace
                 issue("error", "input_read_failed", name, e.what());
                 return;
             }
+            if (usage) usage->plugin(source, name, groundcover);
             const std::string extension = Misc::StringUtils::lowerCase(utf8(source.extension()));
             if (extension == ".omwscripts")
             {
@@ -498,6 +505,7 @@ namespace
                     const auto offset = reader.getFileOffset();
                     const std::string type = reader.getRecName().toString();
                     reader.getRecHeader();
+                    if (reader.getRecordFlags() & ESM::FLAG_Ignored) { reader.skipRecord(); continue; }
                     const std::size_t sequence = ++nextRecord;
                     ++counts["plugin_records"];
                     ++recordTypes[type];
@@ -643,6 +651,8 @@ namespace
                         hashes[asset] = hasher.finish();
                     if (cancelled)
                         result = "cancelled";
+                    else if (fingerprintOnly)
+                        check = "sha256_only_not_validated";
                     else if (meshes.count(ext))
                     {
                         check = "native_nif_parse_and_scene";
@@ -910,7 +920,7 @@ namespace
         }
         void finish()
         {
-            counts["assets_not_finished"] = providers.size() - counts["assets_finished"];
+            counts["assets_not_finished"] = (targeted ? counts["selected_existing_assets"] : providers.size()) - counts["assets_finished"];
             counts["error_findings"]
                 = std::count_if(issues.begin(), issues.end(), [](const auto& i) { return i.severity == "error"; });
             counts["warning_findings"] = issues.size() - counts["error_findings"];
@@ -921,10 +931,11 @@ namespace
             Json j;
             j.beginObject()
                 .pair("schema", "openmw-asset-audit-1")
+                .pair("targeted", targeted).pair("fingerprint_only", fingerprintOnly).pair("vfs_index_sha256", indexSha256)
                 .pair("version", Version::getOpenmwVersionDescription())
                 .pair("status", phase)
                 .pair("scan_complete", !cancelled && !incomplete)
-                .pair("coverage",
+                .pair("coverage", fingerprintOnly ? "Fingerprint pass only: selected file contents are hashed; no asset is natively decoded or validated." : targeted ? "Only selected asset paths are natively checked. Other winning VFS files are indexed but their payloads are not read or validated." :
                     "Declared scope reads winning configured VFS files and runs native NIF/KF scene, image and "
                     "BGSM/BGEM loaders. "
                     "Compressed images retain compressed storage; no texel decompression is claimed. Explicit ESM3 "
@@ -1078,11 +1089,11 @@ namespace
                  << "<p>Grouped by the plugin that declares an asset and by the exact source of a mesh or material "
                     "that requests a dependency. A shared problem can appear in more than one group. These are source "
                     "paths, not guessed Nexus mod identities.</p>"
-                 << "<p>NIF/KF and OSG/Collada scenes, images and BGSM/BGEM materials use native loaders. Compressed "
+                 << (fingerprintOnly ? "<p>Fingerprint pass only. No assets were natively decoded or validated.</p>" : targeted ? "<p>Selected asset paths only; other files are indexed but not validated. See assets.jsonl for the checks actually performed.</p>" : "<p>NIF/KF and OSG/Collada scenes, images and BGSM/BGEM materials use native loaders. Compressed "
                     "images retain compressed storage; texel decompression is untested. Other formats receive "
                     "byte-read checks only. Dynamic Lua/MWScript paths, GPU rendering and full mod compatibility are "
                     "untested. Only winning VFS copies are decoded; overrides are in <a "
-                    "href=\"assets.jsonl\">assets.jsonl</a>.</p>"
+                    "href=\"assets.jsonl\">assets.jsonl</a>.</p>")
                  << "<p>Overridden/deleted plugin declarations and unused NIF blocks may not be used during gameplay. "
                     "Check each requester status before changing a mod. Missing non-NIF image requests may appear in "
                     "model diagnostics without a separate texture edge. The tool never repairs or deletes files.</p>"
@@ -1188,6 +1199,11 @@ filterFindings();
             "active groundcover plugins");
         add("encoding", bpo::value<std::string>()->default_value("win1252"), "game text encoding");
         add("output", bpo::value<Files::MaybeQuotedPath>(), "new empty report directory, outside scanned data");
+        add("targets", bpo::value<Files::MaybeQuotedPath>(), "UTF-8 file of VFS paths to check; all other asset payloads are skipped");
+        add("check-output", bpo::bool_switch(), "check output safety and exit without writing files");
+        add("usage", bpo::bool_switch(), "export native record/reference usage evidence");
+        add("fingerprint-only", bpo::bool_switch(), "hash selected inputs without native decoding (not an asset validation)");
+        add("save", bpo::value<Files::MaybeQuotedPath>(), "optional read-only, conservative save reference supplement");
         add("max-assets", bpo::value<std::size_t>()->default_value(0),
             "optional bounded diagnostic run; stopping early produces INCOMPLETE");
         Files::ConfigurationManager::addCommonOptions(result);
@@ -1248,10 +1264,27 @@ int runAssetAudit(int argc, char** argv)
                     "Report output must be outside game profile, save and cache directories: " + utf8(path));
         if (fs::exists(output) && (!fs::is_directory(output) || !fs::is_empty(output)))
             throw std::runtime_error("Output directory already exists and is not empty; choose a new directory.");
+        if (variables["check-output"].as<bool>()) return 0;
         fs::create_directories(output);
         audit = std::make_unique<Audit>(variables["encoding"].as<std::string>());
         audit->output = output;
         audit->limit = variables["max-assets"].as<std::size_t>();
+        audit->fingerprintOnly = variables["fingerprint-only"].as<bool>();
+        if (variables.count("targets"))
+        {
+            audit->targeted = true;
+            std::ifstream in(variables["targets"].as<Files::MaybeQuotedPath>(), std::ios::binary);
+            if (!in) throw std::runtime_error("Cannot read targets file");
+            std::string line;
+            while (std::getline(in, line))
+            {
+                if (line.starts_with("\xef\xbb\xbf")) line.erase(0, 3);
+                if (!line.empty() && line.back() == '\r') line.pop_back();
+                if (!line.empty()) audit->targets.insert(std::string(Path(line).value()));
+            }
+            if (in.bad()) throw std::runtime_error("Targets file read failed");
+        }
+        if (variables["usage"].as<bool>()) audit->usage = std::make_unique<AssetAudit::Usage>(output / "usage.jsonl", audit->encoder);
         audit->inventory.open(output / "assets.jsonl", std::ios::binary);
         audit->inventory.exceptions(std::ios::badbit | std::ios::failbit);
         audit->journal.open(output / "issues.jsonl", std::ios::binary);
@@ -1322,6 +1355,16 @@ int runAssetAudit(int argc, char** argv)
             audit->progress();
         }
         audit->vfs.buildIndex();
+        AssetAudit::Sha256 indexHash;
+        for (const auto& [path, providers] : audit->providers)
+        {
+            Json j; j.beginArray().value(path).value(audit->provider(path)).endArray();
+            indexHash.update(j.text()); indexHash.update("\n");
+            if (audit->targets.count(path)) ++audit->counts["selected_existing_assets"];
+        }
+        audit->indexSha256 = indexHash.finish();
+        for (const auto& target : audit->targets)
+            if (!audit->providers.count(target)) ++audit->counts["selected_missing_assets"];
         if (audit->providers.empty())
         {
             audit->incomplete = true;
@@ -1342,10 +1385,37 @@ int runAssetAudit(int argc, char** argv)
                 break;
             audit->plugin(name, collections, true);
         }
+        if (variables.count("save")) audit->hashInput(variables["save"].as<Files::MaybeQuotedPath>());
+        if (audit->usage)
+        {
+            if (variables.count("save"))
+            {
+                const fs::path save = variables["save"].as<Files::MaybeQuotedPath>();
+                audit->usage->save(save);
+            }
+            audit->phase = "script source evidence";
+            for (const auto& [path, unused] : audit->providers)
+            {
+                if (cancelled) break;
+                if (Misc::getFileExtension(path) != "lua") continue;
+                try
+                {
+                    auto in = audit->vfs.get(Path(path));
+                    const auto source = AssetAudit::Usage::readText(*in);
+                    Json j; j.beginObject().pair("event", "lua_source").pair("path", path)
+                        .pair("source", audit->provider(path)).pair("text", source).endObject();
+                    audit->usage->emit(j);
+                }
+                catch (const std::exception& e) { audit->usage->gap(path, e.what()); }
+                audit->progress();
+            }
+            audit->usage->finish();
+        }
         audit->phase = "asset loading";
         audit->progress(true);
         for (const auto& [asset, providers] : audit->providers)
         {
+            if (audit->targeted && !audit->targets.count(asset)) continue;
             if (cancelled)
                 break;
             if (audit->limit && audit->counts["assets_finished"] >= audit->limit)

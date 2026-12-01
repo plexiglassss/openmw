@@ -1,0 +1,162 @@
+[
+  {
+    "path": "textures/omw/water_nm.png",
+    "source": "apps/openmw/mwrender/water.cpp",
+    "source_sha256": "7ddf5d2fd35152fe51e856056f0f225dee480afc3c7d1cde66f76ea2bbe975fa"
+  },
+  {
+    "path": "textures/omw_map_color_palette.dds",
+    "source": "apps/openmw/mwrender/globalmap.cpp",
+    "source_sha256": "457e56ecd60689cbec782cff5ef24bdc962e1cabc9fefa1c32314bc60e6d5794"
+  },
+  {
+    "path": "textures/_land_default.dds",
+    "source": "apps/openmw/mwrender/renderingmanager.cpp",
+    "source_sha256": "525b34abb9a16697b03b7b820828853ed514c56c61e5d627a54cc53740146935"
+  },
+  {
+    "path": "textures/tx_sun_05.dds",
+    "source": "apps/openmw/mwrender/skyutil.cpp",
+    "source_sha256": "84523ba4e744b692eae5a3c17c85c6c99af9e621797a3a80e01987e3b275bea2"
+  },
+  {
+    "path": "textures/tx_sun_flash_grey_05.dds",
+    "source": "apps/openmw/mwrender/skyutil.cpp",
+    "source_sha256": "84523ba4e744b692eae5a3c17c85c6c99af9e621797a3a80e01987e3b275bea2"
+  },
+  {
+    "path": "textures/tx_mooncircle_full_s.dds",
+    "source": "apps/openmw/mwrender/skyutil.cpp",
+    "source_sha256": "84523ba4e744b692eae5a3c17c85c6c99af9e621797a3a80e01987e3b275bea2"
+  },
+  {
+    "path": "textures/tx_mooncircle_full_m.dds",
+    "source": "apps/openmw/mwrender/skyutil.cpp",
+    "source_sha256": "84523ba4e744b692eae5a3c17c85c6c99af9e621797a3a80e01987e3b275bea2"
+  },
+  {
+    "path": "textures/tx_raindrop_01.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_new.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_one_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_half_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_three_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_one_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_half_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_three_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_masser_full.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_new.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_one_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_half_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_three_wax.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_one_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_half_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_three_wan.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_secunda_full.dds",
+    "source": "apps/openmw/mwrender/sky.cpp",
+    "source_sha256": "3841a8a8514540fdf81269c959118b7e45814f86dfc609bee80d8b7cbd714408"
+  },
+  {
+    "path": "textures/tx_menubook_options_over.dds",
+    "source": "apps/openmw/mwgui/windowmanagerimp.cpp",
+    "source_sha256": "ae346d4384745d076e3d3e38f22e113555c17fdf6c617536c3b1b6d0eb377510"
+  },
+  {
+    "path": "textures/door_icon.dds",
+    "source": "apps/openmw/mwgui/mapwindow.cpp",
+    "source_sha256": "8a590d615e3b49c3d8a5d5860e088b6e1121e40957801bda5a3932d3ec8470aa"
+  },
+  {
+    "path": "textures/tx_menubook_options.dds",
+    "source": "apps/openmw/mwgui/journalwindow.cpp",
+    "source_sha256": "9d96692767c5dbf64e87950c850beb6b9ad1af6a5d1652c038e1367f2454ac78"
+  },
+  {
+    "path": "textures/tx_menubook_quests_active.dds",
+    "source": "apps/openmw/mwgui/journalwindow.cpp",
+    "source_sha256": "9d96692767c5dbf64e87950c850beb6b9ad1af6a5d1652c038e1367f2454ac78"
+  },
+  {
+    "path": "textures/tx_menubook_quests_all.dds",
+    "source": "apps/openmw/mwgui/journalwindow.cpp",
+    "source_sha256": "9d96692767c5dbf64e87950c850beb6b9ad1af6a5d1652c038e1367f2454ac78"
+  },
+  {
+    "path": "textures/tx_menubook_quests.dds",
+    "source": "apps/openmw/mwgui/journalwindow.cpp",
+    "source_sha256": "9d96692767c5dbf64e87950c850beb6b9ad1af6a5d1652c038e1367f2454ac78"
+  },
+  {
+    "path": "icons/k/tx_werewolf_hand.dds",
+    "source": "apps/openmw/mwgui/hud.cpp",
+    "source_sha256": "284aa126c02ca7d04440d77c388149dc80d6e87cabc8d26e0bf806f34a6a8042"
+  },
+  {
+    "path": "icons/k/stealth_handtohand.dds",
+    "source": "apps/openmw/mwgui/hud.cpp",
+    "source_sha256": "284aa126c02ca7d04440d77c388149dc80d6e87cabc8d26e0bf806f34a6a8042"
+  }
+]

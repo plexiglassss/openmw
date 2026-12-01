@@ -52,7 +52,8 @@ def verify(build, install, output):
         require(found and found[1] in accepted, 'Unexpected standalone build option: ' + name)
         flags[name] = found[1]
     required = ['openmw-asset-audit.exe', 'Run-Asset-Audit.cmd', 'ASSET-AUDIT.txt',
-        'openmw.cfg', 'defaults.bin', 'CI-ID.txt', 'redist/vc_redist.x64.exe', 'vcruntime140.dll']
+        'openmw.cfg', 'defaults.bin', 'CI-ID.txt', 'Run-Asset-Usage-Review.cmd', 'Trace-Asset-Failures.cmd',
+        'asset_usage.py', 'asset_trace.py', 'asset_usage_wizard.py', 'ASSET-USAGE.txt', 'engine-resource-rules.json', 'python/python.exe', 'redist/vc_redist.x64.exe', 'vcruntime140.dll']
     require(all((install / name).is_file() for name in required), 'Incomplete portable auditor package')
     require({p.name for p in install.glob('*.exe')} == {'openmw-asset-audit.exe'},
         'Gameplay or unrelated executable entered the auditor package')
@@ -62,6 +63,8 @@ def verify(build, install, output):
         'Run-Asset-Audit.cmd': ROOT / 'apps/assetaudit/Run-Asset-Audit.cmd',
         'ASSET-AUDIT.txt': ROOT / 'apps/assetaudit/ASSET-AUDIT.txt',
         'openmw.cfg': ROOT / 'files/openmw.cfg.local', 'defaults.bin': build / 'defaults.bin'}
+    for name in ('Run-Asset-Usage-Review.cmd','Trace-Asset-Failures.cmd','asset_usage.py','asset_trace.py','asset_usage_wizard.py','ASSET-USAGE.txt','engine-resource-rules.json'):
+        compared[name] = ROOT/'apps/assetaudit'/name
     resources = [path for path in (build / 'resources').rglob('*') if path.is_file()]
     require(resources, 'Native auditor resources absent')
     compared.update((path.relative_to(build).as_posix(), path) for path in resources)
@@ -73,7 +76,7 @@ def verify(build, install, output):
     system = Path(os.environ['SystemRoot'])
     imports = {}
     for path in sorted(install.rglob('*')):
-        if path.suffix.lower() not in ('.exe', '.dll') or path.parent == install / 'redist':
+        if path.suffix.lower() not in ('.exe', '.dll', '.pyd') or path.parent == install / 'redist':
             continue
         with path.open('rb') as stream:
             header = stream.read(64)
@@ -118,11 +121,27 @@ def verify(build, install, output):
     receipt = json.loads((output / 'fixtures/regression-receipt.json').read_text(encoding='utf-8'))
     require(receipt['result'] == 'PASS', 'Missing native fixture completion')
     commands.append({'command': command, 'returncode': result.returncode, 'timed_out': False})
+    # Execute the new analyzer and tracer with the shipped isolated runtime, not the runner's Python.
+    # Fixture/test modules are copied outside the installed package to keep it immutable.
+    import shutil
+    tests = output / 'usage-test-runner'
+    tests.mkdir()
+    for name in ('test_asset_audit.py','test_asset_usage.py','asset_usage.py','asset_trace.py','engine-resource-rules.json'):
+        shutil.copy2(ROOT/'apps/assetaudit'/name, tests/name)
+    command = [str(install/'python/python.exe'), '-B', '-c',
+        'import sys,runpy; sys.path.insert(0,sys.argv[1]); sys.argv=sys.argv[2:]; runpy.run_path(sys.argv[0],run_name="__main__")',
+        str(tests),str(tests/'test_asset_usage.py'),'--executable',str(install/'openmw-asset-audit.exe'),'--output',str(output/'usage-fixtures')]
+    with (output/'usage-fixtures.log').open('w',encoding='utf-8') as log:
+        result = subprocess.run(command,cwd=install,env=env,stdout=log,stderr=subprocess.STDOUT,timeout=600)
+    require(result.returncode == 0,'Installed usage analyzer, trace or native reference fixtures failed')
+    usage_receipt = json.loads((output/'usage-fixtures/usage-regression-receipt.json').read_text(encoding='utf-8'))
+    require(usage_receipt['result'] == 'PASS','Missing usage fixture completion')
+    commands.append({'command':command,'returncode':result.returncode,'timed_out':False})
     require(inventory(install) == before, 'Auditor changed installed inputs during verification')
     result = {'result': 'PASS', 'commit': commit, 'tree': tree, 'run_id': os.environ['GITHUB_RUN_ID'],
         'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'], 'flags': flags, 'files': before,
         'cmake_sha256': sha(build / 'CMakeCache.txt'), 'imports': imports, 'commands': commands,
-        'fixture_receipt': receipt, 'evidence_files': inventory(output),
+        'fixture_receipt': receipt, 'usage_fixture_receipt':usage_receipt, 'evidence_files': inventory(output),
         'scope': 'Actual standalone x64 Windows CLI and declared native asset fixtures. No gameplay or full user modlist scan is claimed.'}
     (output / 'package-verification.json').write_text(json.dumps(result, indent=2) + '\n', encoding='utf-8')
     print('Verified standalone auditor:', len(before), 'files; native fixtures passed')

@@ -5859,7 +5859,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "46a010b0a772d968d6ff37cbf42ef878a05522f5"
+        "blob": "7d413f3501c2e0dd770e9d084d37ee349ae7b6fa"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
     },
@@ -6210,7 +6210,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "1e62c103e5bf582085d933e1791e77b1095c81d2"
+        "blob": "6d0d0faae8ca605e2f98b8542c8ced9d7f523b5e"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
     },
@@ -6293,7 +6293,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "fd16d642a8163f397df200839966e5f886e42ae0"
+        "blob": "a67c558be2f392ff5b57c40f43326ec32bce6c9c"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage."
     },
@@ -6301,7 +6301,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "a065157868ba5c3bb1a838019d3344703a0dada8"
+        "blob": "396725e120c9d96a010bcb4e5d61c881cebe56e7"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Declare the auditor-only Windows Vista API level before its inherited PCH so Unicode ordinal output-path containment compiles with MSVC."
     },
@@ -6317,7 +6317,7 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b62a99692bd951d66944a250fc7b4e34e75b69c5"
+        "blob": "feb04dbabd70cc5bc86331abec93a75f2bf94a65"
       },
       "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Keep cancelled asset reads incomplete and enforce case-insensitive Windows output containment; strengthen native audit evidence. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage. Declare the auditor-only Windows Vista API level before its inherited PCH so Unicode ordinal output-path containment compiles with MSVC."
     },
@@ -20444,6 +20444,94 @@
         "blob": "b75626ddc92582536ef5d16f366c64be850c4dd8"
       },
       "purpose": "Verify render profile loading, installed VFS data, generic matching, shader resource and Windows package behavior alongside the native-jobs regression suite. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API. 2026-11-30 Vulkan migration: Select the actual OpenGL GLSL 120 entry in the shared shader fixture; retain every original location-profile link and GPU-skinning case."
+    },
+    "CI/stage_asset_usage_runtime.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "d792a7b56869d405ecbb766da683a0f5a5100af2"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/ASSET-USAGE.txt": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "0d79ffa58e20642d850ae8a827053e1a65457254"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/Run-Asset-Usage-Review.cmd": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "0cfe20a3bafb7304df0e84dc235c6c7e0ac957f0"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/Trace-Asset-Failures.cmd": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "150f7446dc73af8a3641e18e6765fecd6ad32613"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/USAGE-DEVELOPMENT.md": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "7e9915cc238fc63f3e66656eef41d295be502118"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/asset_trace.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "68626dc10cd15a60c0fc127d437151b55ccf302b"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/asset_usage.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "76789427e785988a68136df56ad9a16cfebe5fc5"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/asset_usage_wizard.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "4b8987f2264f647794549903e39cf60350ded17b"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/engine-resource-rules.json": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "3f582f1db094f232c6813c979be83751dd953dd9"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/test_asset_usage.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "21f7e3d1481ac1e0c5d500d298e182b47bb95fc4"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
+    },
+    "apps/assetaudit/usage.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "d39a1315cf2ac46c5c5e0474317b173e73f65bf4"
+      },
+      "purpose": "Standalone asset usage follow-up, conservative evidence, failed-load trace, source-bound caching and native regression/packaging checks."
     }
   },
   "intentional_retirements": {

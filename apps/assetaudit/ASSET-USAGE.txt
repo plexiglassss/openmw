@@ -1,0 +1,82 @@
+OpenMW Asset Usage Review — a separate, read-only follow-up tool
+
+QUICK START
+1. Extract this whole tool package into its own folder.
+2. Run Run-Asset-Usage-Review.cmd. Supply your OLD audit folder, report.json,
+   or the complete asset-audit ZIP/.zip.001. The archive need not be extracted.
+3. Confirm the folder with your active openmw.cfg. The suggested Windows path is
+   Documents\My Games\OpenMW. Use another folder if your profile is elsewhere.
+4. Open usage-review.html in the new OpenMW-Asset-Usage-TIMESTAMP folder on
+   your Desktop. The console prints the exact output path.
+
+No Python installation, game replacement, mod installation or load-order change
+is required. The package contains an isolated official Python runtime. Keep all
+its folders together. Do not put the tool inside a scanned mod data folder.
+
+WHAT THIS DOES
+* Parses configured plugins with OpenMW's native ESM readers and indexes the
+  actual VFS. Resolves active placed references, master IDs, overrides, deleted
+  references and moved-reference leases, independently of asset-file existence.
+* Follows inventory/equipment, body/race, leveled-list, spell/effect and landscape
+  links. Grass, character creation, dialogue and engine-selected resources are
+  conservative candidates because their activation depends on game conditions.
+* Extracts configured Lua entries, literal require links, literal asset/record
+  references in Lua/MWScript and book images. Scripts are never executed.
+* Revisits old flagged files plus their dependency graph. Unrelated audio files
+  and whole BSA archive payloads are not read; archives are indexed and selected
+  members are opened. This is not a new exhaustive scan of newly installed mods.
+* Groups one missing texture and the models failing because of it as one shared
+  cause. Full diagnostics, requesting plugins and supplying folders are retained.
+
+REPORT CATEGORIES
+Needs fixing: a current error has an active placed-object usage chain. This is
+still conditional on visiting/rendering that content, and is not proof of stutter.
+Conditional: a concrete inventory, script, engine, landscape or other possible
+use was found; the trigger may never occur in your game.
+Unresolved: evidence does not establish use or a needed repair. This includes
+incomplete parsing, dynamic strings and mip-quality questions. Unreferenced does
+NOT mean unused. The tool never automatically hides, repairs or deletes assets.
+Prior findings no longer reproduced have a separate section; a vanished static
+reference alone is not called a repaired asset.
+
+RUNTIME TRACE (OPTIONAL)
+Run Trace-Asset-Failures.cmd before playing, leave it running, then press Ctrl+C
+when finished. It watches Documents\My Games\OpenMW\openmw.log by default.
+It reads only newly appended lines, deduplicates native load-error messages and
+handles log replacement/truncation. It does not change the game's log level.
+The Desktop\OpenMW-Asset-Trace-TIMESTAMP folder contains asset-failures.jsonl
+and trace-summary.json. A nearby log message is context, not a proven requesting
+cell; asynchronous loading may concern neighbouring cells. A quiet trace does
+not establish non-use or a clean installation. Unmatched native error formats
+remain a coverage limitation; non-asset Lua/quest errors are outside this tracer.
+Use --log "PATH\openmw.log" for a different log, or --from-start --once to import
+an existing log. Imported failures are labelled historical, not current gameplay.
+
+ADVANCED (from Command Prompt in the extracted package)
+python\python.exe -B asset_usage.py --previous "F:\Reports\old-audit" --profile "C:\Users\NAME\Documents\My Games\OpenMW" --output "F:\Reports\usage-01"
+Optional flags:
+ --trace "F:\Reports\trace\asset-failures.jsonl"
+ --cache "F:\Reports\previous-usage\validation-cache.json"
+ --save "F:\Saves\character.omwsave"
+A trace is not automatically bound to the current profile/file bytes: the report
+retains its timestamp, capture origin, diagnostic and this limitation.
+A save is a read-only supplement of persisted record-ID candidates. It is NOT a
+full save reconstruction, does not override live cell definitions, and cannot
+prove that deleted/disabled objects, generated records or Lua storage are unused.
+
+CACHE AND COVERAGE
+A legacy audit supplies the target list and old diagnostics. Its old decoder
+results are not trusted as a reusable cache. This first follow-up revalidates the
+selected files. Later --cache runs reuse decoding only with exact native binary
+and decoder-library hashes, VFS path/provider index, config/plugin/save hashes,
+and selected resource/dependency content hashes. New files invalidate negative
+lookups. Extra newly discovered dependencies can require an additional uncached
+run before the cache becomes reusable. Keep mods unchanged during a pass; detected
+cross-pass changes withhold usage classifications and disable caching.
+
+The HTML is self-contained and works offline. usage-review.json retains structured
+evidence; usage-pass and validation-pass preserve native reports/logs and selected
+file inventories. validation-cache.json is optional and may be deleted.
+Native hard crashes are not sandboxed; the current-asset journal identifies the
+last attempt. GPU rendering, gameplay scripting and complete consumer coverage
+are not simulated. Never interpret this report as approval to delete an asset.
