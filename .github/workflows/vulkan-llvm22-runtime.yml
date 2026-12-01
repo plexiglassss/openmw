@@ -1,0 +1,147 @@
+name: LLVM22 Lavapipe full native validation (separate provenance)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic/vulkan-llvm22-runtime-20261201]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  SeparateRuntimeNativeValidation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Check out the isolated runtime and execution harness
+        uses: actions/checkout@v6
+        with:
+          path: workflow
+          fetch-depth: 0
+      - name: Check out exact a3 production sources and unchanged native gates
+        uses: actions/checkout@v6
+        with:
+          ref: a3c0354b1439ebbaac6920fba9e962b129e0e54a
+          path: source
+      - name: Reject production drift and execute focused controls
+        run: |
+          python3 -m unittest discover -s workflow/CI -p test_vulkan_gi_replay.py
+          python3 -m unittest discover -s workflow/CI -p test_vulkan_llvm22_runtime.py
+          python3 -m unittest discover -s workflow/CI -p test_vulkan_llvm22_suite.py
+          python3 - <<'PY'
+          import pathlib, subprocess
+          root = pathlib.Path('workflow')
+          base = 'a3c0354b1439ebbaac6920fba9e962b129e0e54a'
+          allowed = {'.github/workflows/vulkan-gi-diagnostic.yml', 'CI/vulkan_gi_diagnostic.py',
+              'CI/vulkan_gi_gdb.py', 'CI/prepare_vulkan_gi_trace.py', 'CI/test_vulkan_gi_diagnostic.py',
+              '.github/workflows/vulkan-gi-replay.yml', 'CI/vulkan_gi_replay.py',
+              'CI/vulkan_gi_replay_gdb.py', 'CI/test_vulkan_gi_replay.py',
+              '.github/workflows/vulkan-llvm22-runtime.yml', 'CI/vulkan_llvm22_runtime.py',
+              'CI/vulkan_llvm22_runtime_inputs.json', 'CI/test_vulkan_llvm22_runtime.py',
+              'CI/run_vulkan_llvm22_suite.py', 'CI/test_vulkan_llvm22_suite.py'}
+          paths = set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],cwd=root,text=True).splitlines())
+          assert paths == allowed, paths
+          assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=root,text=True)
+          PY
+      - name: Install runtime build tools and X11 test display on this isolated runner
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential pkg-config ninja-build bison flex \
+            python3-venv python3-mako python3-yaml python3-ply python3-packaging \
+            libdrm-dev libexpat1-dev libx11-dev libx11-xcb-dev libxext-dev libxshmfence-dev \
+            libxcb-dri3-dev libxcb-present-dev libxcb-randr0-dev libxcb-xfixes0-dev libxcb-sync-dev \
+            libxcb-shm0-dev libxrandr-dev x11proto-dev xcb-proto libzstd-dev zlib1g-dev \
+            libelf-dev libudev-dev libunwind-dev libgl1-mesa-dri libglx-mesa0 gdb xvfb xauth vulkan-tools gnupg
+          python3 - <<'PY'
+          import hashlib, json, pathlib, subprocess
+          packages = ['libgl1-mesa-dri', 'libglx-mesa0']
+          paths = subprocess.check_output(['dpkg-query', '-L', *packages], text=True).splitlines()
+          files, hashes = {}, {}
+          for name in paths:
+              path = pathlib.Path(name)
+              if not path.is_file() or '.so' not in path.name:
+                  continue
+              info = path.stat()
+              key = (info.st_dev, info.st_ino)
+              if key not in hashes:
+                  with path.open('rb') as stream:
+                      hashes[key] = hashlib.file_digest(stream, 'sha256').hexdigest()
+              files[name] = {'resolved': str(path.resolve()), 'bytes': info.st_size, 'sha256': hashes[key]}
+          assert any(pathlib.Path(name).name == 'swrast_dri.so' for name in files)
+          assert any(pathlib.Path(name).name.startswith('libGLX_mesa.so') for name in files)
+          output = pathlib.Path('runtime-evidence/software-gl-system-inputs.json')
+          output.parent.mkdir(exist_ok=True)
+          output.write_text(json.dumps({'scope': 'SEPARATE_SYSTEM_OPENGL_VENDOR_INPUTS_NOT_ORIGINAL_RUNTIME_BYTE_EQUIVALENCE',
+              'packages': subprocess.check_output(['dpkg-query', '-W', *packages], text=True), 'files': files}, indent=2) + '\n')
+          PY
+      - name: Authenticate exact retained native binary and runtime inputs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 workflow/CI/vulkan_gi_replay.py prepare --source source --output replay-evidence
+      - name: Verify signed LLVM22 packages and pinned Mesa and Meson archives
+        run: python3 workflow/CI/vulkan_llvm22_runtime.py download --output runtime-evidence
+      - name: Install only the verified LLVM22 packages and pinned build frontend
+        run: |
+          sudo apt-get install -y --no-install-recommends ./runtime-evidence/downloads/*.deb
+          /usr/bin/python3 -m venv --system-site-packages runtime-evidence/venv
+          runtime-evidence/venv/bin/pip install --no-index --no-deps ./runtime-evidence/downloads/meson-1.9.2-py3-none-any.whl
+      - name: Check direct retained ELF loader identity before compiling Mesa
+        run: |
+          python3 - <<'PY'
+          import pathlib, sys
+          sys.path.insert(0, 'workflow/CI')
+          import run_vulkan_llvm22_suite as suite
+          original = pathlib.Path('replay-evidence/authenticated-inputs/evidence/inputs')
+          witness = suite.verify_host_loader([original / name for name in suite.NATIVE_HASHES],
+              original / 'runtime-libs/ld-linux-x86-64.so.2')
+          suite.save(pathlib.Path('runtime-evidence/loader-preflight.json'),
+              {'execution': suite.execution_identity(), 'host_loader': witness, 'scope': 'INPUT_PRECONDITION_ONLY_NOT_NATIVE_EXECUTION'})
+          PY
+      - name: Build source-pinned Lavapipe against the verified LLVM22 SONAME
+        run: python3 workflow/CI/vulkan_llvm22_runtime.py build --output runtime-evidence
+      - name: Retain immutable new runtime inputs before native validation
+        uses: actions/upload-artifact@v6
+        with:
+          name: UNVERIFIED-LLVM22-runtime-inputs-${{ github.sha }}
+          path: |
+            runtime-evidence/payload/
+            runtime-evidence/build-binding.json
+            runtime-evidence/download-binding.json
+            runtime-evidence/software-gl-system-inputs.json
+            runtime-evidence/loader-preflight.json
+            runtime-evidence/metadata/
+            runtime-evidence/logs/
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: error
+      - name: Bind pristine executables, exact fixtures and the new runtime closure
+        run: python3 workflow/CI/run_vulkan_llvm22_suite.py prepare --source source --prepared replay-evidence --runtime-evidence runtime-evidence --output llvm22-suite
+      - name: Execute all unchanged native registrations, deadlines and strict preservation gates
+        run: |
+          xvfb-run -a -e llvm22-suite/xvfb.log -s '-screen 0 1280x720x24 -noreset' \
+            python3 workflow/CI/run_vulkan_llvm22_suite.py run --source source --output llvm22-suite
+      - name: Retain separate execution outcomes and all failed build diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: SEPARATE-PROVENANCE-LLVM22-native-${{ github.sha }}
+          path: |
+            llvm22-suite/
+            !llvm22-suite/native/
+            !llvm22-suite/runtime-libs/
+            !llvm22-suite/cache/
+            replay-evidence/producer-api.json
+            replay-evidence/prepared.json
+            replay-evidence/context/
+            runtime-evidence/build-binding.json
+            runtime-evidence/download-binding.json
+            runtime-evidence/software-gl-system-inputs.json
+            runtime-evidence/loader-preflight.json
+            runtime-evidence/metadata/
+            runtime-evidence/logs/
+            runtime-evidence/build/meson-logs/
+            runtime-evidence/build/meson-info/
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: warn

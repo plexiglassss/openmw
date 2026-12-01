@@ -1,0 +1,90 @@
+{
+  "mesa": {
+    "version": "26.3.1",
+    "url": "https://archive.mesa3d.org/mesa-26.3.1.tar.xz",
+    "bytes": 91661844,
+    "sha256": "4e4e438eac7b840a9383988cbb7c08dad8041da544b9319fc26d319fa7348961"
+  },
+  "llvm": {
+    "version": "22.1.8",
+    "package_version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+    "source_commit": "ca7933e47d3a3451d81e72ac174dcb5aa28b59d1",
+    "upstream_fix": "d14840779bf9e4ba80e8955b0e846d112106f287",
+    "shared_library_sha256": "3f02d721ee01ce618a2317fe5552ab3bbd44331cd6d65e602dae2876fbf35e2e",
+    "apt_origin": "https://apt.llvm.org/noble/",
+    "apt_suite": "llvm-toolchain-noble-22",
+    "key_fingerprint": "6084F3CF814B57C1CF12EFD515CF4D18AF4F7421",
+    "metadata": {
+      "llvm-snapshot.gpg.key": {
+        "url": "https://apt.llvm.org/llvm-snapshot.gpg.key",
+        "sha256": "8b2a587ffd672c4687e7581dad4b2f6c1bb2ad6b480cd9771ba2ff48e0b8c75d"
+      },
+      "InRelease": {
+        "url": "https://apt.llvm.org/noble/dists/llvm-toolchain-noble-22/InRelease",
+        "sha256": "eb6d22e7dd7cf97c329c0770968786a065a886c61c850e71d4c2e5f42d38deef"
+      },
+      "Packages.gz": {
+        "url": "https://apt.llvm.org/noble/dists/llvm-toolchain-noble-22/main/binary-amd64/Packages.gz",
+        "sha256": "5afb4722f05744b626512536fb269d633a5c5be68f48b0233f3813018083b6cf"
+      }
+    },
+    "packages": {
+      "libclang-cpp22": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/libclang-cpp22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "libclang-cpp22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 14350170,
+        "sha256": "620b7960fef6ca4647b813889d4f3ae3f8bd5de71c949550c98a6030427acb18"
+      },
+      "libllvm22": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/libllvm22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "libllvm22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 32294134,
+        "sha256": "e94d23161316c53ebe8c9e35038468e06a5e47dbdf207a3c54a22ab40e37cbb6"
+      },
+      "llvm-22": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/llvm-22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "llvm-22_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 20799896,
+        "sha256": "402a671415ac47810b4e581c06fa6e29110e51efae697647f7072e0528a1718e"
+      },
+      "llvm-22-dev": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/llvm-22-dev_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "llvm-22-dev_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 54173792,
+        "sha256": "08347ec1de9b2b9d9e5a0574afe4931841652b9ef39fa16c2cde85e15b5b2f0f"
+      },
+      "llvm-22-linker-tools": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/llvm-22-linker-tools_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "llvm-22-linker-tools_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 1350028,
+        "sha256": "ee6df5de094e62ba016f6d8ade319d34c246a0a5c79ed898aeaaa327332cd5b7"
+      },
+      "llvm-22-runtime": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/llvm-22-runtime_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "llvm-22-runtime_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 650334,
+        "sha256": "ad7496a6588074f8e81123387962f3da07107a87243038c9ea577f11306ef2dc"
+      },
+      "llvm-22-tools": {
+        "version": "1:22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80",
+        "url": "https://apt.llvm.org/noble/pool/main/l/llvm-toolchain-22/llvm-22-tools_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "filename": "llvm-22-tools_22.1.8~++20260714014902+ca7933e47d3a-1~exp1~20260714135019.80_amd64.deb",
+        "bytes": 530690,
+        "sha256": "e436745e50a5c59c1a42ea2e51bfe96657c025b5b559b550153d48a68b48c994"
+      }
+    }
+  },
+  "meson": {
+    "version": "1.9.2",
+    "url": "https://files.pythonhosted.org/packages/d7/ab/115470e7c6dcce024e43e2e00986864c56e48c59554bb19f4b02ed72814c/meson-1.9.2-py3-none-any.whl",
+    "filename": "meson-1.9.2-py3-none-any.whl",
+    "bytes": 1033657,
+    "sha256": "1a284dc1912929098a6462401af58dc49ae3f324e94814a38a8f1020cee07cba"
+  }
+}
