@@ -1,0 +1,129 @@
+name: Isolated Vulkan GI stall diagnosis (not release acceptance)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic/vulkan-gi-stall-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  DiagnosticOnly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      SDL_VIDEODRIVER: x11
+      OPENMW_TEST_FRAME_WINDOW: "1"
+      OPENMW_TEST_SWAPCHAIN_WINDOW: "1"
+      LP_NUM_THREADS: "2"
+    steps:
+      - name: Check out the diagnostic harness
+        uses: actions/checkout@v6
+        with:
+          path: diagnostic-harness
+          fetch-depth: 0
+      - name: Check out the exact failed production source separately
+        uses: actions/checkout@v6
+        with:
+          ref: a3c0354b1439ebbaac6920fba9e962b129e0e54a
+          path: source
+      - name: Reject production drift and run observer controls
+        run: |
+          python3 -m unittest discover -s diagnostic-harness/CI -p test_vulkan_gi_diagnostic.py
+          python3 - <<'PY'
+          import pathlib, subprocess
+          root = pathlib.Path('diagnostic-harness')
+          base = 'a3c0354b1439ebbaac6920fba9e962b129e0e54a'
+          allowed = {'.github/workflows/vulkan-gi-diagnostic.yml', 'CI/vulkan_gi_diagnostic.py',
+              'CI/vulkan_gi_gdb.py', 'CI/prepare_vulkan_gi_trace.py', 'CI/test_vulkan_gi_diagnostic.py'}
+          paths = set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'], cwd=root, text=True).splitlines())
+          assert paths == allowed, paths
+          assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=root,text=True)
+          PY
+      - name: Install the same native dependencies plus the bounded observer
+        working-directory: source
+        run: |
+          sudo bash CI/install_debian_deps.sh gcc openmw-deps openmw-deps-dynamic openmw-deps-static openmw-vulkan
+          sudo apt-get install -y ninja-build libegl-dev libxinerama-dev libxrandr-dev python3-pil git-lfs gdb
+          sudo add-apt-repository -y ppa:kisak/kisak-mesa
+          sudo apt-get update
+          sudo apt-get install -y mesa-vulkan-drivers=26.3.1~kisak3~n libllvm21=1:21.1.8-6ubuntu1~kisak1~n libvulkan1=1.3.275.0-1build1
+          sudo bash CI/install_vulkan_validation.sh
+      - name: Bind CPU and exact compiler and software graphics stack
+        run: |
+          python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py context --source source --build source/build-vulkan --output evidence
+          icd="$(python3 source/CI/vulkan_ci.py)"
+          echo "OPENMW_TEST_ICD=$icd" >> "$GITHUB_ENV"
+          xvfb-run -a -s '-screen 0 1280x720x24 -noreset' env VK_DRIVER_FILES="$icd" vulkaninfo > evidence/context/vulkan-capabilities.txt
+          grep -Eq 'fragmentShaderPixelInterlock[[:space:]]*=[[:space:]]*true' evidence/context/vulkan-capabilities.txt
+          grep -Eq 'shaderBufferInt64Atomics[[:space:]]*=[[:space:]]*true' evidence/context/vulkan-capabilities.txt
+          grep -Eq 'shaderInt64[[:space:]]*=[[:space:]]*true' evidence/context/vulkan-capabilities.txt
+          grep -Eq 'fragmentStoresAndAtomics[[:space:]]*=[[:space:]]*true' evidence/context/vulkan-capabilities.txt
+          grep -Eq 'bufferDeviceAddress[[:space:]]*=[[:space:]]*true' evidence/context/vulkan-capabilities.txt
+      - name: Configure the exact Release build without optimization changes
+        working-directory: source
+        run: >
+          cmake -S . -B build-vulkan -G Ninja
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DOPENMW_USE_VULKAN=ON -DUSE_LUAJIT=ON
+          -DOPENMW_USE_SYSTEM_GLSLANG=OFF -DOPENMW_USE_SYSTEM_VULKAN_HEADERS=OFF
+          -DOPENMW_USE_SYSTEM_VMA=OFF -DOPENMW_USE_SYSTEM_MYGUI=OFF
+          -DOPENMW_USE_SYSTEM_OSG=OFF -DOSG_STATIC=ON
+          -DOPENMW_USE_SYSTEM_BULLET=OFF -DOPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF
+          -DBUILD_COMPONENTS_TESTS=ON -DBUILD_OPENMW_TESTS=ON
+          -DBUILD_OPENCS_TESTS=OFF -DBUILD_OPENCS=OFF -DBUILD_LAUNCHER=OFF
+          -DBUILD_WIZARD=OFF -DBUILD_BENCHMARKS=OFF
+          -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF
+          -DBUILD_NIFTEST=OFF -DBUILD_BULLETOBJECTTOOL=OFF
+      - name: Build pristine native executables
+        working-directory: source
+        run: cmake --build build-vulkan --target components-tests openmw-tests --parallel 2
+      - name: Preserve pristine executables and link the single copied trace TU
+        run: python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py build-trace --source source --build source/build-vulkan --output evidence
+      - name: Retain the exact dynamic runtime closure
+        run: python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py stage-runtime --source source --build source/build-vulkan --output evidence --icd "$OPENMW_TEST_ICD"
+      - name: Upload diagnostic replay inputs before native execution
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: UNVERIFIED-gi-diagnostic-inputs-${{ github.sha }}
+          path: |
+            evidence/inputs/
+            evidence/context/
+            evidence/trace/
+            source/build-vulkan/CMakeCache.txt
+            source/build-vulkan/compile_commands.json
+            source/build-vulkan/CMakeFiles/CMakeConfigureLog.yaml
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: warn
+      - name: Start the unchanged four-process workload and deadline
+        id: launch
+        run: python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py launch --source source --build source/build-vulkan --output evidence --icd "$OPENMW_TEST_ICD"
+      - name: Wait for one bounded capture episode or native completion
+        run: python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py wait-capture --source source --build source/build-vulkan --output evidence
+      - name: Publish immutable early diagnostics while native execution continues
+        if: always() && hashFiles('evidence/early-evidence/READY.json') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: gi-diagnostic-early-capture-${{ github.sha }}
+          path: evidence/early-evidence/
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: error
+      - name: Preserve the original native deadline and actual result
+        if: always() && steps.launch.outcome == 'success'
+        run: python3 diagnostic-harness/CI/vulkan_gi_diagnostic.py finish --source source --build source/build-vulkan --output evidence
+      - name: Retain final diagnostics even when the native run fails
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: gi-diagnostic-final-evidence-${{ github.sha }}
+          path: |
+            evidence/
+            !evidence/inputs/
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: warn
