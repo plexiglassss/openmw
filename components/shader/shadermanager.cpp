@@ -994,9 +994,58 @@ namespace Shader
     osg::ref_ptr<osg::Program> ShaderManager::getProgram(const std::string& templateName, const DefineMap& defines,
         const osg::Program* programTemplate, const SamplerBindingMap& samplers, ProgramCapability capabilities)
     {
-        std::lock_guard lock(mMutex);
-        auto vert = getShaderInternal(templateName + ".vert", defines);
-        auto frag = getShaderInternal(templateName + ".frag", defines);
+        const std::string prefix = getRootPrefix(templateName).empty() ? "compatibility/" + templateName : templateName;
+        const std::string vertexName = prefix + ".vert";
+        const std::string fragmentName = prefix + ".frag";
+        std::unique_lock lock(mMutex);
+        const auto current = [&](const std::string& name) {
+            const auto found = mShaders.find(std::pair<const std::string&, const DefineMap&>(name, defines));
+#ifdef OPENMW_USE_VULKAN
+            if (found != mShaders.end() && mStaleShaders.contains(found->second.get()))
+                return mShaders.end();
+#endif
+            return found;
+        };
+        auto vertex = current(vertexName);
+        auto fragment = current(fragmentName);
+        std::unique_lock<std::mutex> preparation;
+        if (vertex == mShaders.end() || fragment == mShaders.end())
+        {
+            // Several model workers can need the same cold permutation. Let one
+            // expand it while the others wait without holding the cache lock.
+            // Bound lock storage; hash collisions only serialize preparation.
+            static std::array<std::mutex, 64> preparationMutexes;
+            lock.unlock();
+            std::size_t hash = hashShaderKey(prefix, defines);
+            Misc::hashCombine(hash, this);
+            preparation = std::unique_lock(preparationMutexes[hash % preparationMutexes.size()]);
+            lock.lock();
+            vertex = current(vertexName);
+            fragment = current(fragmentName);
+        }
+        osg::ref_ptr<osg::Shader> vert;
+        osg::ref_ptr<osg::Shader> frag;
+        if (vertex != mShaders.end() && fragment != mShaders.end())
+        {
+            // Cache hits need no work-list allocation or source-template lookup.
+            vert = vertex->second;
+            frag = fragment->second;
+        }
+        else
+        {
+            // Model workers request complete programs. Expand their independent
+            // permutations outside the shared cache lock, just as getShader does.
+            // Publication remains locked; stale expansions are discarded if global
+            // defines changed while either stage was being prepared.
+            BuiltSources vertexSources = buildSources(lock, vertexName, defines);
+            BuiltSources fragmentSources = buildSources(lock, fragmentName, defines);
+            vert = getShaderInternal(vertexName, defines, std::nullopt, &vertexSources);
+            frag = getShaderInternal(fragmentName, defines, std::nullopt, &fragmentSources);
+        }
+        // Current shaders are published. Program construction needs only the
+        // cache lock, not the coordination lock for source preparation.
+        if (preparation.owns_lock())
+            preparation.unlock();
 
         if (!vert || !frag)
             throw std::runtime_error("failed initializing shader: " + templateName);

@@ -3,7 +3,7 @@ name: Experimental Clockwork Vulkan and OpenGL control
 on:
   workflow_dispatch:
   push:
-    branches: [experimental/vulkan-clockwork-20261130]
+    branches: [experimental/vulkan-clockwork-20261130, experimental/vulkan-startup-foliage-20261201]
 
 permissions:
   contents: read
@@ -24,6 +24,7 @@ jobs:
       package: false
       release: false
       vulkan: true
+      defer-vulkan-native: true
 
   VulkanRuntime:
     runs-on: ubuntu-24.04
@@ -36,6 +37,9 @@ jobs:
       LP_NUM_THREADS: "2"
     steps:
       - uses: actions/checkout@v6
+
+      - name: Check native evidence verifier controls
+        run: python3 -m unittest discover -s CI -p test_windows_vulkan_native.py
 
       - name: Install native Vulkan and virtual display dependencies
         run: |
@@ -78,6 +82,9 @@ jobs:
       - name: Build engine and both native suites
         run: cmake --build build-vulkan --target openmw components-tests openmw-tests --parallel 2
 
+      - name: Bind Linux native execution to source and registrations
+        run: python3 CI/windows_vulkan_native.py bind-linux --build build-vulkan
+
       - name: Record the actual Vulkan driver and validation layer
         run: |
           icd="$(python3 CI/vulkan_ci.py)"
@@ -100,6 +107,9 @@ jobs:
         if: always()
         run: python3 CI/check_vulkan_preservation.py --input build-vulkan/vulkan-tests
 
+      - name: Verify unchanged Linux binaries and bind complete raw native results
+        run: python3 CI/windows_vulkan_native.py verify-linux --build build-vulkan
+
       - name: Fetch the pinned open example game
         run: |
           git init example-suite
@@ -116,7 +126,24 @@ jobs:
           python3 CI/run_vulkan_host_game.py
           --openmw build-vulkan/openmw --resources build-vulkan/resources
           --example-suite example-suite --output build-vulkan/vulkan-host-game
-          --icd "$OPENMW_TEST_ICD"
+          --icd "$OPENMW_TEST_ICD" --cache-directory build-vulkan/host-shared-cache
+
+      - name: Repeat the actual Vulkan game with warm caches
+        run: >
+          xvfb-run -a -e build-vulkan/xvfb-game-warm.log -s '-screen 0 1280x720x24 -noreset'
+          python3 CI/run_vulkan_host_game.py
+          --openmw build-vulkan/openmw --resources build-vulkan/resources
+          --example-suite example-suite --output build-vulkan/vulkan-host-game-warm
+          --icd "$OPENMW_TEST_ICD" --cache-directory build-vulkan/host-shared-cache
+
+      - name: Exercise the actual Vulkan game with the shipped post-processing chain
+        run: >
+          xvfb-run -a -e build-vulkan/xvfb-game-postprocessing.log -s '-screen 0 1280x720x24 -noreset'
+          python3 CI/run_vulkan_host_game.py
+          --openmw build-vulkan/openmw --resources build-vulkan/resources
+          --example-suite example-suite --output build-vulkan/vulkan-host-game-postprocessing
+          --icd "$OPENMW_TEST_ICD" --cache-directory build-vulkan/host-postprocessing-cache
+          --post-processing enabled
 
       - uses: actions/upload-artifact@v6
         if: always()
@@ -127,8 +154,75 @@ jobs:
             vulkan-capabilities.txt
             build-vulkan/vulkan-tests/
             build-vulkan/vulkan-host-game/
+            build-vulkan/vulkan-host-game-warm/
+            build-vulkan/vulkan-host-game-postprocessing/
             build-vulkan/vulkan-environment.txt
             build-vulkan/xvfb-*.log
             build-vulkan/CMakeCache.txt
             build-vulkan/compile_commands.json
+            build-vulkan/linux-native-binding.json
+            build-vulkan/linux-native-completion.json
             build-vulkan/CMakeFiles/CMakeConfigureLog.yaml
+
+  VulkanWindowsNative:
+    needs: VulkanExperimental
+    runs-on: windows-2022
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [other, '0', '1', '2', '3', '4', '5', '6', '7']
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: openmw-windows-2022-vulkan-native-bundle-${{ github.sha }}
+          path: native-windows-bundle
+      - name: Execute the complete assigned partition from this exact build
+        run: python CI/windows_vulkan_native.py run --bundle native-windows-bundle --output native-part-${{ matrix.part }} --part '${{ matrix.part }}'
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vulkan-native-part-${{ matrix.part }}-${{ github.sha }}
+          if-no-files-found: error
+          path: native-part-${{ matrix.part }}/
+
+  VulkanWindowsAggregate:
+    needs: [VulkanExperimental, VulkanWindowsNative]
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          pattern: vulkan-native-part-*-${{ github.sha }}
+          path: native-parts
+      - name: Verify all registrations, actual processes, immutable binaries and strict logs
+        run: python CI/windows_vulkan_native.py aggregate --inputs native-parts --output windows-aggregate
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vulkan-windows-aggregate-${{ github.sha }}
+          if-no-files-found: error
+          path: windows-aggregate/
+
+  VulkanCrossPlatform:
+    needs: [VulkanWindowsAggregate, VulkanRuntime]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v6
+        with:
+          name: vulkan-windows-aggregate-${{ github.sha }}
+          path: windows-aggregate
+      - uses: actions/download-artifact@v6
+        with:
+          name: clockwork-vulkan-runtime-${{ github.sha }}
+          path: linux-runtime
+      - name: Require same-source Linux completion for every optional Windows headless skip
+        run: python3 CI/windows_vulkan_native.py cross-platform --windows windows-aggregate --linux linux-runtime/build-vulkan --output cross-platform-native.json
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: vulkan-cross-platform-${{ github.sha }}
+          if-no-files-found: error
+          path: cross-platform-native.json

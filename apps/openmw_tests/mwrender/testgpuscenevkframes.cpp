@@ -253,6 +253,80 @@ namespace
             EXPECT_EQ(mRenderer->ring().submitted(), submitted);
         }
 
+        void verifyFirstVisibleMaterial(bool dropFirstGame)
+        {
+            const auto misses = Clockwork::CompileScope::misses();
+            const auto revision = mScene->mScene->materialRevision();
+            auto program = makeColdProgram(*mScene);
+            auto surface = makeColdSurface(*program, -0.8f, 1.f);
+            const std::array points{ osg::Vec3(-0.8f, -0.8f, 0.f), osg::Vec3(0.8f, -0.8f, 0.f),
+                osg::Vec3(0.8f, 0.8f, 0.f), osg::Vec3(-0.8f, 0.8f, 0.f) };
+            surface.mGeometry->setVertexArray(new osg::Vec3Array(points.begin(), points.end()));
+            auto* material = dynamic_cast<SceneUtil::Material*>(
+                surface.mGeometry->getOrCreateStateSet()->getAttribute(osg::StateAttribute::MATERIAL));
+            ASSERT_NE(material, nullptr);
+            material->setEmission(osg::Vec4f(0.5f, 0.25f, 0.1f, 1.f));
+            material->setStateSet(surface.mGeometry->getOrCreateStateSet());
+            auto chunk = makeSurfaceChunk(*mScene, surface);
+            ASSERT_NE(chunk.mNode, nullptr);
+            ASSERT_GT(mScene->mScene->materialRevision(), revision);
+            osg::ref_ptr<osg::Group> hidden = new osg::Group;
+            hidden->addChild(chunk.mNode);
+            hidden->setNodeMask(0u);
+            mScene->mScene->getNode()->addChild(hidden);
+            mViewer.getCamera()->setProjectionMatrixAsOrtho(-1., 1., -1., 1., -100., 100.);
+            mViewer.getCamera()->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 1.f));
+
+            // Registration happened during a load, but neither non-game frame
+            // sees the hidden object. They cannot certify its colour/depth keys.
+            ASSERT_NO_THROW(frame(Clockwork::FrameKind::Loading));
+            ASSERT_NO_THROW(frame(Clockwork::FrameKind::Discover));
+            hidden->setNodeMask(~0u);
+            if (dropFirstGame)
+            {
+                // Fail the real acquire path after refresh, before any draw work.
+                // The next frame must recover the surface and still build this
+                // revision before its first visible pixels.
+                bool dropped = false;
+                mRenderer->ring().retire([&] {
+                    dropped = mRenderer->swapchain().noteResult(
+                        VK_ERROR_SURFACE_LOST_KHR, Diagnostics::DriverCall::Acquire);
+                }, mRenderer->ring().submitted());
+                ASSERT_NO_THROW(frame(Clockwork::FrameKind::Game));
+                ASSERT_TRUE(dropped);
+                ASSERT_EQ(mRenderer->swapchain().state(), Vulkan::SwapchainState::Lost);
+            }
+            osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+            ASSERT_TRUE(driver().copyFrameToTexture(texture, mFrame + 1, true));
+            bool checkedScope = false;
+            bool compilesAllowed = false;
+            mRenderer->ring().retire([&] {
+                checkedScope = true;
+                compilesAllowed = Clockwork::CompileScope::allowed();
+            }, mRenderer->ring().submitted());
+            ASSERT_NO_THROW(frame(Clockwork::FrameKind::Game));
+            EXPECT_TRUE(checkedScope);
+            EXPECT_TRUE(compilesAllowed);
+            EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
+            const auto pixels = readCopy(texture);
+            ASSERT_EQ(pixels.size(), 64u * 64u * 4u);
+            const auto colour = centre(pixels);
+            EXPECT_GT(colour[0], 10);
+            EXPECT_GT(colour[0], colour[2]);
+            const auto builds = mScene->mScene->pipelines()->progress().mQueued;
+            checkedScope = false;
+            compilesAllowed = true;
+            mRenderer->ring().retire([&] {
+                checkedScope = true;
+                compilesAllowed = Clockwork::CompileScope::allowed();
+            }, mRenderer->ring().submitted());
+            ASSERT_NO_THROW(frame(Clockwork::FrameKind::Game));
+            EXPECT_TRUE(checkedScope);
+            EXPECT_FALSE(compilesAllowed);
+            EXPECT_EQ(mScene->mScene->pipelines()->progress().mQueued, builds);
+            EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
+        }
+
         std::unique_ptr<Clockwork::Renderer> mRenderer;
         std::unique_ptr<Scene> mScene;
         osgViewer::Viewer mViewer;
@@ -327,6 +401,16 @@ namespace
         EXPECT_FALSE(compilesAllowed);
         EXPECT_EQ(mScene->mScene->pipelines()->progress().mQueued, builds);
         EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
+    }
+
+    TEST_F(MWRenderFrameDriver, prepares_hidden_materials_on_the_first_visible_game_frame)
+    {
+        verifyFirstVisibleMaterial(false);
+    }
+
+    TEST_F(MWRenderFrameDriver, prepares_materials_after_a_dropped_first_game_frame)
+    {
+        verifyFirstVisibleMaterial(true);
     }
 
     TEST_F(MWRenderFrameDriver, renders_named_attached_skin_with_inherited_material)

@@ -24,6 +24,10 @@ on:
         description: Build the experimental native Vulkan backend alongside OpenGL
         default: false
         type: boolean
+      defer-vulkan-native:
+        description: Stage exact native test binaries for the required separate-runner Vulkan workflow
+        default: false
+        type: boolean
       diagnostic-fast:
         description: Cache compilation and omit editor, unrelated tools and benchmarks
         default: false
@@ -52,6 +56,13 @@ jobs:
       run: choco install nsis
 
     - uses: actions/checkout@v6
+
+    - name: Validate separate native execution settings
+      if: ${{ inputs.defer-vulkan-native }}
+      run: |
+        if ('${{ inputs.vulkan }}' -ne 'true' -or '${{ inputs.package }}' -eq 'true' -or '${{ inputs.diagnostic-fast }}' -eq 'true') {
+          throw 'Separate native execution requires the full Vulkan build with package=false.'
+        }
 
     - name: Validate diagnostic build settings
       if: ${{ inputs.diagnostic-fast }}
@@ -350,6 +361,18 @@ jobs:
         python CI/verify_vulkan_windows_package.py --build build --install install --output build/vulkan-package-verification.json
         if ($LASTEXITCODE) { throw 'Installed Vulkan Windows package verification failed' }
 
+    - name: Preserve exact compiled inputs for separate native runners
+      if: ${{ inputs.defer-vulkan-native }}
+      run: python CI/windows_vulkan_native.py bundle --build build --install install --output native-windows-bundle
+
+    - name: Store exact native execution bundle
+      if: ${{ inputs.defer-vulkan-native }}
+      uses: actions/upload-artifact@v6
+      with:
+        name: openmw-windows-${{ inputs.msvc }}-vulkan-native-bundle-${{ github.sha }}
+        if-no-files-found: error
+        path: native-windows-bundle/
+
     - name: Store OpenMW archived pdb files
       uses: actions/upload-artifact@v6
       with:
@@ -403,17 +426,17 @@ jobs:
       run: echo '${{ github.workspace }}/install' >> ${GITHUB_PATH}
 
     - name: Stage software OpenGL after packaging for native tests
-      if: ${{ inputs.vulkan && ! inputs.package }}
+      if: ${{ inputs.vulkan && ! inputs.package && ! inputs.defer-vulkan-native }}
       id: windows_gl
       run: ./CI/setup_windows_gl_tests.ps1 -BuildDirectory build -DepsDirectory deps
 
     - name: Stage software Vulkan and validation layers after packaging
-      if: ${{ inputs.vulkan && ! inputs.package }}
+      if: ${{ inputs.vulkan && ! inputs.package && ! inputs.defer-vulkan-native }}
       id: windows_vk
       run: python CI/setup_windows_vulkan_tests.py --build build
 
     - name: Run components tests
-      if: ${{ ! inputs.package }}
+      if: ${{ ! inputs.package && ! inputs.defer-vulkan-native }}
       run: |
         if ('${{ inputs.vulkan }}' -eq 'true') {
           python CI/setup_windows_vulkan_tests.py --build build --run components-tests
@@ -423,7 +446,7 @@ jobs:
         if ($LASTEXITCODE) { throw 'components-tests failed' }
 
     - name: Run OpenMW tests
-      if: ${{ ! inputs.package }}
+      if: ${{ ! inputs.package && ! inputs.defer-vulkan-native }}
       run: |
         if ('${{ inputs.vulkan }}' -eq 'true') {
           python CI/setup_windows_vulkan_tests.py --build build --run openmw-tests
@@ -433,7 +456,7 @@ jobs:
         if ($LASTEXITCODE) { throw 'openmw-tests failed' }
 
     - name: Run OpenMW-CS tests
-      if: ${{ ! inputs.package && ! inputs.diagnostic-fast }}
+      if: ${{ ! inputs.package && ! inputs.diagnostic-fast && ! inputs.defer-vulkan-native }}
       run: |
         if ('${{ inputs.vulkan }}' -eq 'true') {
           python CI/setup_windows_vulkan_tests.py --build build --run openmw-cs-tests
@@ -443,15 +466,15 @@ jobs:
         if ($LASTEXITCODE) { throw 'openmw-cs-tests failed' }
 
     - name: Require all named Vulkan regressions to execute
-      if: ${{ always() && inputs.vulkan && ! inputs.package }}
+      if: ${{ always() && inputs.vulkan && ! inputs.package && ! inputs.defer-vulkan-native }}
       run: python CI/setup_windows_vulkan_tests.py --build build --verify
 
     - name: Record native execution and GPU availability
-      if: ${{ always() && ! inputs.package }}
+      if: ${{ always() && ! inputs.package && ! inputs.defer-vulkan-native }}
       run: python CI/report_windows_native_tests.py --build build ${{ inputs.vulkan && '--vulkan' || '' }}
 
     - name: Restore temporary Vulkan test registry entries
-      if: ${{ always() && inputs.vulkan && ! inputs.package }}
+      if: ${{ always() && inputs.vulkan && ! inputs.package && ! inputs.defer-vulkan-native }}
       run: python CI/setup_windows_vulkan_tests.py --build build --cleanup
 
     - name: Remove the temporary native test OpenGL runtime
@@ -459,7 +482,7 @@ jobs:
       run: ./CI/setup_windows_gl_tests.ps1 -Action Clear -BuildDirectory build
 
     - name: Store native test execution evidence
-      if: ${{ always() && ! inputs.package }}
+      if: ${{ always() && ! inputs.package && ! inputs.defer-vulkan-native }}
       uses: actions/upload-artifact@v6
       with:
         name: openmw-windows-${{ inputs.msvc }}-${{ inputs.vulkan && 'vulkan-' || '' }}native-tests-${{ github.sha }}

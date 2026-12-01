@@ -1752,6 +1752,11 @@ namespace MWRender
         const auto& size = chunk.mSize;
         const auto& center = chunk.mCenter;
         const bool activeGrid = chunk.mActiveGrid;
+        const osg::ref_ptr<osgUtil::IncrementalCompileOperation> ico = mSceneManager->getIncrementalCompileOperation();
+        // Native rendering has no OSG compile operation. Do not traverse its
+        // entire paged graph just to discard the collected GL state.
+        // Keep compile unchanged: it also enables private CPU model preparation.
+        const bool collectCompile = compile && ico != nullptr;
         struct InstanceList
         {
             std::vector<const PagedCellRef*> mInstances;
@@ -1843,7 +1848,7 @@ namespace MWRender
                     const_cast<osg::Node*>(nodePtr)->accept(analyzeVisitor);
                     emplaced.first->second.mAnalyzeResult = analyzeVisitor.retrieveResult();
                 }
-                emplaced.first->second.mNeedCompile = compile && nodePtr->referenceCount() <= 2;
+                emplaced.first->second.mNeedCompile = collectCompile && nodePtr->referenceCount() <= 2;
             }
             else if (!bridge)
                 analyzeVisitor.addInstance(emplaced.first->second.mAnalyzeResult);
@@ -2032,14 +2037,13 @@ namespace MWRender
                 DebugVisitor dv;
                 mergeGroup->accept(dv);
             }
-            if (compile)
+            if (collectCompile)
             {
                 stateToCompile._mode = osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
                 mergeGroup->accept(stateToCompile);
             }
         }
 
-        osgUtil::IncrementalCompileOperation* const ico = mSceneManager->getIncrementalCompileOperation();
         if (!stateToCompile.empty() && ico)
         {
             Diagnostics::Loading::Timer compileLoading(Diagnostics::Loading::Stage::ObjectCompile);

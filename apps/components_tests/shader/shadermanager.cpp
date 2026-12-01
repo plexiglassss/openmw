@@ -5,13 +5,16 @@
 #include <components/testing/util.hpp>
 
 #include <chrono>
+#include <barrier>
 #include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -21,6 +24,147 @@ namespace
 {
     using namespace testing;
     using namespace Shader;
+
+    struct ShaderProgramPreparation : Test
+    {
+        const std::filesystem::path mDirectory = TestingOpenMW::currentTestDirPath();
+
+        ShaderProgramPreparation()
+        {
+            std::filesystem::create_directories(mDirectory / "compatibility");
+            std::filesystem::create_directories(mDirectory / "lib");
+            std::ofstream include(mDirectory / "lib" / "program-input.glsl");
+            for (int i = 0; i < 128; ++i)
+                include << "const float value" << i << " = @value + @epoch;\n";
+            include.close();
+            for (const char* stage : { "vert", "frag" })
+            {
+                const std::string module = std::string("lib/program-module-") + stage + ".glsl";
+                std::ofstream(mDirectory / module)
+                    << "// module epoch @epoch\nconst float moduleValue = @value + @epoch;\n";
+                std::ofstream(mDirectory / "compatibility" / (std::string("program.") + stage))
+                    << "#version 120\n// stage epoch @epoch\n#include \"lib/program-input.glsl\"\n$link \""
+                    << module << "\"\nvoid main() {}\n";
+            }
+        }
+
+        void configure(ShaderManager& manager, const std::string& epoch = "0") const
+        {
+            manager.setShaderPath(mDirectory);
+            ShaderManager::DefineMap globals{ { "epoch", epoch } };
+            manager.setGlobalDefines(globals);
+        }
+
+        static auto sources(const osg::Program& program)
+        {
+            std::vector<std::pair<osg::Shader::Type, std::string>> result;
+            for (unsigned i = 0; i < program.getNumShaders(); ++i)
+                result.emplace_back(program.getShader(i)->getType(), program.getShader(i)->getShaderSource());
+            return result;
+        }
+    };
+
+    TEST_F(ShaderProgramPreparation, cached_templates_match_initial_expansion_with_linked_modules)
+    {
+        ShaderManager initial;
+        ShaderManager prepared;
+        configure(initial);
+        configure(prepared);
+        // A first read uses the locked source-loading path. Later permutations
+        // expand the same cached template text outside the publication lock.
+        ASSERT_TRUE(prepared.getProgram("program", { { "value", "0" } }));
+        const auto reference = initial.getProgram("program", { { "value", "7" } });
+        const auto result = prepared.getProgram("program", { { "value", "7" } });
+        ASSERT_TRUE(reference);
+        ASSERT_TRUE(result);
+        ASSERT_EQ(reference->getNumShaders(), 4u);
+        EXPECT_EQ(sources(*result), sources(*reference));
+        EXPECT_EQ(prepared.getProgram("compatibility/program", { { "value", "7" } }), result);
+    }
+
+    TEST_F(ShaderProgramPreparation, concurrent_duplicates_publish_one_program_per_permutation)
+    {
+        ShaderManager manager;
+        configure(manager);
+        ASSERT_TRUE(manager.getProgram("program", { { "value", "-1" } }));
+        std::barrier start(8);
+        std::vector<std::future<std::vector<osg::ref_ptr<osg::Program>>>> workers;
+        for (int worker = 0; worker < 8; ++worker)
+            workers.push_back(std::async(std::launch::async, [&] {
+                start.arrive_and_wait();
+                std::vector<osg::ref_ptr<osg::Program>> result;
+                for (int permutation = 0; permutation < 16; ++permutation)
+                    result.push_back(manager.getProgram("program", { { "value", std::to_string(permutation) } },
+                        nullptr, { { "diffuseMap", 2 } }, ProgramCapability::Instanced));
+                return result;
+            }));
+        const auto first = workers.front().get();
+        for (std::size_t worker = 1; worker < workers.size(); ++worker)
+            EXPECT_EQ(workers[worker].get(), first);
+        for (const auto& program : first)
+        {
+            ASSERT_TRUE(program);
+            EXPECT_EQ(program->getNumShaders(), 4u);
+            EXPECT_EQ(manager.getSamplerUnit(*program, "diffuseMap"), 2);
+        }
+    }
+
+    TEST_F(ShaderProgramPreparation, concurrent_global_changes_keep_all_stages_current)
+    {
+        ShaderManager manager;
+        configure(manager);
+        ASSERT_TRUE(manager.getProgram("program", { { "value", "-1" } }));
+        for (int round = 0; round < 4; ++round)
+        {
+            std::barrier start(5);
+            std::vector<std::future<std::vector<osg::ref_ptr<osg::Program>>>> workers;
+            for (int worker = 0; worker < 4; ++worker)
+                workers.push_back(std::async(std::launch::async, [&, worker] {
+                    start.arrive_and_wait();
+                    std::vector<osg::ref_ptr<osg::Program>> result;
+                    for (int i = 0; i < 8; ++i)
+                        result.push_back(manager.getProgram("program",
+                            { { "value", std::to_string(round * 32 + worker * 8 + i) } }));
+                    return result;
+                }));
+            start.arrive_and_wait();
+            const std::string epoch = std::to_string(round + 1);
+            ShaderManager::DefineMap globals{ { "epoch", epoch } };
+            manager.setGlobalDefines(globals);
+            // Read only after both the setter and the workers finish. The setter
+            // may otherwise legitimately mutate already-published shader sources.
+            std::vector<osg::ref_ptr<osg::Program>> programs;
+            for (auto& worker : workers)
+                for (auto& program : worker.get())
+                    programs.push_back(std::move(program));
+            for (const auto& program : programs)
+            {
+                ASSERT_TRUE(program);
+                ASSERT_EQ(program->getNumShaders(), 4u);
+                for (const auto& [stage, source] : sources(*program))
+                    EXPECT_NE(source.find("epoch " + epoch + "\n"), std::string::npos);
+            }
+        }
+    }
+
+#ifdef OPENMW_USE_VULKAN
+    TEST_F(ShaderProgramPreparation, native_define_invalidation_refreshes_stages_and_linked_modules)
+    {
+        ShaderManager manager;
+        configure(manager);
+        manager.setSpirvCache(mDirectory / "spirv-cache");
+        const ShaderManager::DefineMap defines{ { "value", "3" } };
+        const auto program = manager.getProgram("program", defines);
+        ShaderManager::DefineMap globals{ { "epoch", "9" } };
+        manager.setGlobalDefines(globals);
+        const auto refreshed = manager.getProgram("program", defines);
+        ASSERT_TRUE(refreshed);
+        EXPECT_EQ(refreshed, program);
+        ASSERT_EQ(refreshed->getNumShaders(), 4u);
+        for (const auto& [stage, source] : sources(*refreshed))
+            EXPECT_NE(source.find("epoch 9\n"), std::string::npos);
+    }
+#endif
 
     std::size_t countOf(const std::string& source, std::string_view text)
     {

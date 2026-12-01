@@ -32,6 +32,7 @@
 #include <components/debug/gldebug.hpp>
 #include <components/diagnostics/identity.hpp>
 #include <components/diagnostics/inflight.hpp>
+#include <components/diagnostics/loading.hpp>
 #include <components/diagnostics/scope.hpp>
 
 #include <components/misc/framestats.hpp>
@@ -1840,18 +1841,31 @@ void OMW::Engine::prepareEngine()
     mSoundManager->warmStoreSounds();
     listener->loadingOff();
 
-    mWorld->init(mMaxRecastLogLevel, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue,
-        mCfgMgr.getUserConfigPath() / "location-rendering.yaml");
+    const auto startupPhase = [](std::string_view name, const auto& work) {
+        Diagnostics::Loading::Metrics metrics;
+        Diagnostics::Loading::Session session(metrics);
+        const auto begin = Diagnostics::Loading::Clock::now();
+        Log(Debug::Info) << "Startup phase begin: " << name;
+        work();
+        Log(Debug::Info) << "Startup phase complete: " << name << " elapsedMs="
+            << Diagnostics::Loading::milliseconds(Diagnostics::Loading::Clock::now() - begin) << metrics;
+    };
+    startupPhase("world initialization", [&] {
+        mWorld->init(mMaxRecastLogLevel, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue,
+            mCfgMgr.getUserConfigPath() / "location-rendering.yaml");
+    });
 #ifdef OPENMW_USE_VULKAN
     mWorld->getRenderingManager()->setClockwork(mClockwork.get());
-    mWorld->getRenderingManager()->prepareMaterials(mResDir / "shaders", *listener);
+    startupPhase("native materials", [&] {
+        mWorld->getRenderingManager()->prepareMaterials(mResDir / "shaders", *listener);
+    });
 #endif
-    armCapture();
+    startupPhase("capture setup", [&] { armCapture(); });
     mEnvironment.setWorldScene(mWorld->getWorldScene());
-    mWorld->setupPlayer();
+    startupPhase("player setup", [&] { mWorld->setupPlayer(); });
     mWorld->setRandomSeed(mRandomSeed);
-    mWindowManager->initUI();
-    mLuaManager->initPostLoad();
+    startupPhase("interface initialization", [&] { mWindowManager->initUI(); });
+    startupPhase("Lua post-load initialization", [&] { mLuaManager->initPostLoad(); });
 
     // scripts
     if (mCompileAll)

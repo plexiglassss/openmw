@@ -2108,15 +2108,16 @@ namespace MWRender::Clockwork
         // after the world's ordinary preparation step. Prepare it synchronously
         // in this exact frame, preserving presentation and capture requests.
         bool prepareMaterials = false;
-        if (const GpuScene* scene = mScene.load(std::memory_order_relaxed))
+        if (const GpuScene* scene = mScene.load(std::memory_order_relaxed); kind == FrameKind::Game && scene != nullptr)
         {
             const std::uint64_t revision = scene->materialRevision();
-            if (mMaterialScene != scene || mMaterialRevision != revision)
-            {
-                mMaterialScene = scene;
-                mMaterialRevision = revision;
-                prepareMaterials = kind == FrameKind::Game;
-            }
+            packet.mMaterialScene = scene;
+            packet.mMaterialRevision = revision;
+            // A queued frame may be dropped before it prepares anything.
+            // Only successfully recorded game work acknowledges a revision;
+            // already-queued packets conservatively retain their build mode.
+            const std::lock_guard<std::mutex> lock(mMutex);
+            prepareMaterials = mMaterialScene != scene || mMaterialRevision != revision;
         }
         const CompileScope packetCompiles(
             kind == FrameKind::Game && !prepareMaterials ? CompileScope::gameplay() : Compiles::Allowed);
@@ -2889,6 +2890,15 @@ namespace MWRender::Clockwork
             const std::uint64_t value = ring.submit({ &wait, 1 }, { &signal, 1 });
             submitted(value);
             mPreviousSubmit = std::exchange(mLastSubmit, value);
+            if (packet.mPrepareMaterials)
+            {
+                const std::lock_guard<std::mutex> lock(mMutex);
+                if (packet.mMaterialScene == mScene.load(std::memory_order_relaxed))
+                {
+                    mMaterialScene = packet.mMaterialScene;
+                    mMaterialRevision = packet.mMaterialRevision;
+                }
+            }
         }
         if (packet.mMainSpan > 0)
             mChains[mChain++ % mChains.size()] = packet.mMainSpan + timer->delta_s(recordBegin, timer->tick());

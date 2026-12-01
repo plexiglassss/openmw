@@ -724,7 +724,7 @@ namespace MWWorld
         Diagnostics::Loading::Job mTiming;
     };
 
-    /// Worker thread item: update the resource system's cache, effectively deleting unused entries.
+    /// Prepare the complete arrival view without publishing the worker's mutable view state.
     class ExteriorArrivalJob : public SceneUtil::WorkItem
     {
         std::atomic_bool mAbort{ false };
@@ -732,21 +732,37 @@ namespace MWWorld
         Loading::Reporter mProgress;
         Terrain::World* mWorld;
         std::unique_ptr<Terrain::View> mWorkView;
+        Diagnostics::Loading::Job mTiming;
     public:
         std::shared_ptr<Terrain::ArrivalView> mView;
         ExteriorArrivalJob(Terrain::World* world, std::shared_ptr<Terrain::ArrivalView> view)
             : mWorld(world), mWorkView(world->createView()), mView(std::move(view)) {}
         void abort() override { mAbort = true; }
+        void markEnqueued() { mTiming.enqueued(); }
         bool matches(Terrain::World* world, const PositionCellGrid& pos, float tolerance) const
         {
             return mWorld == world && !mAbort && world->validArrival(*mView)
                 && mView->matches(pos.mPosition, pos.mCellBounds, tolerance, mView->mRevision);
         }
         bool finishedVisible() const { return mReady.load(); }
-        bool waitVisible(Loading::Listener& listener)
+        bool waitVisible(Loading::Listener& listener, Loading::Reporter::WaitStats& wait)
         {
-            mProgress.wait(listener);
+            mProgress.waitWithStats(listener, wait);
             return mReady && !mAbort && mWorld->validArrival(*mView);
+        }
+        void reportTimings(const Loading::Reporter::WaitStats& wait, bool waitRequested) const
+        {
+            const auto job = mTiming.snapshot();
+            Log(Debug::Info) << "Exterior arrival detail: job=" << job.id << " enqueued=" << job.enqueueRecorded
+                << " started=" << job.started << " finished=" << job.finished
+                << " abortRequested=" << job.abortRequested << " exception=" << job.exception
+                << " enqueueToStartMs=" << job.enqueueToStartMs << " workMs=" << job.workMs
+                << " waitRequested=" << waitRequested << " mainWaitMs=" << wait.elapsedMs
+                << " initialLockMs=" << wait.initialLockMs << " listenerMs=" << wait.listenerMs
+                << " conditionMs=" << wait.conditionMs << " progressUpdates=" << wait.progressUpdates
+                << " conditionWaits=" << wait.conditionWaits
+                << " (worker stages inclusive; worker and main wait overlap; condition includes relock)"
+                << job.metrics;
         }
         void doWork() override
         {
@@ -755,6 +771,9 @@ namespace MWWorld
             const auto elapsed = [&] { return std::chrono::duration<double, std::milli>(Clock::now()-begin).count(); };
             try
             {
+                // Includes the native helper metrics accumulated by model preparation.
+                // Finish this scope before complete() releases the waiting main thread.
+                Diagnostics::Loading::JobRun jobRun(mTiming, mAbort);
                 mWorld->preloadArrival(mWorkView.get(), mView, mAbort, mProgress, [&](std::size_t near, std::size_t far) {
                     if (!mAbort && mWorld->validArrival(*mView))
                     {
@@ -784,6 +803,7 @@ namespace MWWorld
         }
     };
 
+    /// Worker thread item: update the resource system's cache, effectively deleting unused entries.
     class UpdateCacheItem : public SceneUtil::WorkItem
     {
     public:
@@ -1074,6 +1094,7 @@ namespace MWWorld
         if (!view)
             return false;
         auto job = std::make_shared<ExteriorArrivalJob>(world, std::move(view));
+        job->markEnqueued();
         mWorkQueue->addWorkItem(job, required);
         mArrivalWorld = world;
         mArrivalJob = std::move(job);
@@ -1107,7 +1128,12 @@ namespace MWWorld
         if (!startArrival(world, target, true))
             return false;
         const auto begin = std::chrono::steady_clock::now();
-        if ((mArrivalJob->isDone() && !mArrivalJob->finishedVisible()) || !mArrivalJob->waitVisible(listener))
+        Loading::Reporter::WaitStats wait;
+        const bool waitRequested = !mArrivalJob->isDone();
+        const bool ready = !(mArrivalJob->isDone() && !mArrivalJob->finishedVisible())
+            && mArrivalJob->waitVisible(listener, wait);
+        mArrivalJob->reportTimings(wait, waitRequested);
+        if (!ready)
         {
             retireArrival();
             return false;

@@ -3,9 +3,14 @@
 #include <apps/components_tests/shader/shadertemplates.hpp>
 #include <apps/openmw/mwrender/clockwork/frame/framedriver.hpp>
 
+#include <components/misc/osguservalues.hpp>
+#include <components/resource/imagemanager.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
+#include <components/sceneutil/texturetype.hpp>
 #include <components/shader/shadermanager.hpp>
+#include <components/shader/shadervisitor.hpp>
+#include <components/vfs/manager.hpp>
 #include <components/vulkan/frame.hpp>
 #include <components/vulkan/images.hpp>
 
@@ -53,9 +58,10 @@ namespace
         std::vector<std::byte> mStencil;
     };
 
-    Clockwork::DrawPass makeMainPass(const DepthTargets& targets)
+    Clockwork::DrawPass makeMainPass(const DepthTargets& targets, const osg::Vec4f& sunPosition = {})
     {
         Clockwork::DrawPass pass;
+        pass.mScene.mSunPosition = sunPosition;
         pass.mScene.mSunAmbient = { 1.f, 1.f, 1.f, 1.f };
         pass.mScene.mSunDiffuse = { 1.f, 1.f, 1.f, 1.f };
         pass.mScene.mFogColour = { 0.f, 0.f, 0.f, 1.f };
@@ -78,7 +84,7 @@ namespace
     SampledFrame renderSampled(Device& value, Scene& scene, osg::Node& root, osgUtil::SceneView& view,
         unsigned int frame, const DepthTargets& targets, VkSampleCountFlagBits samples,
         const Vulkan::ImageHandle* normals = nullptr, bool prepass = false, bool resolveOpaque = true,
-        std::uint32_t worldCount = 0)
+        std::uint32_t worldCount = 0, const osg::Vec4f& sunPosition = {})
     {
         cullFrame(root, view, frame);
         scene.mScene->sealFrame(frame);
@@ -108,7 +114,7 @@ namespace
         const VkExtent2D size{ targets.mColour.mWidth, targets.mColour.mHeight };
         if (prepass)
         {
-            Clockwork::DrawPass depth = makeMainPass(targets);
+            Clockwork::DrawPass depth = makeMainPass(targets, sunPosition);
             depth.mPhase = Clockwork::DrawPhase::Prepass;
             const Vulkan::ImageHandle* const prepassColour
                 = value.mDevice->caps().mEntry == Vulkan::Entry::Vulkan12 && samples != VK_SAMPLE_COUNT_1_BIT
@@ -117,7 +123,7 @@ namespace
             Clockwork::drawPrepass(value.mDevice->commands(), commands, *scene.mScene,
                 samples != VK_SAMPLE_COUNT_1_BIT ? sampled.mDepth : targets.mDepth, size, depth, true, prepassColour);
         }
-        Clockwork::DrawPass pass = makeMainPass(targets);
+        Clockwork::DrawPass pass = makeMainPass(targets, sunPosition);
         pass.mWorldCount = worldCount;
         Clockwork::drawMainPass(value.mDevice->commands(), commands, scene.mScene.get(), targets.mColour,
             targets.mDepth, targets.mOpaque, size, clear, pass, false, prepass, nullptr, normals,
@@ -459,6 +465,166 @@ namespace
     int redAt(const SampledFrame& frame, std::size_t column, std::size_t row)
     {
         return std::to_integer<int>(frame.mColour[(row * sTransparencyWidth + column) * 4]);
+    }
+
+    void checkVisitorCutoutMaterials(bool normalMaps, GpuProducer producer)
+    {
+        SCOPED_TRACE(static_cast<int>(producer));
+        Device& value = shared();
+        // Construct the fixed-function state emitted by the NIF loader, then let
+        // the production visitor choose its shaders, samplers and alpha state.
+        // The manually authored coverage shaders above bypass this conversion.
+        Scene scene(value, { { "forcePPL", "1" }, { "backlitFoliage", "1" }, { "disableNormals", "0" } });
+        const VFS::Manager vfs;
+        Resource::ImageManager images(&vfs, 1.0);
+        osg::ref_ptr<osg::Group> captured = new osg::Group;
+        const auto quad = [&](float left, float width, float z, osg::Image* image, bool cutout) {
+            osg::ref_ptr<osg::Geometry> geometry = osg::createTexturedQuadGeometry(
+                osg::Vec3(left, -80.f, z), osg::Vec3(width, 0.f, 0.f), osg::Vec3(0.f, 160.f, 0.f));
+            // NIF geometry supplies a normal per vertex. OSG's tangent
+            // generator indexes that array by the triangle's vertex index.
+            osg::ref_ptr<osg::Vec3Array> vertexNormals
+                = new osg::Vec3Array(geometry->getVertexArray()->getNumElements());
+            std::fill(vertexNormals->begin(), vertexNormals->end(), osg::Vec3f(0.f, 0.f, 1.f));
+            geometry->setNormalArray(vertexNormals, osg::Array::BIND_PER_VERTEX);
+            osg::StateSet* state = geometry->getOrCreateStateSet();
+            state->setAttribute(new SceneUtil::Material);
+            state->setMode(GL_BLEND, osg::StateAttribute::OFF);
+            state->setMode(GL_CULL_FACE, osg::StateAttribute::OFF);
+            state->setTextureAttributeAndModes(0, makeTexture(image));
+            state->setTextureAttribute(0, new SceneUtil::TextureType("diffuseMap"));
+            if (normalMaps && z == 0.f)
+            {
+                // Quantizing a valid tangent normal can put X/Y just outside
+                // the unit circle. BC5 endpoints have this same precision.
+                state->setTextureAttributeAndModes(1, makeTexture(makePixels(1, 1, GL_RG, { 255, 128 })));
+                state->setTextureAttribute(1, new SceneUtil::TextureType("normalMap"));
+            }
+            if (cutout)
+            {
+                state->setUserValue(Misc::OsgUserValues::sFoliage, true);
+                // Authored foliage uses a GREATER test, often well below 0.5.
+                state->setAttributeAndModes(new osg::AlphaFunc(osg::AlphaFunc::GREATER, 40.f / 255.f));
+            }
+            captured->addChild(geometry);
+            return geometry;
+        };
+        quad(-100.f, 200.f, -10.f, makePixels(1, 1, GL_RGBA, { 20, 40, 140, 255 }), false);
+        quad(-70.f, 40.f, 0.f,
+            makePixels(2, 2, GL_RGBA, { 30, 160, 50, 255, 0, 0, 0, 0, 255, 255, 255, 0, 30, 160, 50, 255 }), true);
+        quad(20.f, 40.f, 0.f, makePixels(1, 1, GL_RGBA, { 170, 70, 30, 255 }), false);
+        Shader::ShaderVisitor visitor(scene.mShaders, images, "objects");
+        visitor.setConvertAlphaTestToAlphaToCoverage(true);
+        captured->accept(visitor);
+        if (normalMaps)
+            for (unsigned int child = 1; child < captured->getNumChildren(); ++child)
+            {
+                const auto* geometry = static_cast<const osg::Geometry*>(captured->getChild(child));
+                const auto* tangents = dynamic_cast<const osg::Vec4Array*>(geometry->getTexCoordArray(7));
+                ASSERT_NE(tangents, nullptr);
+                ASSERT_EQ(tangents->size(), geometry->getVertexArray()->getNumElements());
+                for (const osg::Vec4f& tangent : *tangents)
+                {
+                    for (int component = 0; component < 4; ++component)
+                        ASSERT_TRUE(std::isfinite(tangent[component]));
+                    ASSERT_GT(osg::Vec3f(tangent.x(), tangent.y(), tangent.z()).length(), 0.5f);
+                }
+            }
+
+        scene.mScene->capture(*captured, producer);
+        osg::Group* root = scene.mScene->getNode();
+        root->addChild(captured);
+        auto view = makeCullView(*root);
+        const DepthTargets targets = makeTargets(value, sTransparencyWidth, sTransparencyHeight, VK_FORMAT_D32_SFLOAT);
+        Vulkan::TargetOptions normalOptions;
+        normalOptions.mFormat = sNormalsFormat;
+        normalOptions.mUsage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT
+            | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        normalOptions.mWidth = sTransparencyWidth;
+        normalOptions.mHeight = sTransparencyHeight;
+        const Vulkan::ImageHandle normals = Vulkan::createTarget(*value.mDevice, normalOptions, "visitor normals");
+        cullFrame(*root, *view, 0);
+        unsigned int frame = 0;
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(value.mDevice->physical(), &properties);
+        const auto supportedSamples = properties.limits.framebufferColorSampleCounts
+            & properties.limits.framebufferDepthSampleCounts;
+        testing::Test::RecordProperty("sample_counts_tested", static_cast<int>(supportedSamples & 7u));
+        testing::Test::RecordProperty("prepass_variants", "off,on");
+        testing::Test::RecordProperty("capture_producers", "animation,paged");
+        for (const auto samples : { VK_SAMPLE_COUNT_1_BIT, VK_SAMPLE_COUNT_2_BIT, VK_SAMPLE_COUNT_4_BIT })
+        {
+            if ((supportedSamples & samples) == 0)
+                continue;
+            for (const bool prepass : { false, true })
+            {
+                SCOPED_TRACE(testing::Message() << samples << ',' << prepass);
+                const auto drawn = renderSampled(value, scene, *root, *view, ++frame, targets, samples, &normals,
+                    prepass, true, 0, { 0.f, 0.f, 1.f, 0.f });
+                const auto rgb = [&](std::size_t x, std::size_t y) {
+                    const std::size_t at = (y * sTransparencyWidth + x) * 4;
+                    return std::array{ std::to_integer<int>(drawn.mColour[at]),
+                        std::to_integer<int>(drawn.mColour[at + 1]), std::to_integer<int>(drawn.mColour[at + 2]) };
+                };
+                const auto expectNormal = [&](std::size_t x, std::size_t y, bool mapped) {
+                    // Besides rejecting NaNs, prove the map was actually used:
+                    // the sampled tangent normal faces X, the mesh faces Z.
+                    const std::array<float, 3> expected
+                        = mapped ? std::array{ 1.f, 0.502f, 0.5f } : std::array{ 0.5f, 0.5f, 1.f };
+                    for (std::size_t channel = 0; channel < 3; ++channel)
+                    {
+                        const std::size_t at = (y * sTransparencyWidth + x) * 4 + channel;
+                        std::uint16_t stored = 0;
+                        std::memcpy(&stored, drawn.mNormals.data() + at * sizeof(stored), sizeof(stored));
+                        EXPECT_NE(stored & 0x7c00u, 0x7c00u) << "Non-finite normal at " << x << ',' << y;
+                        EXPECT_NEAR(halfAt(drawn.mNormals, at), expected[channel], 0.003f) << x << ',' << y;
+                    }
+                };
+                const auto background = rgb(56, 8);
+                const auto opaque = rgb(78, 8);
+                EXPECT_GT(background[2], background[0] + 64);
+                EXPECT_GT(opaque[0], opaque[2] + 64);
+                expectNormal(56, 8, false);
+                expectNormal(78, 8, normalMaps);
+                // Each row crosses one leaf texel and one clear texel. Clear
+                // black AND clear white must expose the same blue background.
+                unsigned int leaves = 0;
+                unsigned int holes = 0;
+                for (const std::size_t y : { 8u, 24u })
+                    for (const std::size_t x : { 21u, 34u })
+                    {
+                        const auto pixel = rgb(x, y);
+                        if (pixel[1] > pixel[0] + 64 && pixel[1] > pixel[2] + 64)
+                        {
+                            expectNormal(x, y, normalMaps);
+                            ++leaves;
+                        }
+                        else
+                        {
+                            expectNormal(x, y, false);
+                            for (std::size_t channel = 0; channel < 3; ++channel)
+                                EXPECT_NEAR(pixel[channel], background[channel], 1);
+                            ++holes;
+                        }
+                    }
+                EXPECT_EQ(leaves, 2u);
+                EXPECT_EQ(holes, 2u);
+            }
+        }
+        Vulkan::destroyTarget(*value.mDevice, normals);
+        dropTargets(value, targets);
+    }
+
+    TEST_F(MWRenderGpuSceneVk, renders_visitor_cutout_and_opaque_materials_with_prepass)
+    {
+        for (const auto producer : { GpuProducer::Animation, GpuProducer::Paged })
+            checkVisitorCutoutMaterials(false, producer);
+    }
+
+    TEST_F(MWRenderGpuSceneVk, renders_quantized_normal_mapped_cutout_and_opaque_materials)
+    {
+        for (const auto producer : { GpuProducer::Animation, GpuProducer::Paged })
+            checkVisitorCutoutMaterials(true, producer);
     }
 
     TEST_F(MWRenderGpuSceneVk, covers_half_the_samples_at_half_alpha)

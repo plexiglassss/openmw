@@ -202,6 +202,8 @@ namespace MWRender::Clockwork
         FrameKind mKind = FrameKind::Game;
         // A first-use material is prepared before this exact frame is presented.
         bool mPrepareMaterials = false;
+        const GpuScene* mMaterialScene = nullptr;
+        std::uint64_t mMaterialRevision = 0;
         /// A probe queues its on-demand views' pipelines only.
         bool mProbe = false;
         std::vector<ViewDesc> mViews;
@@ -695,6 +697,9 @@ namespace MWRender::Clockwork
         /// @note The record thread drives the scene.
         void setScene(GpuScene* scene, Shader::ShaderManager* shaders)
         {
+            const std::lock_guard<std::mutex> lock(mMutex);
+            mMaterialScene = nullptr;
+            mMaterialRevision = 0;
             mShaders.store(shaders, std::memory_order_relaxed);
             mScene.store(scene, std::memory_order_relaxed);
         }
@@ -1092,6 +1097,7 @@ namespace MWRender::Clockwork
         std::atomic<bool> mWantBase{ false };
         /// @note The main thread owns this.
         bool mDiscoverNext = false;
+        /// Successful game preparation, shared under mMutex.
         const GpuScene* mMaterialScene = nullptr;
         std::uint64_t mMaterialRevision = 0;
         /// @note The main thread owns this.

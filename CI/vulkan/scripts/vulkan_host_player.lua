@@ -2,6 +2,7 @@ local debug = require('openmw.debug')
 local self = require('openmw.self')
 local types = require('openmw.types')
 local interfaces = require('openmw.interfaces')
+local postprocessing = require('openmw.postprocessing')
 local frames = 0
 local origin
 local savedPosition
@@ -23,7 +24,16 @@ return {
         end,
         onUpdate = function()
             frames = frames + 1
-            if frames == 1 then interfaces.Controls.overrideMovementControls(true) end
+            if frames == 1 then
+                interfaces.Controls.overrideMovementControls(true)
+                if not restored then
+                    print('Vulkan host first player update')
+                    for _, shader in ipairs(postprocessing.getChain()) do
+                        print('Vulkan host post technique: ' .. tostring(shader)
+                            .. ' enabled=' .. tostring(shader:isEnabled()))
+                    end
+                end
+            end
             if restored then
                 self.controls.movement = 0
                 if frames == 45 then
