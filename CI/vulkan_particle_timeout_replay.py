@@ -34,6 +34,19 @@ ARTIFACTS = {
 ADDITIONS = {'.github/workflows/vulkan-particle-timeout.yml',
     'CI/vulkan_particle_timeout_replay.py', 'CI/test_vulkan_particle_timeout_replay.py'}
 SCOPE = 'DIAGNOSTIC_EXACT_WINDOWS_PARTITION_NOT_NORMAL_RUN_OR_RELEASE_ACCEPTANCE'
+TARGET = 'MWRenderGpuSceneVk.particle_bounds_lag_two_frames'
+NEW_PREFIX = 'MWRenderGpuSceneVk.renders_quantized_groundcover_normals'
+OLD_PREFIX = 'MWRenderGpuSceneVk.averages_the_normals_at_an_edge'
+COMMON_SUFFIX = ['MWRenderGpuSceneVk.' + name for name in (
+    'prepasses_seeded_alpha_once', 'draws_first_person_at_the_main_count',
+    'keeps_filtered_shadow_casters', 'occludes_a_depth_step', 'darkens_terrain_at_a_wall',
+    'preserves_early_depth_consumers', 'ignores_single_slow_samples', 'keeps_hi_z_off_without_statistics',
+    'queues_precipitation_views', 'reuses_sun_fade_states', 'batches_particle_views_exactly',
+    'queues_particle_readbacks', 'retires_unresolved_particle_tail', 'stops_after_particle_failure',
+    'releases_particle_root', 'draws_particles_in_every_view', 'limits_resident_particle_storage',
+    'retries_particle_task_batch', 'sorts_like_bitonic_reference', 'animates_gpu_ripple_tails',
+    'particle_bounds_lag_two_frames')]
+FOCUSED_SCOPE = 'DIAGNOSTIC_FRESH_PROCESSES_NOT_FULL_PARTITION_OR_RELEASE_ACCEPTANCE'
 
 
 def require(condition, message):
@@ -354,15 +367,173 @@ def execute(root, harness, output):
         'Diagnostic failed; raw disposition retained in diagnostic-result.json')
 
 
+def focused_plans(ordered):
+    original_partition = catalog_check(ordered)
+    target_index = original_partition.index(TARGET)
+    require(original_partition[target_index - 21:target_index + 1] == [NEW_PREFIX] + COMMON_SUFFIX,
+        'Pinned original pre-target suffix differs')
+    plans = [('target-alone', [TARGET], 120),
+        ('new-groundcover-prefix', [NEW_PREFIX] + COMMON_SUFFIX, 600),
+        ('old-normal-prefix', [OLD_PREFIX] + COMMON_SUFFIX, 600)]
+    for _, names, _ in plans:
+        require(len(names) == len(set(names)) and [n for n in ordered if n in set(names)] == names,
+            'Focused selection is missing, duplicated or reordered')
+    return plans
+
+
+def validate_focused(gate, root, folder, current, row, names, timeout):
+    require(row['returncode'] == 0 and row['timed_out'] is False, 'Focused native process failed or timed out')
+    require(row['timeout_seconds'] == timeout and row['expected_cases'] == names,
+        'Focused deadline or selection changed')
+    require(row['command'] == [str(root / 'build/openmw-tests.exe'), '--gtest_filter=' + ':'.join(names),
+        '--gtest_color=no', '--gtest_output=xml:' + str(folder / 'openmw-tests.xml')],
+        'Focused native command differs from exact selection')
+    require(not any(k.startswith('GTEST_') for k in row['environment']), 'Focused process unexpectedly sharded')
+    counts = gate.check_xml(folder / 'openmw-tests.xml', names)
+    cases = list(ET.parse(folder / 'openmw-tests.xml').getroot().iter('testcase'))
+    require([gate.strict.test_name(c) for c in cases] == names, 'Focused XML order differs')
+    log = folder / 'openmw-tests.log'
+    started = re.findall(r'^\[ RUN      \] (\S+)', log.read_text(encoding='utf-8', errors='replace'), re.M)
+    require(started == names, 'Focused log order differs')
+    mandatory = gate.required(root)
+    gate.check_required(cases, ((mandatory | gate.EXTRA_REQUIRED) & set(names)) | {TARGET},
+        'SDL/windows', mandatory)
+    errors = []
+    gate.strict.check_cases(cases, errors, {})
+    gate.strict.scan_log(log, errors)
+    headless = {gate.strict.test_name(c) for c in cases if gate.strict.skip_text(c) == 'Headless surface unavailable'}
+    require(headless <= gate.HEADLESS, 'Unreviewed focused headless skip')
+    expected_errors = {'Unexpected skip: ' + name + ': Headless surface unavailable' for name in headless}
+    require(len(errors) == len(expected_errors) and set(errors) == expected_errors,
+        'Focused strict native error: ' + str(errors))
+    if headless:
+        caps = (current / 'vulkan-capabilities.log').read_text(encoding='utf-8')
+        require(not re.search(r'VK_EXT_headless_surface\s*:\s*extension revision', caps),
+            'Focused headless skip contradicts capabilities')
+    return {'counts': counts, 'raw_strict_errors': errors, 'headless_still_skipped': sorted(headless)}
+
+
+def focused_process(gate, root, current, results, base_env, plan):
+    name, names, timeout = plan
+    folder = results / name
+    folder.mkdir()
+    private = root / 'particle-isolated-caches' / name
+    for child in ('tmp', 'mesa', 'xdg'):
+        (private / child).mkdir(parents=True, exist_ok=False)
+    (folder / 'shader-dump').mkdir()
+    env = dict(base_env, TMP=str(private / 'tmp'), TEMP=str(private / 'tmp'), TMPDIR=str(private / 'tmp'),
+        MESA_SHADER_CACHE_DIR=str(private / 'mesa'), XDG_CACHE_HOME=str(private / 'xdg'),
+        OPENMW_TEST_SHADER_DUMP_DIR=str(folder / 'shader-dump'), OPENMW_SHADER_DUMP_DIR=str(folder / 'shader-dump'))
+    require(not any(k.startswith('GTEST_') for k in env), 'Unexpected inherited GoogleTest control')
+    xml, log = folder / 'openmw-tests.xml', folder / 'openmw-tests.log'
+    command = [str(root / 'build/openmw-tests.exe'), '--gtest_filter=' + ':'.join(names),
+        '--gtest_color=no', '--gtest_output=xml:' + str(xml)]
+    row = {'scope': FOCUSED_SCOPE, 'name': name, 'result': 'DIAGNOSTIC_FAIL', 'command': command,
+        'expected_cases': names, 'timeout_seconds': timeout, 'returncode': None, 'timed_out': False,
+        'binary_sha256': sha(root / 'build/openmw-tests.exe'), 'cache_before': gate.files(private),
+        'environment': {k: v for k, v in env.items() if k.startswith(('GTEST_', 'VK_', 'OPENMW_TEST_', 'OPENMW_SHADER_'))
+            or k in ('LP_NUM_THREADS', 'GALLIUM_DRIVER', 'LIBGL_ALWAYS_SOFTWARE', 'TMP', 'TEMP', 'TMPDIR',
+                'MESA_SHADER_CACHE_DIR', 'XDG_CACHE_HOME')}}
+    try:
+        require(not row['cache_before'], 'Focused process caches were not empty')
+        row.update(gate.native.command(command, log, root / 'build', env, timeout))
+        save(folder / 'process.json', row)
+        row['validation'] = validate_focused(gate, root, folder, current, row, names, timeout)
+        row['result'] = 'DIAGNOSTIC_FOCUSED_PASS_NOT_NORMAL_ACCEPTANCE'
+    except Exception as error:
+        row['exception'] = type(error).__name__ + ': ' + str(error)
+    finally:
+        row['xml_sha256'] = sha(xml) if xml.is_file() else None
+        row['log_sha256'] = sha(log) if log.is_file() else None
+        try:
+            row['cache_after'] = gate.files(private)
+        except Exception as error:
+            row['result'] = 'DIAGNOSTIC_FAIL'
+            row['cache_error'] = type(error).__name__ + ': ' + str(error)
+        save(folder / 'process.json', row)
+    return row
+
+
+def execute_focused(root, harness, output):
+    gate = helpers(root)
+    execution = identities(root, harness)
+    require(read(output / 'prepared.json')['execution'] == execution, 'Focused execution differs from preparation')
+    manifest = verify_inputs(root, output, gate)
+    build, results = root / 'build', root / 'native-isolated-controls'
+    require(not build.exists() and not results.exists(), 'Focused build/result directory is not fresh')
+    shutil.copytree(output / 'bundle/payload', build)
+    results.mkdir()
+    current = build / 'windows-vulkan-tests'
+    current.mkdir()
+    result = {'scope': FOCUSED_SCOPE, 'result': 'DIAGNOSTIC_FAIL', 'producer': manifest['source'],
+        'execution': execution, 'bundle_manifest_sha256': MANIFEST, 'runs': [], 'errors': [],
+        'limitations': ['Selected fresh processes do not replace the original failed full partition.',
+            'All renderer waits and overlapping particle frames remain unchanged.',
+            'Only the selected cases and fresh cache/process boundary differ from the original full execution.']}
+    try:
+        result['context_before'] = context(gate.native, root, results, 'cpu-before.json')
+        gate.native.require_command(['pwsh', '-NoProfile', '-File', root / 'CI/setup_windows_gl_tests.ps1',
+            '-BuildDirectory', build, '-DepsDirectory', root / 'deps'], results / 'stage-wgl.log', root)
+        gate.native.stage(root, build, current)
+        result['runtime_before'], pins = runtime_snapshot(gate, root)
+        require(result['runtime_before'] == pins, 'Focused staged runtime differs from original pins')
+        env = gate.native.cleaned_test_env(root, build, current)
+        listing = results / 'openmw-tests-registrations.log'
+        gate.native.require_command([build / 'openmw-tests.exe', '--gtest_list_tests', '--gtest_color=no'],
+            listing, build, env, 120)
+        ordered = gate.native.registered_tests(listing.read_text(encoding='utf-8', errors='replace'))
+        save(results / 'openmw-tests-registrations.json', ordered)
+        plans = focused_plans(ordered)
+        save(results / 'selected-processes.json', [{'name': n, 'expected_cases': c, 'timeout_seconds': t}
+            for n, c, t in plans])
+        for plan in plans:
+            if result['runs'] and result['runs'][0]['result'] != 'DIAGNOSTIC_FOCUSED_PASS_NOT_NORMAL_ACCEPTANCE':
+                result['followups_not_run'] = 'The fresh target-only process did not pass.'
+                break
+            row = focused_process(gate, root, current, results, env, plan)
+            result['runs'].append(row)
+        require(all(r['result'] == 'DIAGNOSTIC_FOCUSED_PASS_NOT_NORMAL_ACCEPTANCE' for r in result['runs']),
+            'One or more selected native processes failed; all raw outcomes retained')
+    except Exception as error:
+        result['errors'].append(type(error).__name__ + ': ' + str(error))
+    finally:
+        try:
+            result['runtime_after'], pins = runtime_snapshot(gate, root)
+            require(result['runtime_after'] == result.get('runtime_before') == pins, 'Focused runtime input changed')
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        result['errors'].extend(cleanup(gate, root, build, current, results))
+        try:
+            result['context_after'] = context(gate.native, root, results, 'cpu-after.json')
+            shutil.copytree(current, results / 'windows-vulkan-tests', dirs_exist_ok=True)
+            gl = build / 'windows-gl-test-runtime.json'
+            if gl.is_file():
+                shutil.copy2(gl, results / gl.name)
+            require(read(current / 'registry.json')['state'] == 'restored', 'Focused Vulkan registry was not restored')
+            require(read(gl)['state'] == 'removed-before-packaging-or-after-tests', 'Focused OpenGL runtime remains')
+            require(all(sha(build / n) == d for n, d in manifest['files'].items()), 'Focused compiled input changed')
+            require(identities(root, harness) == execution, 'Focused source/execution changed')
+            verify_inputs(root, output, gate)
+            result['inputs_revalidated'] = True
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        if not result['errors'] and len(result['runs']) == 3:
+            result['result'] = 'DIAGNOSTIC_SELECTED_PROCESSES_PASS_NOT_NORMAL_ACCEPTANCE'
+        result['evidence_files'] = gate.files(results)
+        save(results / 'diagnostic-result.json', result)
+    require(result['result'] == 'DIAGNOSTIC_SELECTED_PROCESSES_PASS_NOT_NORMAL_ACCEPTANCE',
+        'Focused diagnostic failed; raw disposition retained in diagnostic-result.json')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('prepare', 'run'))
+    parser.add_argument('action', choices=('prepare', 'run', 'run-isolated'))
     parser.add_argument('--source', type=Path, required=True)
     parser.add_argument('--harness', type=Path, required=True)
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     require(os.name == 'nt', 'This replay requires its actual Windows runner')
-    function = prepare if args.action == 'prepare' else execute
+    function = {'prepare': prepare, 'run': execute, 'run-isolated': execute_focused}[args.action]
     function(args.source.resolve(), args.harness.resolve(), args.output.resolve())
 
 

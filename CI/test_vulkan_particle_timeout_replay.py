@@ -278,6 +278,119 @@ class ReplayControls(unittest.TestCase):
             self.assertTrue(receipt['inputs_revalidated'])
             self.assertEqual(calls, ['full-process', 'registry-clear', 'wgl-clear'])
 
+    def test_focused_plans_keep_exact_shared_suffix_and_registration_order(self):
+        ordered = [replay.OLD_PREFIX, replay.NEW_PREFIX] + replay.COMMON_SUFFIX
+        with patch.object(replay, 'catalog_check', return_value=[replay.NEW_PREFIX] + replay.COMMON_SUFFIX):
+            plans = replay.focused_plans(ordered)
+            self.assertEqual([(n, len(c), t) for n, c, t in plans],
+                [('target-alone', 1, 120), ('new-groundcover-prefix', 22, 600), ('old-normal-prefix', 22, 600)])
+            self.assertEqual(plans[1][1][1:], plans[2][1][1:])
+            for changed in [ordered[::-1], ordered[1:], ordered + [TARGET]]:
+                with self.assertRaises(ValueError):
+                    replay.focused_plans(changed)
+        with patch.object(replay, 'catalog_check', return_value=[replay.NEW_PREFIX] + replay.COMMON_SUFFIX[1:]):
+            with self.assertRaises(ValueError):
+                replay.focused_plans(ordered)
+
+    def test_focused_validator_rejects_filter_deadline_shard_failure_and_skip(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row = self.make_result(root)
+            row.update(timeout_seconds=120, environment={}, command=[str(root / 'build/openmw-tests.exe'),
+                '--gtest_filter=' + TARGET, '--gtest_color=no', '--gtest_output=xml:' + str(root / 'openmw-tests.xml')])
+            self.assertEqual(replay.validate_focused(gate, root, root, root, row, [TARGET], 120)['counts']['completed'], 1)
+            for key, value in [('returncode', 1), ('timed_out', True), ('timeout_seconds', 600),
+                    ('expected_cases', []), ('environment', {'GTEST_TOTAL_SHARDS': '8'}),
+                    ('command', [str(root / 'build/openmw-tests.exe'), '--gtest_filter=*', '--gtest_color=no'])]:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    replay.validate_focused(gate, root, root, root, dict(row, **{key: value}), [TARGET], 120)
+            xml = root / 'openmw-tests.xml'
+            xml.write_text(xml.read_text().replace('result="completed"/>', 'result="skipped"><skipped message="Headless surface unavailable"/></testcase>'))
+            with self.assertRaises(ValueError):
+                replay.validate_focused(gate, root, root, root, row, [TARGET], 120)
+
+    def test_focused_processes_use_separate_empty_caches_and_retain_failed_exit(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'build').mkdir()
+            (root / 'build/openmw-tests.exe').write_bytes(b'fixture-not-an-executable')
+            row = self.make_result(root)
+            xml_bytes = (root / 'openmw-tests.xml').read_bytes()
+            results = root / 'results'
+            results.mkdir()
+            observed = []
+            def command(argv, log, cwd, env, timeout):
+                cache = Path(env['TEMP'])
+                self.assertEqual(list(cache.iterdir()), [])
+                self.assertEqual(env['TMP'], env['TEMP'])
+                self.assertEqual(env['LP_NUM_THREADS'], '2')
+                observed.append(cache)
+                (cache / 'created-cache').write_bytes(b'generated')
+                Path(argv[-1].split('xml:', 1)[1]).write_bytes(xml_bytes)
+                log.write_text('[ RUN      ] ' + TARGET + '\n[       OK ] ' + TARGET + '\n')
+                return {'command': argv, 'returncode': 1 if len(observed) == 3 else 0,
+                    'timed_out': False, 'seconds': 0.1}
+            with patch.object(gate.native, 'command', side_effect=command):
+                rows = [replay.focused_process(gate, root, root, results, {'LP_NUM_THREADS': '2'},
+                    ('fixture' + str(i), [TARGET], 120)) for i in range(3)]
+            self.assertEqual(len(set(observed)), 3)
+            self.assertTrue(all(r['cache_before'] == {} and r['cache_after'] for r in rows))
+            self.assertTrue(all(r['result'] == 'DIAGNOSTIC_FOCUSED_PASS_NOT_NORMAL_ACCEPTANCE' for r in rows[:2]))
+            self.assertEqual(rows[2]['result'], 'DIAGNOSTIC_FAIL')
+            self.assertEqual(rows[2]['returncode'], 1)
+            self.assertEqual(replay.read(results / 'fixture2/process.json'), rows[2])
+
+    def test_focused_followups_require_target_pass_but_preserve_both_prefix_outcomes(self):
+        plans = [('target-alone', [TARGET], 120), ('new-groundcover-prefix', [replay.NEW_PREFIX, TARGET], 600),
+            ('old-normal-prefix', [replay.OLD_PREFIX, TARGET], 600)]
+        for fail_at in (0, 1, None):
+            with self.subTest(fail_at=fail_at), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                output = root / 'inputs'
+                payload = output / 'bundle/payload'
+                payload.mkdir(parents=True)
+                (payload / 'openmw-tests.exe').write_bytes(b'fixture-not-an-executable')
+                manifest = {'source': {'commit': replay.SOURCE},
+                    'files': {'openmw-tests.exe': replay.sha(payload / 'openmw-tests.exe')}}
+                identity = {'workflow_commit': 'distinct', 'run_id': '99'}
+                replay.save(output / 'prepared.json', {'execution': identity})
+                called = []
+                def stage(source, build, current):
+                    replay.save(current / 'registry.json', {'state': 'active'})
+                    replay.save(build / 'windows-gl-test-runtime.json', {'state': 'active'})
+                def require_command(command, log, *args):
+                    log.write_text('controlled registration fixture')
+                    if 'Clear' in command:
+                        replay.save(root / 'build/windows-gl-test-runtime.json', {'state': 'removed-before-packaging-or-after-tests'})
+                def process(*args):
+                    plan = args[-1]
+                    called.append(plan[0])
+                    failed = len(called) - 1 == fail_at
+                    return {'name': plan[0], 'result': 'DIAGNOSTIC_FAIL' if failed else 'DIAGNOSTIC_FOCUSED_PASS_NOT_NORMAL_ACCEPTANCE'}
+                native = types.SimpleNamespace(stage=stage, require_command=require_command,
+                    cleanup=lambda path: replay.save(path, {'state': 'restored'}),
+                    cleaned_test_env=lambda *args: {}, registered_tests=lambda text: [TARGET])
+                dummy = types.SimpleNamespace(native=native, files=gate.files)
+                with patch.object(replay, 'helpers', return_value=dummy), \
+                        patch.object(replay, 'identities', return_value=identity), \
+                        patch.object(replay, 'verify_inputs', return_value=manifest), \
+                        patch.object(replay, 'context', return_value={'returncode': 0}), \
+                        patch.object(replay, 'focused_plans', return_value=plans), \
+                        patch.object(replay, 'focused_process', side_effect=process), \
+                        patch.object(replay, 'runtime_snapshot', return_value=({'driver': 'pin'}, {'driver': 'pin'})):
+                    if fail_at is None:
+                        replay.execute_focused(root, root / 'harness', output)
+                    else:
+                        with self.assertRaises(ValueError):
+                            replay.execute_focused(root, root / 'harness', output)
+                result = replay.read(root / 'native-isolated-controls/diagnostic-result.json')
+                self.assertEqual(called, [p[0] for p in plans[:1 if fail_at == 0 else 3]])
+                self.assertTrue(result['inputs_revalidated'])
+                self.assertEqual(result['result'], 'DIAGNOSTIC_FAIL' if fail_at is not None
+                    else 'DIAGNOSTIC_SELECTED_PROCESSES_PASS_NOT_NORMAL_ACCEPTANCE')
+                if fail_at == 0:
+                    self.assertIn('followups_not_run', result)
+
 
 if __name__ == '__main__':
     unittest.main()

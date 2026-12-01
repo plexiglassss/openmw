@@ -1,4 +1,4 @@
-name: Isolated immutable Windows particle timeout replay
+name: Isolated immutable Windows particle prefix controls
 on:
   workflow_dispatch:
   push:
@@ -57,10 +57,10 @@ jobs:
           python diagnostic-harness/CI/vulkan_particle_timeout_replay.py prepare
           --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
           --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
-      - name: Run unchanged full partition 2 of 8 with original deadline
+      - name: Run fresh target and conditional bounded prefix controls
         shell: pwsh
         run: >-
-          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py run
+          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py run-isolated
           --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
           --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
       - name: Retain diagnostic results regardless of disposition
@@ -72,6 +72,7 @@ jobs:
           if-no-files-found: error
           path: |
             particle-replay-controls/**
+            native-isolated-controls/**
             native-part-2/**
             particle-replay-inputs/prepared.json
             particle-replay-inputs/producer-api.json
