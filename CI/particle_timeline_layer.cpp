@@ -550,7 +550,8 @@ TRACE_EXPORT VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL vk_layerGetPhysicalDeviceP
     const auto state = instance(handle);
     return state && state->physical ? state->physical(handle, name) : nullptr;
 }
-TRACE_EXPORT VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* info)
+// vk_layer.h declares this entry point already; export it at link time without changing its DLL linkage.
+extern "C" VKAPI_ATTR VkResult VKAPI_CALL vkNegotiateLoaderLayerInterfaceVersion(VkNegotiateLayerInterface* info)
 {
     if (info == nullptr || info->sType != LAYER_NEGOTIATE_INTERFACE_STRUCT || info->loaderLayerInterfaceVersion < 2)
         return VK_ERROR_INITIALIZATION_FAILED;

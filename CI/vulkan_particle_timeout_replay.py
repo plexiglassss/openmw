@@ -620,7 +620,7 @@ def build_observer(root, harness):
         binding['compiler'] = str(Path(shutil.which('cl')).resolve())
         binding['compiler_version'] = gate.native.command(['cl', '/Bv'], folder / 'compiler-version.log', folder, timeout=30)
         for name, command in [
-            ('layer-compile', common + ['/LD', str(harness / 'CI/particle_timeline_layer.cpp'), '/Fe:particle_observer.dll', '/link', '/MACHINE:X64']),
+            ('layer-compile', common + ['/LD', str(harness / 'CI/particle_timeline_layer.cpp'), '/Fe:particle_observer.dll', '/link', '/MACHINE:X64', '/EXPORT:vkNegotiateLoaderLayerInterfaceVersion']),
             ('control-compile', common + [str(harness / 'CI/test_particle_timeline_layer.cpp'), '/Fe:observer-controls.exe', '/link', '/MACHINE:X64']),
             ('exports', ['dumpbin', '/exports', folder / 'particle_observer.dll']),
             ('imports', ['dumpbin', '/imports', folder / 'particle_observer.dll']),
