@@ -6301,9 +6301,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "5597f286e91b8bd0c1cd6019e854865da07dbcd9"
+        "blob": "a065157868ba5c3bb1a838019d3344703a0dada8"
       },
-      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Declare the auditor-only Windows Vista API level before its inherited PCH so Unicode ordinal output-path containment compiles with MSVC."
     },
     "apps/assetaudit/Run-Asset-Audit.cmd": {
       "upstream": null,
@@ -6317,9 +6317,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f1855c4c2479ab82f979a96c2c33ee63b0cbc53b"
+        "blob": "b62a99692bd951d66944a250fc7b4e34e75b69c5"
       },
-      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Keep cancelled asset reads incomplete and enforce case-insensitive Windows output containment; strengthen native audit evidence. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage."
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Keep cancelled asset reads incomplete and enforce case-insensitive Windows output containment; strengthen native audit evidence. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage. Declare the auditor-only Windows Vista API level before its inherited PCH so Unicode ordinal output-path containment compiles with MSVC."
     },
     "apps/assetaudit/sha256.hpp": {
       "upstream": null,

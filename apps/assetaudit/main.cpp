@@ -22,6 +22,7 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#include <stringapiset.h>
 #endif
 
 #include <boost/program_options.hpp>
