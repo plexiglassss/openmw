@@ -1,0 +1,57 @@
+name: Isolated immutable Windows particle timeout replay
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic/vulkan-particle-timeout-20261201]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  DiagnosticPartitionOnly:
+    runs-on: windows-2022
+    timeout-minutes: 85
+    steps:
+      - name: Check out exact compiled source at its original root
+        uses: actions/checkout@v4
+        with:
+          ref: f88d8195fa61ed950092f8ffa6a9eaad498fe861
+          fetch-depth: 0
+      - name: Check out distinct diagnostic harness
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: diagnostic-harness
+          fetch-depth: 0
+      - name: Check replay provenance and failure controls
+        shell: pwsh
+        run: python diagnostic-harness/CI/test_vulkan_particle_timeout_replay.py
+      - name: Authenticate and preserve exact producer bundle and original failure
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >-
+          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py prepare
+          --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
+          --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
+      - name: Run unchanged full partition 2 of 8 with original deadline
+        shell: pwsh
+        run: >-
+          python diagnostic-harness/CI/vulkan_particle_timeout_replay.py run
+          --source "$env:GITHUB_WORKSPACE" --harness "$env:GITHUB_WORKSPACE/diagnostic-harness"
+          --output "$env:GITHUB_WORKSPACE/particle-replay-inputs"
+      - name: Retain diagnostic results regardless of disposition
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: DIAGNOSTIC-windows-particle-partition-${{ github.sha }}
+          retention-days: 90
+          if-no-files-found: error
+          path: |
+            native-part-2/**
+            particle-replay-inputs/prepared.json
+            particle-replay-inputs/producer-api.json
+            particle-replay-inputs/original-failure.zip
+            particle-replay-inputs/original-failure/**
+            particle-replay-inputs/bundle/manifest.json
+            particle-replay-inputs/bundle/CMakeCache.txt
+            particle-replay-inputs/bundle/vulkan-package-verification.json

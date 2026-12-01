@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Portable negative controls only; no native execution or network access."""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import types
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import vulkan_particle_timeout_replay as replay
+import windows_vulkan_native as gate
+
+TARGET = 'MWRenderGpuSceneVk.particle_bounds_lag_two_frames'
+
+
+def api_fixture():
+    # These fields are copied from authenticated run46691055195/attempt1 readback.
+    prefix = '/repos/plexiglassss/openmw/actions/'
+    run = {'id': 46691055195, 'head_sha': 'f88d8195fa61ed950092f8ffa6a9eaad498fe861',
+        'run_attempt': 1, 'path': '.github/workflows/experimental-vulkan.yml',
+        'status': 'completed', 'conclusion': 'failure',
+        'repository': {'id': 1426161750, 'full_name': 'plexiglassss/openmw'},
+        'head_repository': {'id': 1426161750, 'full_name': 'plexiglassss/openmw'}}
+    result = {prefix + 'runs/46691055195/attempts/1': run}
+    for number, conclusion in [(142798261059, 'success'), (142855191982, 'failure')]:
+        result[prefix + 'jobs/' + str(number)] = {'id': number, 'run_id': 46691055195,
+            'head_sha': run['head_sha'], 'run_attempt': 1, 'status': 'completed', 'conclusion': conclusion}
+    for _, (number, name, size, digest) in replay.ARTIFACTS.items():
+        result[prefix + 'artifacts/' + str(number)] = {'id': number, 'name': name,
+            'size_in_bytes': size, 'digest': 'sha256:' + digest, 'expired': False,
+            'workflow_run': {'id': 46691055195, 'head_sha': run['head_sha'],
+                'repository_id': 1426161750, 'head_repository_id': 1426161750}}
+    return result
+
+
+class ReplayControls(unittest.TestCase):
+    def test_authentication_preserves_failed_original_and_successful_producer(self):
+        data = api_fixture()
+        api = types.SimpleNamespace(get=lambda path: copy.deepcopy(data[path]))
+        result = replay.authenticate(api)
+        self.assertEqual(result['run']['conclusion'], 'failure')
+        self.assertEqual(result['jobs']['build']['conclusion'], 'success')
+        mutations = [('runs/46691055195/attempts/1', 'head_sha', '0' * 40),
+            ('runs/46691055195/attempts/1', 'run_attempt', 2),
+            ('runs/46691055195/attempts/1', 'path', '.github/workflows/windows.yml'),
+            ('jobs/142798261059', 'conclusion', 'failure'),
+            ('jobs/142855191982', 'run_id', 1),
+            ('artifacts/15519960420', 'digest', 'sha256:' + '0' * 64),
+            ('artifacts/15519960420', 'size_in_bytes', 1),
+            ('artifacts/15519960420', 'expired', True),
+            ('artifacts/15523333185', 'name', 'another-artifact')]
+        for suffix, key, value in mutations:
+            with self.subTest(suffix=suffix, key=key):
+                altered = copy.deepcopy(data)
+                altered['/repos/plexiglassss/openmw/actions/' + suffix][key] = value
+                with self.assertRaises(ValueError):
+                    replay.authenticate(types.SimpleNamespace(get=lambda path: altered[path]))
+
+    def test_archive_rejects_alias_traversal_and_links(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            valid = root / 'valid.zip'
+            with zipfile.ZipFile(valid, 'w') as archive:
+                archive.writestr('payload/file.txt', b'bound')
+            members = replay.unpack(valid, root / 'valid')
+            self.assertEqual(members, {'payload/file.txt': hashlib.sha256(b'bound').hexdigest()})
+            for index, names in enumerate([['../escape'], ['/absolute'], ['C:/escape'],
+                    ['payload/../escape'], ['payload\\escape'], ['A/file', 'a/FILE'], ['a//file']]):
+                archive = root / f'bad{index}.zip'
+                with zipfile.ZipFile(archive, 'w') as stream:
+                    for name in names:
+                        stream.writestr(name, b'bad')
+                with self.assertRaises(ValueError):
+                    replay.unpack(archive, root / f'bad{index}')
+            linked = root / 'linked.zip'
+            with zipfile.ZipFile(linked, 'w') as stream:
+                info = zipfile.ZipInfo('link')
+                info.create_system = 3
+                info.external_attr = (stat.S_IFLNK | 0o777) << 16
+                stream.writestr(info, 'target')
+            with self.assertRaises(ValueError):
+                replay.unpack(linked, root / 'linked')
+
+    def test_census_pins_reject_self_consistent_shorter_or_reordered_catalog(self):
+        original = [f'Suite.case_{i}' for i in range(1941)]
+        digest = lambda x: hashlib.sha256(json.dumps(x, separators=(',', ':')).encode()).hexdigest()
+        with patch.object(replay, 'CATALOG', digest(original)), patch.object(replay, 'PARTITION', digest(original[2::8])):
+            self.assertEqual(len(replay.catalog_check(original)), 243)
+            for changed in [original[:-1], original[::-1], original[:5] + original[6:] + [original[0]]]:
+                with self.assertRaises(ValueError):
+                    replay.catalog_check(changed)
+        with self.assertRaises(ValueError):
+            replay.catalog_check(original)  # Synthetic catalog cannot satisfy the immutable real pin.
+
+    def test_real_execution_identity_is_separate_and_source_diff_is_closed(self):
+        root, harness = Path('/source'), Path('/harness')
+        current = '1' * 40
+        changes = '\n'.join('A\t' + p for p in sorted(replay.ADDITIONS))
+        def git(directory, *args):
+            if args == ('rev-parse', 'HEAD'):
+                return replay.SOURCE if directory == root else current
+            if args == ('rev-parse', 'HEAD^{tree}'):
+                return replay.TREE if directory == root else '2' * 40
+            if args[:2] == ('diff', '--name-status'):
+                return changes
+            return ''
+        env = {'GITHUB_SHA': current, 'GITHUB_REPOSITORY': replay.REPOSITORY,
+            'GITHUB_RUN_ID': '99', 'GITHUB_RUN_ATTEMPT': '2'}
+        with patch.object(replay, 'git', side_effect=git), patch.dict(os.environ, env):
+            found = replay.identities(root, harness)
+            self.assertEqual(found['run_id'], '99')
+            self.assertNotEqual(found['workflow_commit'], replay.SOURCE)
+            changes += '\nM\tcomponents/render/framedriver.cpp'
+            with self.assertRaises(ValueError):
+                replay.identities(root, harness)
+            changes = '\n'.join('A\t' + p for p in sorted(replay.ADDITIONS))
+            with patch.dict(os.environ, {'GITHUB_SHA': replay.SOURCE}):
+                with self.assertRaises(ValueError):
+                    replay.identities(root, harness)
+
+    def make_result(self, root):
+        replay.save(root / 'custom/vulkan/required-runtime-tests.json', {'required_tests': [TARGET]})
+        xml = root / 'openmw-tests.xml'
+        xml.write_text('<testsuites tests="1" failures="0" errors="0" disabled="0"><testsuite name="MWRenderGpuSceneVk" tests="1" failures="0"><testcase classname="MWRenderGpuSceneVk" name="particle_bounds_lag_two_frames" status="run" result="completed"/></testsuite></testsuites>')
+        (root / 'openmw-tests.log').write_text('[ RUN      ] ' + TARGET + '\n[       OK ] ' + TARGET + '\n')
+        return {'name': 'openmw-tests', 'returncode': 0, 'timed_out': False,
+            'command': [str(root / 'openmw-tests.exe'), '--gtest_filter=*', '--gtest_color=no'],
+            'timeout_seconds': 3600, 'expected_cases': [TARGET], 'shard_acknowledged': True,
+            'environment': {'GTEST_TOTAL_SHARDS': '8', 'GTEST_SHARD_INDEX': '2'}}
+
+    def test_full_runner_filter_deadline_exit_and_exact_output_guards(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row = self.make_result(root)
+            self.assertEqual(replay.validate_result(gate, root, root, row, [TARGET])['counts']['completed'], 1)
+            for key, value in [('returncode', 1), ('timed_out', True), ('timeout_seconds', 7200),
+                    ('shard_acknowledged', False), ('expected_cases', []),
+                    ('command', ['openmw-tests.exe', '--gtest_filter=' + TARGET, '--gtest_color=no']),
+                    ('environment', {'GTEST_TOTAL_SHARDS': '8', 'GTEST_SHARD_INDEX': '1'})]:
+                with self.subTest(key=key), self.assertRaises(ValueError):
+                    replay.validate_result(gate, root, root, dict(row, **{key: value}), [TARGET])
+            xml = root / 'openmw-tests.xml'
+            xml.write_text(xml.read_text().replace('result="completed"/>', 'result="completed"><failure message="VK_TIMEOUT"/></testcase>'))
+            with self.assertRaises(ValueError):
+                replay.validate_result(gate, root, root, row, [TARGET])
+
+    def test_mandatory_skip_and_validation_error_still_fail(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            row = self.make_result(root)
+            (root / 'openmw-tests.log').write_text('[ RUN      ] ' + TARGET + '\nVulkan VUID-unexpected: error\n')
+            with self.assertRaises(ValueError):
+                replay.validate_result(gate, root, root, row, [TARGET])
+            self.make_result(root)
+            xml = root / 'openmw-tests.xml'
+            xml.write_text(xml.read_text().replace('result="completed"/>', 'result="skipped"><skipped message="Headless surface unavailable"/></testcase>'))
+            with self.assertRaises(ValueError):
+                replay.validate_result(gate, root, root, row, [TARGET])
+
+    def test_cleanup_attempts_both_independently(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'windows-gl-test-runtime.json').write_text('{}')
+            called = []
+            def registry(path):
+                called.append('registry')
+                raise ValueError('retain registry failure')
+            def wgl(*args):
+                called.append('wgl')
+                raise RuntimeError('retain WGL failure')
+            dummy = types.SimpleNamespace(native=types.SimpleNamespace(cleanup=registry, require_command=wgl))
+            errors = replay.cleanup(dummy, root, root, root, root)
+            self.assertEqual(called, ['registry', 'wgl'])
+            self.assertEqual(len(errors), 2)
+            self.assertIn('registry failure', errors[0])
+            self.assertIn('WGL failure', errors[1])
+
+    def test_runtime_snapshot_retains_missing_or_changed_bytes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            runtime = root / 'deps/windows-vulkan-tests/software-vulkan'
+            runtime.mkdir(parents=True)
+            pins = {'driver.dll': hashlib.sha256(b'pinned').hexdigest()}
+            dummy = types.SimpleNamespace(native=types.SimpleNamespace(SDK_FILES={}, WGL_FILES={}, LVP_FILES=pins))
+            (runtime / 'driver.dll').write_bytes(b'pinned')
+            self.assertEqual(replay.runtime_snapshot(dummy, root), (pins, pins))
+            (runtime / 'driver.dll').write_bytes(b'changed')
+            self.assertNotEqual(*replay.runtime_snapshot(dummy, root))
+            (runtime / 'driver.dll').unlink()
+            self.assertEqual(replay.runtime_snapshot(dummy, root)[0], {'driver.dll': None})
+
+    def test_failed_full_process_stays_failed_and_raw_result_survives_cleanup(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            output = root / 'inputs'
+            payload = output / 'bundle/payload'
+            payload.mkdir(parents=True)
+            (payload / 'openmw-tests.exe').write_bytes(b'fixture-not-an-executable')
+            manifest = {'source': {'commit': replay.SOURCE, 'run_id': str(replay.RUN)},
+                'files': {'openmw-tests.exe': replay.sha(payload / 'openmw-tests.exe')}}
+            identity = {'workflow_commit': 'distinct', 'run_id': '99'}
+            replay.save(output / 'prepared.json', {'execution': identity})
+            calls = []
+            def stage(source, build, current):
+                replay.save(current / 'registry.json', {'state': 'active'})
+                replay.save(build / 'windows-gl-test-runtime.json', {'state': 'active'})
+            def require_command(command, log, cwd, env=None, timeout=3600):
+                log.write_text('MWRenderGpuSceneVk.\n  particle_bounds_lag_two_frames\n')
+                if 'Clear' in command:
+                    calls.append('wgl-clear')
+                    replay.save(root / 'build/windows-gl-test-runtime.json', {'state': 'removed-before-packaging-or-after-tests'})
+            def command(argv, log, cwd, env, timeout):
+                calls.append('full-process')
+                self.assertEqual(timeout, 3600)
+                self.assertIn('--gtest_filter=*', argv)
+                log.write_text('[ RUN      ] ' + TARGET + '\nVK_TIMEOUT\n[  FAILED  ] ' + TARGET + '\n')
+                xml = Path(argv[-1].split('xml:', 1)[1])
+                xml.write_text('<testsuites tests="1" failures="1"><testsuite><testcase classname="MWRenderGpuSceneVk" name="particle_bounds_lag_two_frames" status="run" result="completed"><failure message="VK_TIMEOUT"/></testcase></testsuite></testsuites>')
+                (root / 'native-part-2/shard-ack').touch()
+                return {'command': [str(x) for x in argv], 'returncode': 1, 'timed_out': False, 'seconds': 10.0}
+            def cleanup(path):
+                calls.append('registry-clear')
+                replay.save(path, {'state': 'restored'})
+            native = types.SimpleNamespace(stage=stage, require_command=require_command, command=command,
+                cleanup=cleanup, cleaned_test_env=lambda *args: {}, registered_tests=lambda text: [TARGET])
+            dummy = types.SimpleNamespace(native=native, files=gate.files)
+            with patch.object(replay, 'helpers', return_value=dummy), \
+                    patch.object(replay, 'identities', return_value=identity), \
+                    patch.object(replay, 'verify_inputs', return_value=manifest), \
+                    patch.object(replay, 'context', return_value={'returncode': 0}), \
+                    patch.object(replay, 'catalog_check', return_value=[TARGET]), \
+                    patch.object(replay, 'runtime_snapshot', return_value=({'driver': 'pin'}, {'driver': 'pin'})), \
+                    patch.object(replay, 'validate_result', side_effect=ValueError('full process failed')):
+                with self.assertRaises(ValueError):
+                    replay.execute(root, root / 'harness', output)
+            receipt = replay.read(root / 'native-part-2/diagnostic-result.json')
+            raw = replay.read(root / 'native-part-2/openmw-tests-run.json')
+            self.assertEqual(raw['returncode'], 1)
+            self.assertEqual(receipt['runs'], [raw])
+            self.assertEqual(receipt['result'], 'DIAGNOSTIC_FAIL')
+            self.assertEqual(receipt['execution'], identity)
+            self.assertTrue(receipt['inputs_revalidated'])
+            self.assertEqual(calls, ['full-process', 'registry-clear', 'wgl-clear'])
+
+
+if __name__ == '__main__':
+    unittest.main()

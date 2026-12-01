@@ -1,0 +1,369 @@
+#!/usr/bin/env python3
+"""Replay the immutable f88 Windows partition; never emit normal-run acceptance."""
+import argparse
+import hashlib
+import importlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+import zipfile
+
+REPOSITORY = 'plexiglassss/openmw'
+SOURCE = 'f88d8195fa61ed950092f8ffa6a9eaad498fe861'
+TREE = 'a5bd5872cece7beea0b52c5579498b7cf6080327'
+RUN = 46691055195
+BUILD_JOB = 142798261059
+FAILED_JOB = 142855191982
+MANIFEST = '0574c6aac12f810cbd5af54fd5ca4fc057a79e0a877db0bc3668f3405d51cad8'
+CATALOG = '8f8b7d029d245593045622621ab0be37dbbcf4a7312195868a7655c474d177b8'
+PARTITION = '7b50c3c13fb72531ca09c99e7e120a08974f6dddb235341718c951b94266c6e9'
+ARTIFACTS = {
+    'bundle': (15519960420, 'openmw-windows-2022-vulkan-native-bundle-' + SOURCE,
+        122662310, 'f4b8791bd419660b4ecab9d0d1c9ac3dff8e77e5078069b4cedcc54eaf8aff3f'),
+    'original-failure': (15523333185, 'vulkan-native-part-2-' + SOURCE,
+        207702, '9bd8d07599c40c03870cb10782f39b7383a87e7df7ac38c64c94a3c0db1768f0'),
+}
+ADDITIONS = {'.github/workflows/vulkan-particle-timeout.yml',
+    'CI/vulkan_particle_timeout_replay.py', 'CI/test_vulkan_particle_timeout_replay.py'}
+SCOPE = 'DIAGNOSTIC_EXACT_WINDOWS_PARTITION_NOT_NORMAL_RUN_OR_RELEASE_ACCEPTANCE'
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def sha(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def save(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value, indent=2) + '\n', encoding='utf-8')
+
+
+def read(path):
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def git(root, *args):
+    return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
+
+
+def identities(root, harness):
+    require(git(root, 'rev-parse', 'HEAD') == SOURCE
+        and git(root, 'rev-parse', 'HEAD^{tree}') == TREE, 'Wrong compiled-source checkout')
+    git(root, 'diff', '--exit-code', 'HEAD', '--')
+    commit = git(harness, 'rev-parse', 'HEAD')
+    require(commit == os.environ['GITHUB_SHA'] and commit != SOURCE
+        and os.environ['GITHUB_REPOSITORY'] == REPOSITORY, 'Wrong diagnostic execution identity')
+    git(harness, 'diff', '--exit-code', 'HEAD', '--')
+    changes = git(harness, 'diff', '--name-status', SOURCE, 'HEAD').splitlines()
+    require({line.split('\t')[-1] for line in changes} == ADDITIONS
+        and all(line.startswith('A\t') for line in changes), 'Unapproved diagnostic source difference')
+    return {'workflow_commit': commit, 'workflow_tree': git(harness, 'rev-parse', 'HEAD^{tree}'),
+        'run_id': os.environ['GITHUB_RUN_ID'], 'run_attempt': os.environ['GITHUB_RUN_ATTEMPT'],
+        'repository': REPOSITORY, 'changed_paths': sorted(ADDITIONS)}
+
+
+def helpers(root):
+    sys.path.insert(0, str(root / 'CI'))
+    gate = importlib.import_module('windows_vulkan_native')
+    for module in (gate, gate.native, gate.runner, gate.strict):
+        require(Path(module.__file__).resolve().parent == root / 'CI', 'Helper is not from pinned source')
+    return gate
+
+
+class SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, request, fp, code, message, headers, url):
+        require(urllib.parse.urlsplit(url).scheme == 'https', 'Non-HTTPS artifact redirect')
+        result = super().redirect_request(request, fp, code, message, headers, url)
+        if result and urllib.parse.urlsplit(request.full_url).netloc != urllib.parse.urlsplit(url).netloc:
+            result.remove_header('Authorization')
+        return result
+
+
+class GitHub:
+    def __init__(self):
+        self.token = os.environ.get('GH_TOKEN')
+        require(self.token, 'Authenticated artifact lookup required')
+        self.opener = urllib.request.build_opener(SafeRedirect())
+
+    def open(self, path):
+        require(path.startswith('/repos/' + REPOSITORY + '/actions/'), 'Unexpected API path')
+        request = urllib.request.Request('https://api.github.com' + path, headers={
+            'Authorization': 'Bearer ' + self.token, 'Accept': 'application/vnd.github+json',
+            'X-GitHub-Api-Version': '2022-11-28', 'User-Agent': 'OpenMW-particle-diagnostic'})
+        return self.opener.open(request, timeout=60)
+
+    def get(self, path):
+        with self.open(path) as response:
+            return json.load(response)
+
+
+def authenticate(api):
+    prefix = '/repos/' + REPOSITORY + '/actions/'
+    run = api.get(prefix + 'runs/' + str(RUN) + '/attempts/1')
+    require(run['id'] == RUN and run['head_sha'] == SOURCE and run['run_attempt'] == 1
+        and run['path'] == '.github/workflows/experimental-vulkan.yml'
+        and run['repository']['full_name'] == run['head_repository']['full_name'] == REPOSITORY
+        and run['status'] == 'completed' and run['conclusion'] == 'failure', 'Wrong original failed run')
+    jobs = {}
+    for name, job_id, conclusion in [('build', BUILD_JOB, 'success'), ('partition', FAILED_JOB, 'failure')]:
+        job = api.get(prefix + 'jobs/' + str(job_id))
+        require(job['id'] == job_id and job['run_id'] == RUN and job['head_sha'] == SOURCE
+            and job['run_attempt'] == 1 and job['status'] == 'completed'
+            and job['conclusion'] == conclusion, 'Wrong original ' + name + ' job')
+        jobs[name] = job
+    artifacts = {}
+    for name, (number, title, size, digest) in ARTIFACTS.items():
+        artifact = api.get(prefix + 'artifacts/' + str(number))
+        bound = artifact['workflow_run']
+        require(artifact['id'] == number and artifact['name'] == title
+            and artifact['size_in_bytes'] == size and artifact['digest'] == 'sha256:' + digest
+            and artifact['expired'] is False and bound['id'] == RUN and bound['head_sha'] == SOURCE
+            and bound['repository_id'] == run['repository']['id']
+            and bound['head_repository_id'] == run['head_repository']['id'], 'Wrong ' + name + ' artifact')
+        artifacts[name] = artifact
+    return {'run': run, 'jobs': jobs, 'artifacts': artifacts}
+
+
+def unpack(archive, destination):
+    members, seen = {}, set()
+    with zipfile.ZipFile(archive) as source:
+        require(sum(x.file_size for x in source.infolist()) <= 2 * 1024 ** 3, 'Oversized artifact')
+        for entry in source.infolist():
+            path, mode = PurePosixPath(entry.filename), entry.external_attr >> 16
+            require(not path.is_absolute() and path.parts and '\\' not in entry.filename
+                and all(p not in ('.', '..') and ':' not in p for p in path.parts)
+                and entry.filename.rstrip('/') == '/'.join(path.parts), 'Unsafe archive path')
+            key = entry.filename.rstrip('/').casefold()
+            require(key not in seen, 'Duplicate/aliased archive member')
+            seen.add(key)
+            require(not stat.S_ISLNK(mode) and (not stat.S_IFMT(mode) or stat.S_ISREG(mode)
+                or stat.S_ISDIR(mode)), 'Linked/special archive member')
+            if entry.is_dir():
+                continue
+            target = destination.joinpath(*path.parts)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with source.open(entry) as stream, target.open('xb') as output:
+                shutil.copyfileobj(stream, output, length=1024 * 1024)
+            members[entry.filename] = sha(target)
+    return members
+
+
+def catalog_check(ordered):
+    digest = lambda value: hashlib.sha256(json.dumps(value, separators=(',', ':')).encode()).hexdigest()
+    require(len(ordered) == len(set(ordered)) == 1941 and digest(ordered) == CATALOG,
+        'Original full engine registration catalog changed')
+    expected = ordered[2::8]
+    require(len(expected) == 243 and digest(expected) == PARTITION, 'Original partition census changed')
+    return expected
+
+
+def verify_inputs(root, output, gate):
+    bundle, original = output / 'bundle', output / 'original-failure'
+    for name, (_, _, size, digest) in ARTIFACTS.items():
+        archive = output / (name + '.zip')
+        require(archive.stat().st_size == size and sha(archive) == digest, 'Original artifact bytes changed')
+    require(sha(bundle / 'manifest.json') == MANIFEST, 'Immutable bundle manifest changed')
+    manifest = read(bundle / 'manifest.json')
+    source = manifest['source']
+    require(manifest['schema'] == 1 and source['commit'] == SOURCE and source['tree'] == TREE
+        and source['run_id'] == str(RUN) and source['run_attempt'] == '1'
+        and source['repository'] == REPOSITORY, 'Wrong immutable producer identity')
+    for name in gate.SOURCE_INPUTS:
+        require(git(root, 'rev-parse', SOURCE + ':' + name) == source['source_blobs'][name]
+            and sha(root / name) == source['source_inputs'][name], 'Pinned helper input changed: ' + name)
+    require(gate.files(bundle / 'payload') == manifest['files'], 'Bundle payload changed')
+    require(sha(bundle / 'CMakeCache.txt') == manifest['cmake_sha256']
+        and sha(bundle / 'vulkan-package-verification.json') == manifest['package_receipt_sha256'],
+        'Bundle build/package provenance changed')
+    receipt = read(bundle / 'vulkan-package-verification.json')
+    require(receipt['result'] == 'PASS' and receipt['commit'] == SOURCE and receipt['tree'] == TREE
+        and receipt['files'] == manifest['package_files']
+        and all(manifest['files'].get(n) == d for n, d in manifest['package_files'].items()),
+        'Bundle differs from verified distribution')
+    require(Path(manifest['source_root']).resolve() == root
+        and Path(manifest['build_root']).resolve() == root / 'build', 'Compiled path differs')
+    config = (bundle / 'CMakeCache.txt').read_text(encoding='utf-8')
+    for key, target in [('CMAKE_HOME_DIRECTORY:INTERNAL', root), ('CMAKE_CACHEFILE_DIR:INTERNAL', root / 'build')]:
+        found = re.search('^' + re.escape(key) + r'=(.+)$', config, re.M)
+        require(found is not None and Path(found[1].strip()).resolve() == target, 'Compiled CMake root differs')
+    require(re.search(r'^OPENMW_USE_VULKAN:BOOL=ON\s*$', config, re.M), 'Vulkan backend absent')
+    for name in gate.TESTS:
+        binary = bundle / 'payload' / (name + '.exe')
+        gate.pe64(binary)
+        require(sha(binary) == manifest['native_binaries'][name], 'Native executable changed')
+    old = read(original / 'result.json')
+    require(old['result'] == 'FAIL' and old['source'] == source and old['part'] == '2'
+        and old['shards'] == 8 and old['bundle_sha256'] == MANIFEST, 'Original failure binding differs')
+    observed = gate.files(original)
+    observed.pop('result.json')
+    require(observed == old['evidence_files'], 'Original failure evidence changed')
+    catalog_check(read(original / 'openmw-tests-registrations.json'))
+    return manifest
+
+
+def prepare(root, harness, output):
+    execution = identities(root, harness)
+    output.mkdir(parents=True, exist_ok=False)
+    api = GitHub()
+    save(output / 'producer-api.json', authenticate(api))
+    members = {}
+    for name, (number, _, size, digest) in ARTIFACTS.items():
+        archive = output / (name + '.zip')
+        with api.open('/repos/' + REPOSITORY + '/actions/artifacts/' + str(number) + '/zip') as stream, archive.open('xb') as target:
+            shutil.copyfileobj(stream, target, length=1024 * 1024)
+        require(archive.stat().st_size == size and sha(archive) == digest, 'Artifact size/digest differs')
+        members[name] = unpack(archive, output / name)
+    manifest = verify_inputs(root, output, helpers(root))
+    save(output / 'prepared.json', {'scope': SCOPE, 'execution': execution,
+        'producer': manifest['source'], 'archive_members': members})
+
+
+def validate_result(gate, root, output, row, expected):
+    gate.require_run(row, 'openmw-tests', 8, '2')
+    require(row['expected_cases'] == expected, 'Actual expected census differs')
+    xml, log = output / 'openmw-tests.xml', output / 'openmw-tests.log'
+    counts = gate.check_xml(xml, expected)
+    cases = list(ET.parse(xml).getroot().iter('testcase'))
+    require([gate.strict.test_name(c) for c in cases] == expected, 'Native XML execution order differs')
+    started = re.findall(r'^\[ RUN      \] (\S+)', log.read_text(encoding='utf-8', errors='replace'), re.M)
+    require(started == expected, 'Native log execution order differs')
+    mandatory = gate.required(root)
+    gate.check_required(cases, (mandatory | gate.EXTRA_REQUIRED) & set(expected), 'SDL/windows', mandatory)
+    errors = []
+    gate.strict.check_cases(cases, errors, {})
+    gate.strict.scan_log(log, errors)
+    headless = {gate.strict.test_name(c) for c in cases if gate.strict.skip_text(c) == 'Headless surface unavailable'}
+    require(headless <= gate.HEADLESS, 'Unreviewed Windows headless skip')
+    expected_errors = {'Unexpected skip: ' + name + ': Headless surface unavailable' for name in headless}
+    require(len(errors) == len(expected_errors) and set(errors) == expected_errors, 'Strict native error: ' + str(errors))
+    if headless:
+        caps = (output / 'windows-vulkan-tests/vulkan-capabilities.log').read_text(encoding='utf-8')
+        require(not re.search(r'VK_EXT_headless_surface\s*:\s*extension revision', caps), 'Headless skip contradicts capabilities')
+    return {'counts': counts, 'raw_strict_errors': errors, 'headless_still_skipped': sorted(headless)}
+
+
+def cleanup(gate, root, build, current, output):
+    errors = []
+    actions = [lambda: gate.native.cleanup(current / 'registry.json')]
+    if (build / 'windows-gl-test-runtime.json').is_file():
+        actions.append(lambda: gate.native.require_command(['pwsh', '-NoProfile', '-File', root / 'CI/setup_windows_gl_tests.ps1',
+            '-Action', 'Clear', '-BuildDirectory', build], output / 'cleanup-wgl.log', root))
+    for action in actions:
+        try:
+            action()
+        except Exception as error:
+            errors.append(type(error).__name__ + ': ' + str(error))
+    return errors
+
+
+def context(native, root, output, name):
+    script = "$ErrorActionPreference='Stop'; @{ utc=(Get-Date).ToUniversalTime().ToString('o'); cpu=@(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors,MaxClockSpeed,CurrentClockSpeed,LoadPercentage); machine=(Get-CimInstance Win32_ComputerSystem | Select-Object TotalPhysicalMemory,HypervisorPresent) } | ConvertTo-Json -Depth 5"
+    return native.command(['pwsh', '-NoProfile', '-Command', script], output / name, root, timeout=60)
+
+
+def runtime_snapshot(gate, root):
+    runtime = root / 'deps/windows-vulkan-tests/software-vulkan'
+    pins = {**gate.native.SDK_FILES, **gate.native.WGL_FILES, **gate.native.LVP_FILES}
+    return {name: sha(runtime / name) if (runtime / name).is_file() else None for name in pins}, pins
+
+
+def execute(root, harness, output):
+    gate = helpers(root)
+    prepared = read(output / 'prepared.json')
+    execution = identities(root, harness)
+    require(prepared['execution'] == execution, 'Diagnostic execution changed since preparation')
+    manifest = verify_inputs(root, output, gate)
+    build, result_dir = root / 'build', root / 'native-part-2'
+    require(not build.exists() and not result_dir.exists(), 'Replay build/result directory is not fresh')
+    shutil.copytree(output / 'bundle/payload', build)
+    result_dir.mkdir()
+    current = build / 'windows-vulkan-tests'
+    current.mkdir()
+    result = {'scope': SCOPE, 'result': 'DIAGNOSTIC_FAIL', 'producer': manifest['source'],
+        'execution': execution, 'partition': '2/8', 'bundle_manifest_sha256': MANIFEST,
+        'original_failure_artifact': ARTIFACTS['original-failure'][0], 'runs': [], 'errors': []}
+    try:
+        result['context_before'] = context(gate.native, root, result_dir, 'cpu-before.json')
+        gate.native.require_command(['pwsh', '-NoProfile', '-File', root / 'CI/setup_windows_gl_tests.ps1',
+            '-BuildDirectory', build, '-DepsDirectory', root / 'deps'], result_dir / 'stage-wgl.log', root)
+        gate.native.stage(root, build, current)
+        result['runtime_before'], runtime_pins = runtime_snapshot(gate, root)
+        require(result['runtime_before'] == runtime_pins, 'Staged runtime differs from original pins')
+        env = gate.native.cleaned_test_env(root, build, current)
+        listing = result_dir / 'openmw-tests-registrations.log'
+        gate.native.require_command([build / 'openmw-tests.exe', '--gtest_list_tests', '--gtest_color=no'], listing, build, env, 120)
+        ordered = gate.native.registered_tests(listing.read_text(encoding='utf-8', errors='replace'))
+        expected = catalog_check(ordered)
+        save(result_dir / 'openmw-tests-registrations.json', ordered)
+        env.update(GTEST_TOTAL_SHARDS='8', GTEST_SHARD_INDEX='2', GTEST_SHARD_STATUS_FILE=str(result_dir / 'shard-ack'))
+        xml, log = result_dir / 'openmw-tests.xml', result_dir / 'openmw-tests.log'
+        row = gate.native.command([build / 'openmw-tests.exe', '--gtest_filter=*', '--gtest_color=no',
+            '--gtest_output=xml:' + str(xml)], log, build, env, 3600)
+        row.update(name='openmw-tests', expected_cases=expected, timeout_seconds=3600,
+            binary_sha256=sha(build / 'openmw-tests.exe'), xml_sha256=sha(xml) if xml.exists() else None,
+            log_sha256=sha(log), shard_acknowledged=(result_dir / 'shard-ack').is_file(),
+            environment={k: v for k, v in env.items() if k.startswith(('GTEST_', 'VK_', 'OPENMW_TEST_', 'OPENMW_SHADER_'))
+                or k in ('LP_NUM_THREADS', 'GALLIUM_DRIVER', 'LIBGL_ALWAYS_SOFTWARE')})
+        result['runs'].append(row)
+        save(result_dir / 'openmw-tests-run.json', row)
+        shutil.copytree(current, result_dir / 'windows-vulkan-tests')
+        result['validation'] = validate_result(gate, root, result_dir, row, expected)
+    except Exception as error:
+        result['errors'].append(type(error).__name__ + ': ' + str(error))
+    finally:
+        try:
+            result['runtime_after'], runtime_pins = runtime_snapshot(gate, root)
+            require(result['runtime_after'] == result.get('runtime_before') == runtime_pins,
+                'Runtime bytes changed or staging did not finish')
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        result['errors'].extend(cleanup(gate, root, build, current, result_dir))
+        try:
+            result['context_after'] = context(gate.native, root, result_dir, 'cpu-after.json')
+            shutil.copytree(current, result_dir / 'windows-vulkan-tests', dirs_exist_ok=True)
+            gl = build / 'windows-gl-test-runtime.json'
+            if gl.is_file():
+                shutil.copy2(gl, result_dir / gl.name)
+            require(read(current / 'registry.json')['state'] == 'restored', 'Vulkan registry was not restored')
+            require(read(gl)['state'] == 'removed-before-packaging-or-after-tests', 'OpenGL runtime was not removed')
+            require(all(sha(build / n) == d for n, d in manifest['files'].items()), 'Compiled input changed during replay')
+            require(identities(root, harness) == execution, 'Source/execution changed during replay')
+            verify_inputs(root, output, gate)
+            result['inputs_revalidated'] = True
+        except Exception as error:
+            result['errors'].append(type(error).__name__ + ': ' + str(error))
+        if not result['errors'] and 'validation' in result:
+            result['result'] = 'DIAGNOSTIC_PARTITION_PASS_NOT_NORMAL_ACCEPTANCE'
+        result['evidence_files'] = gate.files(result_dir)
+        save(result_dir / 'diagnostic-result.json', result)
+    require(result['result'] == 'DIAGNOSTIC_PARTITION_PASS_NOT_NORMAL_ACCEPTANCE',
+        'Diagnostic failed; raw disposition retained in diagnostic-result.json')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('action', choices=('prepare', 'run'))
+    parser.add_argument('--source', type=Path, required=True)
+    parser.add_argument('--harness', type=Path, required=True)
+    parser.add_argument('--output', type=Path, required=True)
+    args = parser.parse_args()
+    require(os.name == 'nt', 'This replay requires its actual Windows runner')
+    function = prepare if args.action == 'prepare' else execute
+    function(args.source.resolve(), args.harness.resolve(), args.output.resolve())
+
+
+if __name__ == '__main__':
+    main()
