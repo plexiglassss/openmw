@@ -1,0 +1,160 @@
+name: Isolated final-source dependency diagnosis (no engine validation)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic/vulkan-dependency-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  DependencyDiagnosis:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      LIBGL_ALWAYS_SOFTWARE: "1"
+      SDL_VIDEODRIVER: x11
+      OPENMW_TEST_FRAME_WINDOW: "1"
+      OPENMW_TEST_SWAPCHAIN_WINDOW: "1"
+      LP_NUM_THREADS: "2"
+    steps:
+      - name: Check out the exact final source without modifying the running build
+        uses: actions/checkout@v6
+        with:
+          ref: f88d8195fa61ed950092f8ffa6a9eaad498fe861
+
+      - name: Bind the original dependency commands and prepare their shared deadline
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, os, pathlib, subprocess, textwrap
+          root = pathlib.Path.cwd()
+          out = root / 'dependency-evidence'
+          out.mkdir()
+          source = 'f88d8195fa61ed950092f8ffa6a9eaad498fe861'
+          tree = 'a5bd5872cece7beea0b52c5579498b7cf6080327'
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip() == source
+          assert subprocess.check_output(['git', 'rev-parse', 'HEAD^{tree}'], text=True).strip() == tree
+          workflow = root / '.github/workflows/experimental-vulkan.yml'
+          block = workflow.read_text().split('      - name: Install native Vulkan and virtual display dependencies\n', 1)[1]
+          block = block.split('\n      - name:', 1)[0].split('        run: |\n', 1)[1]
+          commands, pending = [], []
+          for line in textwrap.dedent(block).splitlines():
+              if not line.strip() or line.lstrip().startswith('#'):
+                  continue
+              pending.append(line)
+              if not line.rstrip().endswith('\\'):
+                  commands.append('\n'.join(pending) + '\n')
+                  pending = []
+          assert not pending and len(commands) == 7
+          prefixes = ['sudo bash CI/install_debian_deps.sh ', 'sudo apt-get install -y ninja-build ',
+              'sudo add-apt-repository -y ppa:kisak/kisak-mesa', 'sudo apt-get update',
+              'sudo apt-get install -y mesa-vulkan-drivers=26.3.1~kisak3~n',
+              'sudo bash CI/install_vulkan_validation.sh', 'sudo apt-get install -y --no-install-recommends build-essential ']
+          for index, (command, prefix) in enumerate(zip(commands, prefixes), 1):
+              assert command.startswith(prefix), (index, command)
+              (out / f'command-{index}.sh').write_text(command)
+          names = ['.github/workflows/experimental-vulkan.yml', 'CI/install_debian_deps.sh',
+              'CI/install_vulkan_validation.sh']
+          binding = {'scope': 'DEPENDENCY_DIAGNOSIS_ONLY_NOT_ENGINE_OR_TEST_ACCEPTANCE',
+              'source_commit': source, 'source_tree': tree,
+              'execution': {key: os.environ.get(key) for key in
+                  ('GITHUB_SHA', 'GITHUB_RUN_ID', 'GITHUB_RUN_ATTEMPT', 'GITHUB_REPOSITORY')},
+              'source_files': {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in names},
+              'commands': commands, 'total_dependency_seconds': 480, 'kill_grace_seconds': 10,
+              'note': 'Exact commands from the final workflow, same order. An outer root-owned GNU timeout bounds diagnosis; the existing final-source build is untouched.'}
+          (out / 'binding.json').write_text(json.dumps(binding, indent=2) + '\n')
+          PY
+          cat > dependency-evidence/run-step.sh <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          index="$1"
+          folder="$PWD/dependency-evidence"
+          started="$(date +%s)"
+          if [[ ! -f "$folder/deadline" ]]; then
+            echo "$((started + 480))" > "$folder/deadline"
+          fi
+          remaining="$(( $(cat "$folder/deadline") - started ))"
+          echo "Dependency command $index: remaining shared budget ${remaining}s"
+          cat "$folder/command-$index.sh"
+          python3 - "$folder" "$index" "$started" "$remaining" <<'PY'
+          import json, pathlib, sys
+          out, index, started, remaining = sys.argv[1:]
+          (pathlib.Path(out) / f'step-{index}-started.json').write_text(json.dumps({
+              'command_index': int(index), 'started_unix': int(started), 'remaining_seconds': int(remaining)}) + '\n')
+          PY
+          code=124
+          if (( remaining > 0 )); then
+            set +e
+            sudo timeout --signal=TERM --kill-after=10s "${remaining}s" \
+              bash -e -o pipefail "$folder/command-$index.sh" 2>&1 | tee "$folder/step-$index.log"
+            statuses=("${PIPESTATUS[@]}")
+            set -e
+            code="${statuses[0]}"
+            if (( code == 0 && statuses[1] != 0 )); then code="${statuses[1]}"; fi
+          fi
+          python3 - "$folder" "$index" "$started" "$code" <<'PY'
+          import hashlib, json, pathlib, sys, time
+          folder, index, started, code = sys.argv[1:]
+          folder, code = pathlib.Path(folder), int(code)
+          log = folder / f'step-{index}.log'
+          result = {'command_index': int(index), 'returncode': code, 'started_unix': int(started),
+              'completed_unix': time.time(), 'elapsed_seconds': time.time() - int(started),
+              'deadline_expired': code in (124, 137), 'command': (folder / f'command-{index}.sh').read_text(),
+              'log_sha256': hashlib.sha256(log.read_bytes()).hexdigest() if log.exists() else None}
+          (folder / f'step-{index}-result.json').write_text(json.dumps(result, indent=2) + '\n')
+          print(json.dumps(result))
+          PY
+          exit "$code"
+          SH
+          bash -n dependency-evidence/run-step.sh
+
+      - name: 1 - Original OpenMW apt and three-PPA dependency script
+        run: bash dependency-evidence/run-step.sh 1
+      - name: 2 - Original native build and display extras
+        run: bash dependency-evidence/run-step.sh 2
+      - name: 3 - Original Kisak repository addition
+        run: bash dependency-evidence/run-step.sh 3
+      - name: 4 - Original package index update
+        run: bash dependency-evidence/run-step.sh 4
+      - name: 5 - Original pinned Kisak driver package
+        run: bash dependency-evidence/run-step.sh 5
+      - name: 6 - Original pinned validation-layer installer
+        run: bash dependency-evidence/run-step.sh 6
+      - name: 7 - Original Mesa and LLVM runtime build prerequisites
+        run: bash dependency-evidence/run-step.sh 7
+
+      - name: Retain final statuses and package process context on every outcome
+        if: always()
+        run: |
+          mkdir -p dependency-evidence
+          ps -eo pid,ppid,pgid,sid,etimes,stat,args > dependency-evidence/processes-final.txt
+          dpkg-query -W > dependency-evidence/packages-final.txt
+          python3 - <<'PY'
+          import hashlib, json, pathlib
+          out = pathlib.Path('dependency-evidence')
+          binding = json.loads((out / 'binding.json').read_text())
+          rows = []
+          for index in range(1, 8):
+              path = out / f'step-{index}-result.json'
+              rows.append(json.loads(path.read_text()) if path.exists() else
+                  {'command_index': index, 'status': 'NOT_COMPLETED',
+                   'started': (out / f'step-{index}-started.json').exists()})
+          unchanged = all(hashlib.sha256(pathlib.Path(name).read_bytes()).hexdigest() == digest
+              for name, digest in binding['source_files'].items())
+          result = {'scope': binding['scope'], 'source_unchanged': unchanged, 'commands': rows,
+              'dependency_commands_all_succeeded': unchanged and all(row.get('returncode') == 0 for row in rows),
+              'native_or_game_validation': False}
+          (out / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
+          print(json.dumps(result, indent=2))
+          assert unchanged
+          PY
+
+      - name: Upload raw dependency-only diagnostics regardless of command outcome
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DEPENDENCY-ONLY-f88d8195-${{ github.sha }}
+          path: dependency-evidence/
+          if-no-files-found: error
+          retention-days: 7
