@@ -1,0 +1,61 @@
+name: Vulkan source-equivalent preservation validation
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [validation/vulkan-preservation-20261201]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  SourceIdentity:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - name: Require unchanged production and packaged inputs
+        run: |
+          python3 - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          source = 'b7440c29f2079702aabe21e4152c1e7d7bf71ece'
+          allowed = {
+              'custom/performance-tests/test-streaming-paths.py',
+              'CI/windows_vulkan_native.py',
+              'custom/rc1/source-plan.json',
+              '.github/workflows/validate-vulkan-preservation.yml',
+          }
+          changed = set(subprocess.check_output(
+              ['git', 'diff', '--name-only', source, 'HEAD'], text=True).splitlines())
+          unexpected = changed - allowed
+          if unexpected:
+              raise SystemExit('Production/package inputs differ: ' + ', '.join(sorted(unexpected)))
+          result = {
+              'result': 'PASS', 'compiled_vulkan_source': source,
+              'validator_source': subprocess.check_output(['git', 'rev-parse', 'HEAD'], text=True).strip(),
+              'changed_paths': sorted(changed),
+              'meaning': 'Only extracted test-fixture support and validation infrastructure differ; '
+                         'original failed jobs remain failed. Complete preservation execution follows.',
+          }
+          Path('preservation-source-equivalence.json').write_text(json.dumps(result, indent=2) + '\n')
+          print(json.dumps(result))
+          PY
+      - name: Verify current exact source and native evidence checker controls
+        run: |
+          python3 custom/rc1/verify-source.py --phase source
+          python3 -m unittest discover -s CI -p test_windows_vulkan_native.py
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: preservation-source-equivalence-${{ github.sha }}
+          if-no-files-found: error
+          path: |
+            preservation-source-equivalence.json
+            rc1-source-manifest.json
+
+  CumulativePreservation:
+    needs: SourceIdentity
+    uses: ./.github/workflows/push.yml

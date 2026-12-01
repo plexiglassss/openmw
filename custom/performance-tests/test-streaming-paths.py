@@ -371,7 +371,10 @@ run(source,'moved-source')
 # Execute the actual future-view selector and arrival worker. The quadtree and
 # reporter are controlled doubles; native tests exercise real prediction math,
 # queue cancellation and graphics readiness. This verifies routing/ordering only.
+reporter_wait_stats = function(Path('components/loadinglistener/reporter.hpp').read_text(),
+    '        struct WaitStats')
 source = r'''
+#include <components/diagnostics/loading.hpp>
 #include <algorithm>
 #include <atomic>
 #include <cassert>
@@ -396,12 +399,15 @@ struct Vec4i {int a=0,b=0,c=0,d=0;int x()const{return a;}int y()const{return b;}
  bool operator==(const Vec4i&)const=default;};
 template<class T>struct ref_ptr {T* p=nullptr;ref_ptr(T* v):p(v){}operator T*()const{return p;}};
 }
-namespace Diagnostics::Loading {enum class Stage{SceneryAhead};struct Timer {explicit Timer(Stage){}};}
 namespace SceneUtil {struct WorkItem {virtual ~WorkItem()=default;virtual void abort()=0;virtual void doWork()=0;};}
 namespace Debug {enum {Info,Warning};}struct Log {explicit Log(int){}template<class T>Log& operator<<(const T&){return *this;}};
 namespace Loading {
 struct Listener {};
-struct Reporter {bool done=false;void complete(){done=true;}void wait(Listener&){assert(done);}};
+struct Reporter {
+''' + reporter_wait_stats + r''';
+ bool done=false;void complete(){done=true;}void wait(Listener&){assert(done);}
+ void waitWithStats(Listener& listener,WaitStats&){wait(listener);}
+};
 }
 struct PositionCellGrid {osg::Vec3f mPosition;osg::Vec4i mCellBounds;};
 namespace Terrain {
@@ -487,9 +493,9 @@ int main(){
  batch.supported=true;current.mStreamingLookAhead.next.reset();world.prepareAhead(current,{},4,10);assert(selections==3);
  for(int mode=0;mode<6;++mode){
   World terrainWorld;terrainWorld.mode=mode;auto arrival=std::make_shared<ArrivalView>();
-  ExteriorArrivalJob job(&terrainWorld,arrival);Loading::Listener listener;
+  ExteriorArrivalJob job(&terrainWorld,arrival);Loading::Listener listener;Loading::Reporter::WaitStats wait;
   terrainWorld.duringNear=[&](Loading::Reporter& progress){assert(!job.finishedVisible() && !progress.done);};
-  job.doWork();assert(job.waitVisible(listener)==(mode==0));
+  job.doWork();assert(job.waitVisible(listener,wait)==(mode==0));
   assert(job.finishedVisible()==(mode==0));
   if(mode>0 && mode<5)assert(arrival->failed==1);
  }
