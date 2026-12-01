@@ -60,7 +60,7 @@ namespace Files
     }
 
     void ConfigurationManager::readConfiguration(
-        bpo::variables_map& variables, const bpo::options_description& description, bool quiet)
+        bpo::variables_map& variables, const bpo::options_description& description, bool quiet, bool createDirectories)
     {
         bool silent = mSilent;
         mSilent = quiet;
@@ -147,8 +147,11 @@ namespace Files
         }
         mScreenshotPath = mUserDataPath / "screenshots";
 
-        std::filesystem::create_directories(getUserConfigPath());
-        std::filesystem::create_directories(mScreenshotPath);
+        if (createDirectories)
+        {
+            std::filesystem::create_directories(getUserConfigPath());
+            std::filesystem::create_directories(mScreenshotPath);
+        }
 
         // probably not necessary but validate the creation of the screenshots directory and fallback to the original
         // behavior if it fails

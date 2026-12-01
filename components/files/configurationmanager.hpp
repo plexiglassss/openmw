@@ -31,8 +31,10 @@ namespace Files
         ConfigurationManager(bool silent = false); /// @param silent Emit log messages to cout?
         virtual ~ConfigurationManager();
 
+        // Diagnostic clients can read an existing profile without creating config/screenshots directories.
         void readConfiguration(boost::program_options::variables_map& variables,
-            const boost::program_options::options_description& description, bool quiet = false);
+            const boost::program_options::options_description& description, bool quiet = false,
+            bool createDirectories = true);
 
         void filterOutNonExistingPaths(Files::PathContainer& dataDirs) const;
 

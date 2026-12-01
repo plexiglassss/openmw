@@ -1,4 +1,5 @@
 #include "scenemanager.hpp"
+#include "sceneloader.hpp"
 
 #include <set>
 

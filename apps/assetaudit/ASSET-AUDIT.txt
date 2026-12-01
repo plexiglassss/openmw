@@ -1,0 +1,76 @@
+OpenMW Asset Audit — separate read-only diagnostic
+
+From Command Prompt in the extracted tool folder, run Run-Asset-Audit.cmd "F:\Modding\OpenMW-Vulkan-Profile"
+using the folder containing the openmw.cfg for the profile you want to audit.
+In PowerShell, use .\Run-Asset-Audit.cmd. You can also drag that profile folder
+onto Run-Asset-Audit.cmd in Explorer.
+An explicit output example:
+Run-Asset-Audit.cmd "F:\Modding\OpenMW-Vulkan-Profile" --output "F:\Modding\Reports\audit-01"
+
+The executable can also accept OpenMW --config, --replace, --data, --data-local,
+--fallback-archive, --content and --encoding options. It uses the same OpenMW
+configuration chain, case-insensitive VFS and loose-file/BSA precedence.
+The convenience launcher forwards up to eight extra command-line tokens; use
+openmw-asset-audit.exe directly for longer advanced option lists.
+
+This tool does not start the game, render a world, run Lua/MWScript, load saves,
+compile gameplay shaders, or modify any data/mod/profile files. It only creates
+a new report directory. Models and decoded image/material caches are released
+after every asset; geometry and textures are not accumulated for the whole loadout.
+Ctrl+C is checked during byte reading and between native loader/indexing calls,
+then saves a partial report. A native decoder call itself cannot be interrupted.
+Force-closing the process or a hard native-loader crash may leave only the journal,
+asset inventory and current-asset.json identifying the last attempted file.
+Native decoder crashes are not isolated into child processes.
+
+The default output is a new asset-audit-TIMESTAMP directory in the sibling
+OpenMW-Asset-Audit-Reports directory beside the current working directory.
+--output PATH chooses a new directory. Existing nonempty output directories and
+directories inside scanned sources or configuration/profile folders are rejected.
+
+Open report.html for issues grouped by the requesting plugin or exact asset
+source folder/archive. report.json contains all findings and requester details.
+assets.jsonl records every winning VFS path, provider, overrides, scan result and
+SHA-256 input hashes and exact physical files/archive paths. report.json retains
+every extracted plugin resource declaration, direct dependency edge and upstream
+requester. progress.json records the current phase and counts;
+issues.jsonl is an append-only diagnostic journal, useful after an interruption.
+
+Coverage is explicit:
+* Every winning configured VFS file is read to end for I/O errors. A read_only
+  result is explicitly weaker than a pass from a named native loader.
+* NIF/KF-family files are parsed with the engine NIF reader. NIF scene graphs
+  and KF controllers are also constructed with the engine loaders. OSG/Collada
+  models use the same pre-shader scene decoder as OpenMW, without GPU
+  compilation. Declared external texture/material paths are checked, including
+  paths recorded while native loaders access the VFS. Missing non-NIF images
+  may appear only in the requesting model's diagnostics, without a separate
+  missing-texture edge: optional existence probes are not treated as required.
+* Supported images are loaded through the engine ImageManager (not header-only),
+  then released. DDS block-compressed storage is not necessarily decompressed;
+  image dimensions, compression, formats, mip count and storage size are recorded.
+  This does not validate texels or GPU rendering. DDS/TGA fallback follows OpenMW's helpers.
+* BGSM/BGEM materials are parsed and their declared textures checked.
+* Explicit ESM3 model/icon/land-texture/sound/dialogue-voice references
+  (including birthsign and magic-effect particle fields) are inventoried from
+  every configured active native plugin. Their requesting plugin, record ID/type/offset and physical source are retained. Definitions
+  overwritten by a later plugin are labelled, not silently blamed as current.
+* Data-folder/BSA attribution is the exact configured provider, not a guessed
+  Nexus identity. A shared missing texture retains every upstream requester.
+* Audio, video, scripts and other formats receive byte-read checks only unless
+  the report states a decoder ran. Dynamic script-constructed paths, gameplay
+  activation, GPU validity and complete quest/mod compatibility are not proven.
+  ESM3 parsing checks record/subrecord framing and explicit asset fields; it does
+  not fully validate each record schema or resolve all in-world placed references.
+  Book markup, config/weather/font/UI resources and script-generated references
+  are not extracted; existing files still receive their corresponding scan checks.
+  DDS mip chains truncated by the native loader are reported as errors.
+* Shadowed physical copies are listed as providers, but only VFS winners are
+  decoded. Unsupported ESM4 dependency extraction is reported explicitly.
+
+Warnings are findings, not automatically proof of broken gameplay. A declaration
+in an unused NIF block or an overridden plugin record can be unused in play.
+The report retains that distinction. No automatic deletion or repair occurs.
+
+Exit codes: 0 = complete declared scope without errors; 1 = complete with errors;
+2 = incomplete/unsupported configured dependency coverage; 3 = user cancellation.

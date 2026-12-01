@@ -1,0 +1,13 @@
+openmw_add_executable(openmw-asset-audit main.cpp)
+target_link_libraries(openmw-asset-audit components)
+if (WIN32)
+    target_sources(openmw-asset-audit PRIVATE ${CMAKE_SOURCE_DIR}/files/windows/other-apps.manifest)
+endif()
+if (NOT APPLE)
+    install(TARGETS openmw-asset-audit ${runtime_dependency_arguments})
+    install(FILES Run-Asset-Audit.cmd ASSET-AUDIT.txt DESTINATION ${CMAKE_INSTALL_BINDIR})
+endif()
+
+if (MINGW)
+    target_link_options(openmw-asset-audit PRIVATE -municode)
+endif()

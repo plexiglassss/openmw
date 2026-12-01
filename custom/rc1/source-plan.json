@@ -3003,7 +3003,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "d13432792ad3fb0013bea0876ee4a0950f7e809b"
+        "blob": "f382bfa9e6e88fac0fca34d13e31287cc559c72e"
       },
       "status": "adapted_for_rc1"
     },
@@ -5855,6 +5855,14 @@
     }
   },
   "changes": {
+    ".github/workflows/asset-audit.yml": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "46a010b0a772d968d6ff37cbf42ef878a05522f5"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
     ".github/workflows/custom-performance.yml": {
       "upstream": null,
       "ported": {
@@ -6198,6 +6206,14 @@
       },
       "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1."
     },
+    "CI/verify_asset_audit_package.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "1e62c103e5bf582085d933e1791e77b1095c81d2"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
     "CI/verify_vulkan_windows_package.py": {
       "upstream": null,
       "ported": {
@@ -6269,9 +6285,57 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "2dd510bfd60dabda9077a8826f879143df8906f2"
+        "blob": "df1a6dcf95fe93676418b888ff847b09694b23cd"
       },
-      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Add conditional Vulkan dependencies and source registration while retaining LuaJIT/sol and all cumulative native suites."
+      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-11-30 Vulkan migration: Add conditional Vulkan dependencies and source registration while retaining LuaJIT/sol and all cumulative native suites. Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
+    "apps/assetaudit/ASSET-AUDIT.txt": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "fd16d642a8163f397df200839966e5f886e42ae0"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage."
+    },
+    "apps/assetaudit/CMakeLists.txt": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "5597f286e91b8bd0c1cd6019e854865da07dbcd9"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
+    "apps/assetaudit/Run-Asset-Audit.cmd": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "986b108bdb35a8c1aa67d5ca1eb11ae3d949fb44"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage."
+    },
+    "apps/assetaudit/main.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "f1855c4c2479ab82f979a96c2c33ee63b0cbc53b"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Keep cancelled asset reads incomplete and enforce case-insensitive Windows output containment; strengthen native audit evidence. Make large audit reports filter individual findings, expose requesting physical sources, and clarify standalone launcher usage."
+    },
+    "apps/assetaudit/sha256.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "ba828d0f3d074062d1b6cc4d71ffdf5bda0da5f6"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
+    "apps/assetaudit/test_asset_audit.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "595f480da114e758e2e25619960fc521413d7297"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features. Keep cancelled asset reads incomplete and enforce case-insensitive Windows output containment; strengthen native audit evidence."
     },
     "apps/components_tests/CMakeLists.txt": {
       "upstream": {
@@ -11609,6 +11673,28 @@
       },
       "purpose": "Save/load performance update, lifecycle correctness and required native regression evidence. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
     },
+    "components/files/configurationmanager.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "06819826d557882555d7ac8f5c8da5e05eca2bc4"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "868f800de8df207b77f7320bb604b79f2bdc7cdb"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
+    "components/files/configurationmanager.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "4509e766149953b1c7910ae364b3e3ea8c4043ab"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "1826bca95ca74c4ae0e69c6382b6bc4381836e11"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
     "components/fx/dialect.cpp": {
       "upstream": null,
       "ported": {
@@ -12580,6 +12666,14 @@
       },
       "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API."
     },
+    "components/resource/sceneloader.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "1255af1cd916c61afda080dcb19a942c7fa727fe"
+      },
+      "purpose": "Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
+    },
     "components/resource/scenemanager.cpp": {
       "upstream": {
         "mode": "100644",
@@ -12587,9 +12681,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "d13432792ad3fb0013bea0876ee4a0950f7e809b"
+        "blob": "f382bfa9e6e88fac0fca34d13e31287cc559c72e"
       },
-      "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
+      "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior. Add a separate opt-in read-only native asset auditor and verified standalone Windows package, preserving gameplay startup and custom RC1 features."
     },
     "components/resource/scenemanager.hpp": {
       "upstream": {

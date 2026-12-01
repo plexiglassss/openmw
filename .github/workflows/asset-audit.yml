@@ -1,0 +1,102 @@
+name: Standalone asset audit tool
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [experimental/asset-audit-20261201]
+
+permissions:
+  contents: read
+
+jobs:
+  WindowsAssetAudit:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    env:
+      archive: FAILEDTODOWNLOAD
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Read the controlled dependency versions
+        shell: bash
+        run: sed '/^\s*#/d; /^\s*$/d' CI/deps_versions.msvc.sh >> "$GITHUB_ENV"
+
+      - name: Download and verify the existing controlled Windows dependencies
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force deps | Out-Null
+          Set-Location deps
+          $manifest = "vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}-manifest.txt"
+          curl --fail --retry 3 -L -o "$manifest" "https://gitlab.com/OpenMW/openmw-deps/-/raw/main/windows/$manifest"
+          if ($LASTEXITCODE) { throw 'Dependency manifest download failed' }
+          $lines = Get-Content "$manifest"
+          $split = -split $lines[1]
+          $hash = $split[0]
+          $file = $split[1]
+          curl --fail --retry 3 -L -o "$file" "$($lines[0])"
+          if ($LASTEXITCODE) { throw 'Dependency archive download failed' }
+          if ((Get-FileHash "$file" -Algorithm SHA512).Hash -ne $hash) { throw 'Dependency SHA512 mismatch' }
+          7z x -y "-ovcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}" "$file"
+          if ($LASTEXITCODE) { throw 'Dependency archive extraction failed' }
+
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: seanmiddleditch/gha-setup-ninja@master
+
+      - name: Configure the separate tool without the game or Vulkan renderer
+        run: >
+          cmake -S . -B build-audit -G Ninja
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DCMAKE_TOOLCHAIN_FILE='${{ github.workspace }}/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/scripts/buildsystems/vcpkg.cmake'
+          -DLuaJit_INCLUDE_DIR='${{ github.workspace }}/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows/include/luajit'
+          -DLuaJit_LIBRARY='${{ github.workspace }}/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows/lib/lua51.lib'
+          -DUSE_LUAJIT=ON -DOPENMW_LOCAL_INSTALL=ON -DOPENMW_USE_VULKAN=OFF
+          -DBUILD_ASSET_AUDIT=ON -DBUILD_OPENMW=OFF -DBUILD_OPENCS=OFF
+          -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF -DBUILD_MWINIIMPORTER=OFF
+          -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF -DBUILD_ESMTOOL=OFF
+          -DBUILD_NIFTEST=OFF -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF
+          -DBUILD_COMPONENTS_TESTS=OFF -DBUILD_OPENMW_TESTS=OFF -DBUILD_OPENCS_TESTS=OFF
+          -DBUILD_BENCHMARKS=OFF -DOPENMW_LTO_BUILD=ON
+          -DOPENMW_USE_SYSTEM_SQLITE3=OFF -DOPENMW_USE_SYSTEM_YAML_CPP=OFF
+
+      - name: Build the standalone auditor
+        run: cmake --build build-audit --target openmw-asset-audit --parallel 4
+
+      - name: Stage dependency discovery beside the executable
+        run: |
+          $bin = '${{ github.workspace }}/deps/vcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}/installed/x64-windows/bin'
+          Copy-Item "$bin/Release/MyGUIEngine.dll" build-audit/
+          Get-ChildItem "$bin/osgPlugins-3.6.5" -Filter '*.dll' -Recurse | Copy-Item -Destination build-audit/
+          Copy-Item "$bin/*.dll" build-audit/
+
+      - name: Install the separate portable tool and its runtime
+        run: |
+          cmake --install build-audit --prefix "$PWD/install-audit"
+          if ($LASTEXITCODE) { throw 'Auditor installation failed' }
+          ./custom/combined-performance/stage-msvc-runtime.ps1 -PackageRoot install-audit
+          "Ref ${{ github.ref }}`nRun ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`nCommit ${{ github.sha }}`n" | Set-Content -Encoding utf8 install-audit/CI-ID.txt
+
+      - name: Verify DLL closure, installed bytes, source identity and actual native asset fixtures
+        run: python CI/verify_asset_audit_package.py --build build-audit --install install-audit --output audit-verification
+
+      - name: Create the verified portable archive
+        run: |
+          7z a -tzip "OpenMW-Asset-Audit-${{ github.sha }}-Windows-x64.zip" ./install-audit/*
+          if ($LASTEXITCODE) { throw 'Auditor archive creation failed' }
+          (Get-FileHash "OpenMW-Asset-Audit-${{ github.sha }}-Windows-x64.zip" -Algorithm SHA256).Hash | Set-Content -Encoding ascii audit-verification/archive.sha256
+
+      - uses: actions/upload-artifact@v6
+        with:
+          name: openmw-asset-audit-windows-${{ github.sha }}
+          if-no-files-found: error
+          path: OpenMW-Asset-Audit-${{ github.sha }}-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: openmw-asset-audit-verification-${{ github.sha }}
+          if-no-files-found: warn
+          path: |
+            audit-verification/
+            build-audit/CMakeCache.txt
+            build-audit/compile_commands.json
+            build-audit/CMakeFiles/CMakeConfigureLog.yaml
