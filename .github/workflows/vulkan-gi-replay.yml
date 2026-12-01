@@ -1,0 +1,68 @@
+name: Pinned one-case Vulkan GI replay (diagnostic only)
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic/vulkan-gi-replay-20261201]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  DiagnosticReplayOnly:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Check out the isolated replay harness
+        uses: actions/checkout@v6
+        with:
+          path: diagnostic-harness
+          fetch-depth: 0
+      - name: Check out exact a3 production sources
+        uses: actions/checkout@v6
+        with:
+          ref: a3c0354b1439ebbaac6920fba9e962b129e0e54a
+          path: source
+      - name: Reject production drift and run replay controls
+        run: |
+          python3 -m unittest discover -s diagnostic-harness/CI -p test_vulkan_gi_replay.py
+          python3 - <<'PY'
+          import pathlib, subprocess
+          root = pathlib.Path('diagnostic-harness')
+          base = 'a3c0354b1439ebbaac6920fba9e962b129e0e54a'
+          allowed = {'.github/workflows/vulkan-gi-diagnostic.yml', 'CI/vulkan_gi_diagnostic.py',
+              'CI/vulkan_gi_gdb.py', 'CI/prepare_vulkan_gi_trace.py', 'CI/test_vulkan_gi_diagnostic.py',
+              '.github/workflows/vulkan-gi-replay.yml', 'CI/vulkan_gi_replay.py',
+              'CI/vulkan_gi_replay_gdb.py', 'CI/test_vulkan_gi_replay.py'}
+          paths = set(subprocess.check_output(['git','diff','--name-only',base,'HEAD'],cwd=root,text=True).splitlines())
+          assert paths == allowed, paths
+          assert not subprocess.check_output(['git','status','--porcelain','--untracked-files=no'],cwd=root,text=True)
+          PY
+      - name: Install only the observer and virtual display (no engine build)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gdb xvfb xauth
+      - name: Authenticate and prepare exact retained replay inputs
+        id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 diagnostic-harness/CI/vulkan_gi_replay.py prepare --source source --output evidence
+      - name: Baseline pristine one-case replay with output-only Mesa CPU dump
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -noreset' python3 diagnostic-harness/CI/vulkan_gi_replay.py run --source source --output evidence --mode baseline
+      - name: Separately labelled one-case IR and assembly diagnostic
+        if: always() && steps.prepare.outcome == 'success'
+        run: xvfb-run -a -s '-screen 0 1280x720x24 -noreset' python3 diagnostic-harness/CI/vulkan_gi_replay.py run --source source --output evidence --mode ir-asm
+      - name: Retain all replay outcomes and bindings even on failure
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: DIAGNOSTIC-ONLY-gi-replay-${{ github.sha }}
+          path: |
+            evidence/
+            !evidence/input-artifact.zip
+            !evidence/authenticated-inputs/
+            !evidence/replay-inputs/
+          compression-level: 1
+          retention-days: 7
+          if-no-files-found: warn
