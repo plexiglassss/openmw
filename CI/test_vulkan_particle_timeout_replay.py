@@ -66,6 +66,17 @@ def api_fixture():
 
 
 class ReplayControls(unittest.TestCase):
+    def test_observer_manifest_uses_loader_string_fields(self):
+        manifest = json.loads(json.dumps(replay.observer_manifest(Path('particle_observer.dll'))))
+        layer = manifest['layer']
+        self.assertEqual(manifest['file_format_version'], '1.2.0')
+        for name in ('name', 'type', 'library_path', 'api_version', 'implementation_version', 'description'):
+            self.assertIsInstance(layer[name], str, name)
+            self.assertTrue(layer[name], name)
+        self.assertEqual(layer['implementation_version'], '1')
+        self.assertEqual(layer['library_path'], 'particle_observer.dll')
+        self.assertEqual(layer['name'], replay.OBSERVER_NAME)
+
     def test_authentication_preserves_failed_original_and_successful_producer(self):
         data = api_fixture()
         api = types.SimpleNamespace(get=lambda path: copy.deepcopy(data[path]))

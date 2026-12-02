@@ -596,6 +596,16 @@ def trace_readback(path, mode, require_pinned=True):
             'Trace timestamps use the captured wall/monotonic anchor; native XML retains case timestamps separately.']}
 
 
+def observer_manifest(library):
+    # The Vulkan loader reads implementation_version as a JSON string.
+    # A numeric 1 silently excludes the layer from the actual call chain.
+    return {'file_format_version': '1.2.0', 'layer': {
+        'name': OBSERVER_NAME, 'type': 'GLOBAL', 'library_path': str(library),
+        'api_version': '1.4.357', 'implementation_version': '1',
+        'description': 'Diagnostic passive queue and timeline observation; no extra GPU waits or counter queries',
+        'functions': {'vkNegotiateLoaderLayerInterfaceVersion': 'vkNegotiateLoaderLayerInterfaceVersion'}}}
+
+
 def build_observer(root, harness):
     execution = identities(root, harness)
     gate = helpers(root)
@@ -644,11 +654,7 @@ def build_observer(root, harness):
             and cap_rows[-1]['complete'] is False and sum(r['event'] == 'trace_truncated' for r in cap_rows) == 1,
             'Observer output cap did not retain an incomplete terminal state')
         binding['byte_cap'] = {'bytes': capped.stat().st_size, 'sha256': sha(capped), 'complete': False}
-        save(folder / 'VkLayer_openmw_particle_trace.json', {'file_format_version': '1.2.0', 'layer': {
-            'name': OBSERVER_NAME, 'type': 'GLOBAL', 'library_path': str(folder / 'particle_observer.dll'),
-            'api_version': '1.4.357', 'implementation_version': 1,
-            'description': 'Diagnostic passive queue and timeline observation; no extra GPU waits or counter queries',
-            'functions': {'vkNegotiateLoaderLayerInterfaceVersion': 'vkNegotiateLoaderLayerInterfaceVersion'}}})
+        save(folder / 'VkLayer_openmw_particle_trace.json', observer_manifest(folder / 'particle_observer.dll'))
         binding['files'] = {name: sha(folder / name) for name in ('particle_observer.dll', 'observer-controls.exe',
             'VkLayer_openmw_particle_trace.json', 'vulkan-headers.tar.gz')}
         binding['sources'] = {name: sha(harness / name) for name in ('CI/particle_timeline_layer.cpp', 'CI/test_particle_timeline_layer.cpp')}
