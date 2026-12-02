@@ -5883,9 +5883,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "446af8cf83546287637dd2bf53775a07d512dc6e"
+        "blob": "1e8f56f7cff3fbbd3afe8f1dddb5f1c44b47a2bc"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks. 2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. Add read-only native shard progress and timeout diagnostics; preserve all ordinary same-run suites, registrations, deadlines and acceptance checks. 2026-12-01 final-source material/runtime validation: Build and authenticate pinned Mesa26.3.1 against LLVM22 for the final-source Linux validation job; recheck immutable runtime inputs and retain all complete same-source/run native, Windows, OpenGL, cumulative and cold/warm/post-processing game gates. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     ".github/workflows/framegen-loading.yml": {
       "upstream": null,
@@ -8956,9 +8956,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "2ad027f9efab62faa9e981f91398e772ee77a018"
+        "blob": "b02d60cb73c6b24fc749408ad505becc79e26b41"
       },
-      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
+      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     "apps/openmw/mwrender/clockwork/device/README.md": {
       "upstream": null,
@@ -9422,9 +9422,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "3ec86b6589ab40b072c1d76c9074d2b92aaa6fb5"
+        "blob": "ec67bc9241114ac3e5bd65006352601b8cf14846"
       },
-      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior."
+      "purpose": "2026-11-30 Vulkan migration: Integrate native rendering into the existing engine, loading, scene and UI lifecycles while preserving custom host, Lua, save and readiness behavior. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     "apps/openmw/mwrender/gpuscene.hpp": {
       "upstream": null,
@@ -10673,9 +10673,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "3aeac7637345e01cb5c550b7cf307e6c1f0fa845"
+        "blob": "c31c8d401a7b2bca2bdcffe066fba5f01886019f"
       },
-      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     "apps/openmw_tests/mwrender/testgpuscenekeys.cpp": {
       "upstream": null,
@@ -10737,9 +10737,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "d1d3b7603ab8511d941068fdb74ffaf837ef5ce1"
+        "blob": "67dee15694b2003419fb44c8e6194bc74cc0c3be"
       },
-      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods."
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     "apps/openmw_tests/mwrender/testgpuscenevkgui.cpp": {
       "upstream": null,
@@ -17869,9 +17869,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "20044c4e73e62549d2e40c9c69a31e9236f84538"
+        "blob": "0fc44faafd149fb573ecfc2dbb99b36cd64212f9"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final-source material/runtime validation: Add the three new native material regressions and half-float decoder case to the mandatory no-skip list; retain all existing requirements."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final-source material/runtime validation: Add the three new native material regressions and half-float decoder case to the mandatory no-skip list; retain all existing requirements. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
     },
     "custom/vulkan/update-source-plan.py": {
       "upstream": null,
