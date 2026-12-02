@@ -19,8 +19,10 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -110,6 +112,95 @@ namespace
             device.waitIdle();
             vkDestroySemaphore(device.handle(), gate, nullptr);
             device.setLostCallback({});
+        }
+    }
+
+    TEST(VulkanFrame, honors_explicit_finite_wait_budgets)
+    {
+        TestingVulkan::Shared& vulkan = TestingVulkan::shared();
+        if (vulkan.mDevice == nullptr)
+            GTEST_SKIP() << vulkan.mError;
+
+        for (const bool releaseAfterDefault : { false, true })
+        {
+            SCOPED_TRACE(releaseAfterDefault);
+            Device device(*vulkan.mInstance);
+            auto options = smallRing();
+            options.mWaitNanoseconds = releaseAfterDefault ? 30'000'000'000ull : 20'000'000ull;
+            FrameRing ring(device, options);
+            int lost = 0;
+            device.setLostCallback([&] { ++lost; });
+            VkSemaphoreTypeCreateInfo type{};
+            type.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;
+            type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+            VkSemaphoreCreateInfo info{};
+            info.sType = VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO;
+            info.pNext = &type;
+            VkSemaphore gate = VK_NULL_HANDLE;
+            ASSERT_EQ(vkCreateSemaphore(device.handle(), &info, nullptr, &gate), VK_SUCCESS);
+            VkSemaphoreSubmitInfo wait{};
+            wait.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
+            wait.semaphore = gate;
+            wait.value = 1;
+            wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            ring.begin(0);
+            ring.submit({ &wait, 1 }, {});
+            std::promise<void> entered;
+            auto started = entered.get_future();
+            auto pending = std::async(std::launch::async, [&] {
+                std::string error;
+                const auto start = std::chrono::steady_clock::now();
+                entered.set_value();
+                try
+                {
+                    ring.begin(sFramesInFlight);
+                }
+                catch (const std::exception& failure)
+                {
+                    error = failure.what();
+                }
+                return std::pair{ error, std::chrono::steady_clock::now() - start };
+            });
+            started.wait();
+            // The long arm must remain inside its first wait beyond the default
+            // five seconds. The short arm must time out while the gate is held.
+            const auto status = pending.wait_for(
+                releaseAfterDefault ? std::chrono::milliseconds(6000) : std::chrono::milliseconds(2000));
+            VkSemaphoreSignalInfo release{};
+            release.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO;
+            release.semaphore = gate;
+            release.value = 1;
+            EXPECT_EQ(vkSignalSemaphore(device.handle(), &release), VK_SUCCESS);
+            const auto [error, elapsed] = pending.get();
+            testing::Test::RecordProperty(
+                releaseAfterDefault ? "extended_wait_milliseconds" : "bounded_wait_milliseconds",
+                std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()));
+            if (releaseAfterDefault)
+            {
+                EXPECT_GE(elapsed, std::chrono::seconds(5));
+            }
+            EXPECT_EQ(status, releaseAfterDefault ? std::future_status::timeout : std::future_status::ready);
+            EXPECT_EQ(lost, releaseAfterDefault ? 0 : 1);
+            EXPECT_EQ(error, releaseAfterDefault ? "" : "Vulkan device lost");
+            EXPECT_EQ(ring.recording(), releaseAfterDefault);
+            if (ring.recording())
+                ring.submit({}, {});
+            device.waitIdle();
+            vkDestroySemaphore(device.handle(), gate, nullptr);
+            device.setLostCallback({});
+        }
+    }
+
+    TEST(VulkanFrame, rejects_zero_and_infinite_wait_budgets)
+    {
+        TestingVulkan::Shared& vulkan = TestingVulkan::shared();
+        if (vulkan.mDevice == nullptr)
+            GTEST_SKIP() << vulkan.mError;
+        for (const std::uint64_t timeout : { std::uint64_t{ 0 }, UINT64_MAX })
+        {
+            auto options = smallRing();
+            options.mWaitNanoseconds = timeout;
+            EXPECT_THROW((FrameRing(*vulkan.mDevice, options)), std::invalid_argument);
         }
     }
 

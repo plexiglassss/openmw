@@ -7284,9 +7284,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "fbed98d34eafc86be7571b45b467bb4640924ab9"
+        "blob": "3c3b2e40e61073c591e56bcc9fc2dfa151dc5774"
       },
-      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-02 CPU integration runtime correction: Keep original five-second stall coverage unchanged and add native semaphore-gate controls for short finite and uninterrupted extended waits."
     },
     "apps/components_tests/vulkan/images.cpp": {
       "upstream": null,
@@ -10593,9 +10593,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b1d86712bec44d5ed8ff429e9014d733fd2b67cd"
+        "blob": "659eb7b5e3010ca246f73c2503f45c8c002db8a1"
       },
-      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered."
+      "purpose": "2026-11-30 Vulkan migration: Exercise the native renderer and preserved host behavior with explicit capability fixtures; keep prior tests registered. 2026-12-02 CPU integration runtime correction: Use a bounded thirty-second budget only for actual CPU-rendered integration fixtures, following the retained seven-second Windows submission trace."
     },
     "apps/openmw_tests/mwrender/gpuscenevkfixture.hpp": {
       "upstream": null,
@@ -14395,17 +14395,17 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f08bded64c30328d27bff005d9975a9055e62943"
+        "blob": "4bd521a05becf3f4a9b81a8f8786e56f4afe5711"
       },
-      "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
+      "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior. 2026-12-02 CPU integration runtime correction: Use the explicitly configured finite budget and reject zero/infinite values; retain production synchronization and failure behavior."
     },
     "components/vulkan/frame.hpp": {
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "f569a275acc2ba91e5a667ae301584774523d546"
+        "blob": "8d54a30329cf03386db6e1c7ef65a52c6245d786"
       },
-      "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior."
+      "purpose": "2026-11-30 Vulkan migration: Add renderer support while retaining custom worker cancellation, resource, terrain, lighting-profile and OpenGL behavior. 2026-12-02 CPU integration runtime correction: Allow an explicit positive finite per-slot wait budget; keep the default game budget at five seconds."
     },
     "components/vulkan/images.cpp": {
       "upstream": null,
@@ -17869,9 +17869,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "0fc44faafd149fb573ecfc2dbb99b36cd64212f9"
+        "blob": "8aad095e572ba99658c7fe522f2ba1b6ac3add9f"
       },
-      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final-source material/runtime validation: Add the three new native material regressions and half-float decoder case to the mandatory no-skip list; retain all existing requirements. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch."
+      "purpose": "2026-11-30 Vulkan migration: Build and verify the separate opt-in Vulkan engine, preserve cumulative execution modes, and require named native tests to execute without skips. 2026-12-01 Vulkan repair: remove exhaustive game-start model discovery, retain first-use material preparation through hidden and dropped frames, parallelize source expansion with coherent publication, measure arrival stages, and verify exact native Windows/Linux execution plus pixel regressions without changing canonical RC1 or user mods. 2026-12-01 final-source material/runtime validation: Add the three new native material regressions and half-float decoder case to the mandatory no-skip list; retain all existing requirements. 2026-12-02 scenery repair: retain the last visible paged chunks through hidden loading frames until the replacement fade; require native before/after coverage, cached-owner and eventual-release controls on the separate experimental branch. 2026-12-02 CPU integration runtime correction: Retain every prior required test and additionally require default-stall, explicit-budget, invalid-budget and overlapping particle execution."
     },
     "custom/vulkan/update-source-plan.py": {
       "upstream": null,

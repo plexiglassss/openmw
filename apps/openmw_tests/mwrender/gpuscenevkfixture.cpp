@@ -4,6 +4,7 @@
 #include <apps/openmw/mwrender/clockwork/frame/framedriver.hpp>
 #include <apps/openmw/mwrender/vismask.hpp>
 
+#include <components/debug/debuglog.hpp>
 #include <components/sceneutil/material.hpp>
 #include <components/shader/shadermanager.hpp>
 #include <components/vulkan/commands.hpp>
@@ -90,7 +91,18 @@ namespace MWRender::GpuSceneVkTest
             }
             value.mInstance = std::make_unique<Vulkan::Instance>(options);
             value.mDevice = std::make_unique<Vulkan::Device>(*value.mInstance);
-            value.mRing = std::make_unique<Vulkan::FrameRing>(*value.mDevice, Vulkan::FrameOptions{});
+            Vulkan::FrameOptions frameOptions;
+            VkPhysicalDeviceProperties properties{};
+            vkGetPhysicalDeviceProperties(value.mDevice->physical(), &properties);
+            if (properties.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU)
+            {
+                // The retained Windows CPU trace completes a submission in 7.14s,
+                // and other successful idle waits exceed 10s. Keep these functional
+                // integration tests bounded without using the game's 5s hang budget.
+                frameOptions.mWaitNanoseconds = 30'000'000'000ull;
+                Log(Debug::Info) << "CPU Vulkan integration frame wait: " << frameOptions.mWaitNanoseconds << " ns";
+            }
+            value.mRing = std::make_unique<Vulkan::FrameRing>(*value.mDevice, frameOptions);
             value.mCache = std::make_unique<Vulkan::PipelineCache>(
                 *value.mDevice, std::filesystem::temp_directory_path() / "openmw-test-cache");
             value.mLayouts = std::make_unique<Vulkan::Layouts>(*value.mDevice);

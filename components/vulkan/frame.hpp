@@ -53,6 +53,8 @@ namespace Vulkan
         /// Descriptors per type one set may take.
         std::vector<VkDescriptorPoolSize> mSetSizes{ { VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER, 4 },
             { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 27 }, { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 2 } };
+        /// Finite per-slot wait. CPU-rendered test fixtures may need more time.
+        std::uint64_t mWaitNanoseconds = 5'000'000'000ull;
     };
 
     class FrameRing
@@ -184,6 +186,7 @@ namespace Vulkan
         Spill takeSpill(VkDeviceSize bytes);
 
         Device& mDevice;
+        const std::uint64_t mWaitNanoseconds;
         VkSemaphore mTimeline = VK_NULL_HANDLE;
         /// What every descriptor pool of a slot holds.
         std::vector<VkDescriptorPoolSize> mPoolSizes;

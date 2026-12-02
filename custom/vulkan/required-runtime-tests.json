@@ -51,6 +51,10 @@
     "MWRenderFrameDriver.preserves_paged_scenery_across_loading_frames",
     "MWRenderFrameDriver.preserves_cached_paged_scenery_across_loading_frames",
     "MWRenderChunkFades.retains_only_current_and_retiring_generations",
-    "MWRenderChunkFades.draws_whole_after_a_reset"
+    "MWRenderChunkFades.draws_whole_after_a_reset",
+    "VulkanFrame.reports_stalled_frame_slots",
+    "VulkanFrame.honors_explicit_finite_wait_budgets",
+    "VulkanFrame.rejects_zero_and_infinite_wait_budgets",
+    "MWRenderGpuSceneVk.particle_bounds_lag_two_frames"
   ]
 }

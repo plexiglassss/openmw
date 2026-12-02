@@ -20,8 +20,6 @@ namespace Vulkan
 
         constexpr std::uint32_t sCountedScopes = 8;
 
-        constexpr std::uint64_t sWaitNanoseconds = 5000000000ull;
-
         VkDeviceSize alignUp(VkDeviceSize value, VkDeviceSize alignment)
         {
             if (alignment < 2)
@@ -135,9 +133,12 @@ namespace Vulkan
 
     FrameRing::FrameRing(Device& device, const FrameOptions& options)
         : mDevice(device)
+        , mWaitNanoseconds(options.mWaitNanoseconds)
         , mStagingBytes(options.mStagingBytes)
         , mSpareLimit(std::min<VkDeviceSize>(8 * options.mStagingBytes, Misc::getPhysicalMemoryBytes() / 32))
     {
+        if (mWaitNanoseconds == 0 || mWaitNanoseconds == UINT64_MAX)
+            throw std::invalid_argument("Frame wait must have a positive, finite deadline");
         // No destructor runs for a failed constructor.
         try
         {
@@ -399,7 +400,7 @@ namespace Vulkan
         waitInfo.pValues = &value;
         // Open until checked, so a loss names the wait.
         const Diagnostics::InFlightCall call(Diagnostics::DriverCall::Wait, "frame finish", value);
-        const VkResult result = vkWaitSemaphores(mDevice.handle(), &waitInfo, sWaitNanoseconds);
+        const VkResult result = vkWaitSemaphores(mDevice.handle(), &waitInfo, mWaitNanoseconds);
         if (mDevice.checkLost(result, "vkWaitSemaphores"))
             return false;
         const std::uint64_t reached = completed();
