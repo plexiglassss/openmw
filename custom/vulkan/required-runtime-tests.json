@@ -47,6 +47,10 @@
     "MWRenderFrameDriver.renders_named_attached_skin_with_inherited_material",
     "AttachmentShaderRegression.ExistingHeadOnlyNpcRefreshKeepsSkeletonAndNativeState",
     "PipelineInfo.describes_optional_slot_output_without_allocating_a_surface",
-    "VulkanRenderPasses.draws_with_an_explicit_unused_trailing_output_in_a_shorter_pass"
+    "VulkanRenderPasses.draws_with_an_explicit_unused_trailing_output_in_a_shorter_pass",
+    "MWRenderFrameDriver.preserves_paged_scenery_across_loading_frames",
+    "MWRenderFrameDriver.preserves_cached_paged_scenery_across_loading_frames",
+    "MWRenderChunkFades.retains_only_current_and_retiring_generations",
+    "MWRenderChunkFades.draws_whole_after_a_reset"
   ]
 }

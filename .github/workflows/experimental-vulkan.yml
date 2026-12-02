@@ -3,7 +3,7 @@ name: Experimental Clockwork Vulkan and OpenGL control
 on:
   workflow_dispatch:
   push:
-    branches: [experimental/vulkan-clockwork-20261130, experimental/vulkan-startup-foliage-20261201]
+    branches: [experimental/vulkan-clockwork-20261130, experimental/vulkan-startup-foliage-20261201, experimental/vulkan-postprocess-cell-20261202]
 
 permissions:
   contents: read

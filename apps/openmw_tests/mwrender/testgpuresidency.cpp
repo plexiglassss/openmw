@@ -300,10 +300,13 @@ namespace
         fades.advance(0.0, Keys{ a }, visible, visible);
         fades.advance(1.0, Keys{ b }, visible, visible);
         ASSERT_TRUE(fades.holds(a));
+        ASSERT_TRUE(fades.retains(b));
 
         // A jump drops the swap and its retiring chunk.
         fades.reset();
         EXPECT_FALSE(fades.holds(a));
+        EXPECT_FALSE(fades.retains(a));
+        EXPECT_FALSE(fades.retains(b));
         EXPECT_EQ(fades.transparency(a, 1.1), 0.f);
         EXPECT_EQ(fades.transparency(b, 1.1), 0.f);
         // Chunks born in the prior frustum draw whole.
@@ -315,5 +318,40 @@ namespace
         fades.advance(2.0, Keys{ a }, visible, visible);
         EXPECT_TRUE(fades.holds(c));
         EXPECT_EQ(fades.transparency(a, 2.0), -1.f);
+    }
+
+    TEST(MWRenderChunkFades, retains_only_current_and_retiring_generations)
+    {
+        using Fades = MWRender::ChunkFades;
+        using Keys = std::vector<Fades::Key>;
+        Fades fades;
+        const Fades::Key a{ 0, 1 };
+        const Fades::Key b{ 1, 1 };
+        const auto visible = [](const Fades::Key&) { return true; };
+        const auto hidden = [](const Fades::Key&) { return false; };
+        fades.advance(0.0, Keys{ a }, visible, hidden);
+        EXPECT_TRUE(fades.retains(a));
+        EXPECT_FALSE(fades.holds(a));
+        EXPECT_FALSE(fades.retains({ a.first, a.second + 1 }));
+
+        fades.advance(1.0, Keys{ b }, visible, visible);
+        EXPECT_TRUE(fades.retains(a));
+        EXPECT_TRUE(fades.retains(b));
+        fades.advance(2.0, Keys{ b }, visible, visible);
+        EXPECT_FALSE(fades.retains(a));
+        EXPECT_TRUE(fades.retains(b));
+        // A real view that leaves the frustum releases the last-view hold.
+        fades.advance(2.1, Keys{}, hidden, visible);
+        EXPECT_FALSE(fades.retains(b));
+
+        fades.advance(3.0, Keys{ a, b }, visible, hidden);
+        fades.forget(a);
+        EXPECT_FALSE(fades.retains(a));
+        EXPECT_TRUE(fades.retains(b));
+        fades.advance(3.1, Keys{}, visible, visible);
+        EXPECT_FALSE(fades.retains(a));
+        EXPECT_TRUE(fades.retains(b));
+        fades.forget(b);
+        EXPECT_FALSE(fades.retains(b));
     }
 }

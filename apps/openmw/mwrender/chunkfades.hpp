@@ -88,11 +88,19 @@ namespace MWRender
 
         bool holds(const Key& key) const { return mRetiring.contains(key); }
 
+        /// A hidden loading frame cannot decide which last-view chunks retire.
+        /// Keep them until the next world view can form its replacement fade.
+        bool retains(const Key& key) const
+        {
+            return holds(key) || std::binary_search(mDrawn.begin(), mDrawn.end(), key);
+        }
+
         void forget(const Key& key)
         {
             mSeen.erase(key);
             mBirth.erase(key);
             mRetiring.erase(key);
+            std::erase(mDrawn, key);
         }
 
     private:

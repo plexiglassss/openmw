@@ -327,6 +327,98 @@ namespace
             EXPECT_EQ(Clockwork::CompileScope::misses(), misses);
         }
 
+        void verifyPagedReplacementAcrossLoading(bool keepCachedNode)
+        {
+            auto program = makeColdProgram(*mScene);
+            auto surface = makeColdSurface(*program, -0.8f, 1.f);
+            const std::array points{ osg::Vec3(-0.8f, -0.8f, 0.f), osg::Vec3(0.8f, -0.8f, 0.f),
+                osg::Vec3(0.8f, 0.8f, 0.f), osg::Vec3(-0.8f, 0.8f, 0.f) };
+            surface.mGeometry->setVertexArray(new osg::Vec3Array(points.begin(), points.end()));
+            auto* material = dynamic_cast<SceneUtil::Material*>(
+                surface.mGeometry->getOrCreateStateSet()->getAttribute(osg::StateAttribute::MATERIAL));
+            ASSERT_NE(material, nullptr);
+            material->setEmission(osg::Vec4f(0.5f, 0.25f, 0.1f, 1.f));
+            material->setStateSet(surface.mGeometry->getOrCreateStateSet());
+            const auto makePaged = [&]() -> osg::ref_ptr<osg::Node> {
+                auto source = mScene->mScene->extract(*surface.mRoot, ~0u, false);
+                if (source == nullptr)
+                    return nullptr;
+                std::vector<GpuSceneVkFixture::SceneInstance> instances;
+                mScene->mScene->appendInstances(
+                    *source, osg::Matrixd::identity(), 1.f, { 0.f, 1000.f }, false, instances);
+                return mScene->mScene->createChunk(
+                    std::move(instances), surface.mGeometry->getBound(), false, GpuProducer::Paged);
+            };
+            auto* root = mScene->mScene->getNode();
+            auto old = makePaged();
+            ASSERT_NE(old, nullptr);
+            const auto* oldChunk = dynamic_cast<GpuChunkNode*>(old.get());
+            ASSERT_NE(oldChunk, nullptr);
+            const ChunkFades::Key oldKey{ oldChunk->getSlot(), oldChunk->getGeneration() };
+            root->addChild(old);
+            mViewer.getCamera()->setProjectionMatrixAsOrtho(-1., 1., -1., 1., -100., 100.);
+            mViewer.getCamera()->setClearColor(osg::Vec4(0.f, 0.f, 0.f, 1.f));
+            bool checkRetention = false;
+            const auto drawWorld = [&]() {
+                mViewer.getFrameStamp()->setReferenceTime(mFrame * 0.05);
+                // Match the host's world update before the native cull/record.
+                GpuSceneVkFixture::update(*mScene->mScene, mFrame + 1);
+                if (checkRetention)
+                {
+                    EXPECT_EQ(GpuSceneVkFixture::chunks(*mScene->mScene)[oldKey.first].mGeneration, oldKey.second);
+                }
+                osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+                EXPECT_TRUE(driver().copyFrameToTexture(texture, mFrame + 1, true));
+                frame(Clockwork::FrameKind::Game);
+                return readCopy(texture);
+            };
+            // SetUp has already rendered an empty view. Let this initial paged
+            // arrival finish fading before testing its later replacement.
+            for (unsigned int i = 0; i < 8; ++i)
+                drawWorld();
+            const auto original = drawWorld();
+            ASSERT_EQ(original.size(), 64u * 64u * 4u);
+            ASSERT_GT(centre(original)[0], 10);
+            const auto expectCoverage = [&](const std::vector<std::byte>& pixels) {
+                ASSERT_EQ(pixels.size(), original.size());
+                unsigned int changed = 0;
+                for (std::size_t y = 12; y < 52; ++y)
+                    for (std::size_t x = 12; x < 52; ++x)
+                        changed += pixel(pixels, x, y) != pixel(original, x, y);
+                EXPECT_EQ(changed, 0u) << "interior pixels lost during scenery replacement, frame " << mFrame;
+            };
+
+            osg::ref_ptr<osg::Node> cached = keepCachedNode ? old : nullptr;
+            ASSERT_TRUE(root->removeChild(old));
+            old = nullptr;
+            auto replacement = makePaged();
+            ASSERT_NE(replacement, nullptr);
+            root->addChild(replacement);
+            const auto mask = root->getNodeMask();
+            root->setNodeMask(0u);
+            // Loading renders only the GUI, advances frame numbers, and retires
+            // prior frame captures. It does not advance the world's update.
+            for (unsigned int i = 0; i < Vulkan::sFramesInFlight + 3; ++i)
+                ASSERT_NO_THROW(frame(Clockwork::FrameKind::Loading));
+            mRenderer->ring().waitAll();
+            root->setNodeMask(mask);
+            checkRetention = true;
+            const auto resumed = drawWorld();
+            checkRetention = false;
+            // Both chunks depict the same scenery. Every interior pixel must
+            // remain covered throughout their complementary crossfade.
+            expectCoverage(resumed);
+            EXPECT_TRUE(GpuSceneVkFixture::fades(*mScene->mScene).holds(oldKey));
+            cached = nullptr;
+            for (unsigned int i = 0; i < 12; ++i)
+                ASSERT_NO_FATAL_FAILURE(expectCoverage(drawWorld()));
+            mRenderer->ring().waitAll();
+            GpuSceneVkFixture::update(*mScene->mScene, mFrame + 1);
+            const auto& chunks = GpuSceneVkFixture::chunks(*mScene->mScene);
+            EXPECT_NE(chunks[oldKey.first].mGeneration, oldKey.second);
+            EXPECT_FALSE(GpuSceneVkFixture::fades(*mScene->mScene).holds(oldKey));
+        }
+
         std::unique_ptr<Clockwork::Renderer> mRenderer;
         std::unique_ptr<Scene> mScene;
         osgViewer::Viewer mViewer;
@@ -411,6 +503,16 @@ namespace
     TEST_F(MWRenderFrameDriver, prepares_materials_after_a_dropped_first_game_frame)
     {
         verifyFirstVisibleMaterial(true);
+    }
+
+    TEST_F(MWRenderFrameDriver, preserves_paged_scenery_across_loading_frames)
+    {
+        verifyPagedReplacementAcrossLoading(false);
+    }
+
+    TEST_F(MWRenderFrameDriver, preserves_cached_paged_scenery_across_loading_frames)
+    {
+        verifyPagedReplacementAcrossLoading(true);
     }
 
     TEST_F(MWRenderFrameDriver, renders_named_attached_skin_with_inherited_material)

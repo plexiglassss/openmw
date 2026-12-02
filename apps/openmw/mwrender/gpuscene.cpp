@@ -3295,7 +3295,7 @@ namespace MWRender
     {
         std::erase_if(mPendingChunkReleases, [&](const PendingChunkRelease& pending) {
             if (frame < pending.mFrame + 2 || mChunks[pending.mSlot].mCaptures != 0
-                || mChunkFades.holds({ pending.mSlot, mChunks[pending.mSlot].mGeneration }))
+                || mChunkFades.retains({ pending.mSlot, mChunks[pending.mSlot].mGeneration }))
                 return false;
             releaseChunkLocked(pending.mSlot);
             return true;
