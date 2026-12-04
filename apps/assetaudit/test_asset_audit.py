@@ -51,6 +51,31 @@ def nif(texture='textures\\missing-leaves.tga'):
 def tga(rgb=(10,90,20)):
     return struct.pack('<BBBHHBHHHHBB',0,0,2,0,0,0,0,0,2,2,24,0)+bytes((rgb[2],rgb[1],rgb[0]))*4
 
+def particle_nif(hidden=True, connected=True):
+    # Self-authored 4.0.0.2 scene; no mod or game assets. Record1 is an emitter
+    # with a visibility controller. Detaching it leaves a valid record pointer
+    # but no scene node, which must still produce the lost-emitter diagnostic.
+    def av(name, flags=0, controller=-1):
+        transform=struct.pack('<3f9ff3f',0,0,0,1,0,0,0,1,0,0,0,1,1,0,0,0)
+        return string(name)+i32(-1)+i32(controller)+struct.pack('<H',flags)+transform+u32(0)+u32(0)
+    def node(name, children, flags=0, controller=-1):
+        return av(name,flags,controller)+u32(len(children))+b''.join(i32(c) for c in children)+u32(0)
+    def controller(target):
+        return i32(-1)+struct.pack('<H4fi',8,1,0,0,2,target)
+    # Empty initial particle state; emission is configured by the controller.
+    data=struct.pack('<HII4fIHIHfHII',0,0,0,0,0,0,1,0,0,0,0,1,0,0,0)
+    particles=controller(2)+struct.pack('<6f3f4f3f',1,0,0,0,0,0,0,0,1,1,1,1,1,1,0,2)
+    particles+=struct.pack('<B3fH3fiHfH2fHHiiiB',0,1,1,0,1,0,0,0,1,0,0,0,0,0,0,0,-1,-1,-1,0)
+    blocks=[('NiNode',node('root',[1,2] if connected else [2])),
+            ('NiNode',node('animated emitter',[],int(hidden),5)),
+            ('NiRotatingParticles',av('particles',controller=4)+i32(3)+i32(-1)),
+            ('NiRotatingParticlesData',data),
+            ('NiParticleSystemController',particles),
+            ('NiVisController',controller(1)+i32(6)),
+            ('NiVisData',u32(2)+struct.pack('<fBfB',0,0,1,1))]
+    return (b'NetImmerse File Format, Version 4.0.0.2\n'+u32(0x04000002)+u32(len(blocks))
+            +b''.join(string(kind)+payload for kind,payload in blocks)+u32(1)+i32(0))
+
 def dds(mip_levels=1):
     # DDS_HEADER + DXT1 blocks: independent binary fixture, no image-library writer.
     flags=0x81007 | (0x20000 if mip_levels>1 else 0)
@@ -116,6 +141,7 @@ def main():
     write(profile/'openmw.cfg',f'data="{archive_data}"\ndata="{low}"\ndata="{high}"\nfallback-archive=fixture.bsa\ncontent=one.esp\ncontent=two.esp\nuser-data="{profile / "must-not-be-created"}"\n')
     write(low/'meshes/shared.nif',nif())
     write(low/'meshes/broken.nif',b'not a nif\n')
+    write(low/'meshes/detached-emitter.nif',particle_nif(connected=False))
     write(low/'meshes/non-nif.osgt','#Ascii Scene\n#Version 161\n#Generator OpenSceneGraph 3.6.5\nosg::Group {\n  UniqueID 1\n  StateSet TRUE {\n    osg::StateSet {\n      UniqueID 2\n      TextureAttributeList 1 {\n        Data 1 {\n          osg::Texture2D {\n            UniqueID 3\n            Image TRUE {\n              ClassName osg::Image\n              UniqueID 4\n              FileName "textures/non-nif-missing.tga"\n              WriteHint 1 2\n              DataVariance STATIC\n            }\n          }\n          Value OFF\n        }\n      }\n    }\n  }\n}\n')
     write(low/'textures/bad.tga',b'not an image')
     write(low/'textures/valid-dxt1.dds',dds())
@@ -175,6 +201,9 @@ def main():
     assert any(r['status']=='winning explicit declaration' for r in find('textures/palette-other-plugin.dds')['requesters'])
     find('textures/birth-sign.dds');find('textures/new-particle.dds');find('sound/absent.mp3');find('sound/voice/absent.mp3')
     find('meshes/broken.nif','asset_load_failed');find('textures/bad.tga','asset_load_failed')
+    detached=find('meshes/detached-emitter.nif','native_loader_diagnostic')
+    assert detached['severity']=='warning',detached
+    assert 'Failed to find particle emitter emitter node (node record index 1)' in detached['detail'],detached
     find('textures/truncated-dxt1.dds','asset_load_failed');find('textures/truncated-mips.dds','asset_load_failed')
     material_missing=find('textures/material-absent.dds')
     assert any(r['record_id']=='materials/test.bgem' and r['source']==str(low) for r in material_missing['requesters'])
@@ -201,11 +230,18 @@ def main():
     clean_profile=base/'clean-profile';clean_data=base/'clean-data'
     write(clean_profile/'openmw.cfg',f'data="{clean_data}"\ncontent=clean.esp\nuser-data="{clean_profile / "unused-user-data"}"\n')
     write(clean_data/'meshes/clean.nif',nif('textures/clean.tga'))
+    write(clean_data/'meshes/hidden-emitter.nif',particle_nif())
+    write(clean_data/'meshes/visible-emitter.nif',particle_nif(hidden=False))
     write(clean_data/'textures/clean.tga',tga())
     write(clean_data/'clean.esp',plugin([record('STAT',[('NAME','clean'),('MODL','clean.nif')])]))
     clean_before={str(d):snapshot(d) for d in (clean_profile,clean_data)}
     clean_report=run(exe,base,base/'report-clean',expected=0,profile=clean_profile)
     assert clean_report['scan_complete'] and not clean_report['issues']
+    clean_assets={x['asset']:x for x in map(json.loads,(base/'report-clean/assets.jsonl').read_text(encoding='utf-8').splitlines())}
+    for name in ('hidden-emitter','visible-emitter'):
+        assert clean_assets[f'meshes/{name}.nif']['result']=='pass',clean_assets[f'meshes/{name}.nif']
+        assert clean_assets[f'meshes/{name}.nif']['check']=='native_nif_parse_and_scene',clean_assets[f'meshes/{name}.nif']
+        assert clean_assets[f'meshes/{name}.nif']['sha256']==sha(clean_data/f'meshes/{name}.nif')
     for d in (clean_profile,clean_data):assert clean_before[str(d)]==snapshot(d)
     partial=run(exe,base,base/'report-limited',('--max-assets','1'),expected=2)
     assert partial['status']=='incomplete' and not partial['scan_complete'] and partial['counts']['assets_finished']==1
@@ -259,6 +295,7 @@ def main():
              'full_issues':len(issues),'checks':['native NIF scene and nested missing texture','multiple plugin requesters',
              'missing model, malformed NIF and malformed image','DDS compressed metadata and truncated base/mip payload rejection',
              'native material parse and nested texture attribution','non-NIF missing image diagnostic keeps requesting plugin',
+             'initially hidden animated particle emitter loads without false warning; detached emitter still warns',
              'BSA/loose/case winner precedence',
              'MGEF numeric override and LTEX plugin-local index','birthsign and particle texture fields',
              'sound/voice path normalization','SHA-256 independent hashlib vectors','non-ASCII profile path','no profile or input writes',

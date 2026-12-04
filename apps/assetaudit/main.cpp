@@ -1217,6 +1217,10 @@ int runAssetAudit(int argc, char** argv)
     std::signal(SIGTERM, cancel);
     Log::sMinDebugLevel = Debug::Warning;
     Log::sWriteLevel = true;
+    // Match RenderingManager's update-only mask for hidden NIF nodes. A zero
+    // mask prevents loader visitors from finding initially hidden particle
+    // emitters and look-at targets, producing diagnostics absent in the game.
+    NifOsg::Loader::setHiddenNodeMask(0x1);
     std::unique_ptr<Audit> audit;
     try
     {

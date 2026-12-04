@@ -3,6 +3,13 @@ The full-scan instructions below describe Run-Asset-Audit.cmd.
 
 OpenMW Asset Audit — separate read-only diagnostic
 
+4 December 2026 update: hidden NIF nodes now use the game's update-only mask.
+This prevents false missing-emitter or look-at-target warnings when a model
+intentionally hides an animated node. Disconnected targets still produce
+warnings. Existing mod files and animation visibility are not changed.
+Earlier reports are unchanged; rerun the relevant scan to replace old findings.
+The usage-review cache checks the executable hash and revalidates changed tools.
+
 From Command Prompt in the extracted tool folder, run Run-Asset-Audit.cmd "F:\Modding\OpenMW-Vulkan-Profile"
 using the folder containing the openmw.cfg for the profile you want to audit.
 In PowerShell, use .\Run-Asset-Audit.cmd. You can also drag that profile folder
