@@ -236,8 +236,11 @@ namespace ESM
                 if (lockLevel == 0)
                     lockLevel = ZeroLock;
                 esm.writeHNT("FLTV", lockLevel);
-                esm.writeHNOCRefId("KNAM", mKey);
             }
+            // An unlocked saved reference still needs its key if it is locked again later.
+            // Legacy content files treat any assigned key as a lock, so preserve their existing output.
+            if (mIsLocked || esm.getFormatVersion() != DefaultFormatVersion)
+                esm.writeHNOCRefId("KNAM", mKey);
             esm.writeHNOCRefId("TNAM", mTrap);
         }
 

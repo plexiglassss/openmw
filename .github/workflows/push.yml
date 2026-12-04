@@ -939,6 +939,7 @@ jobs:
           Copy-Item shrine-tooltips-source-manifest.json install/
           Copy-Item dialogue-colours-source-manifest.json,components-tests.xml,openmw-tests.xml install/
           Copy-Item dialogue-response-history-tests.json install/
+          Copy-Item custom/lockable-keys/README.md install/LOCKABLE-KEY-PERSISTENCE.md
           Copy-Item custom/gpu-skinning/README.md install/GPU-SKINNING.md
           Copy-Item custom/cell-streaming/README.md install/CELL-STREAMING.md
           Copy-Item custom/cell-streaming/NAVIGATION-PREPARATION.md install/NAVIGATION-PREPARATION.md
