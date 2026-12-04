@@ -1,8 +1,13 @@
 #include "apps/openmw/mwworld/cellref.hpp"
 
+#include <components/esm3/esmreader.hpp>
+#include <components/esm3/esmwriter.hpp>
 #include <components/esm3/objectstate.hpp>
 
 #include <gtest/gtest.h>
+
+#include <memory>
+#include <sstream>
 
 namespace MWWorld
 {
@@ -104,6 +109,48 @@ namespace MWWorld
             EXPECT_FALSE(ref.isLocked());
             EXPECT_EQ(ref.getLockLevel(), -25);
             EXPECT_TRUE(ref.hasChanged());
+        }
+
+        TEST_F(MWWorldCellRefTest, keySurvivesUnlockSaveReloadAndRelock)
+        {
+            const auto key = ESM::RefId::stringRefId("test_key");
+            mOriginal.mRefID = ESM::RefId::stringRefId("keyed_reference");
+            mOriginal.mKey = key;
+            mOriginal.mLockLevel = 45;
+            mOriginal.mIsLocked = true;
+
+            CellRef ref(mOriginal);
+            ref.unlock();
+            ASSERT_FALSE(ref.isLocked());
+            ASSERT_EQ(ref.getKey(), key);
+
+            ESM::ObjectState state;
+            state.blank();
+            ref.writeState(state);
+
+            auto stream = std::make_unique<std::stringstream>();
+            ESM::ESMWriter writer;
+            writer.setFormatVersion(ESM::CurrentSaveGameFormatVersion);
+            writer.save(*stream);
+            writer.startRecord(ESM::REC_CSTA);
+            state.save(writer, false);
+            writer.endRecord(ESM::REC_CSTA);
+
+            ESM::ESMReader reader;
+            reader.open(std::move(stream), "unlocked-keyed-reference");
+            ASSERT_EQ(reader.getRecName().toInt(), ESM::REC_CSTA);
+            reader.getRecHeader();
+            ESM::ObjectState loaded;
+            loaded.mRef.loadId(reader, true);
+            loaded.load(reader);
+
+            CellRef restored(loaded.mRef);
+            EXPECT_FALSE(restored.isLocked());
+            EXPECT_EQ(restored.getKey(), key);
+            restored.lock(45);
+            EXPECT_TRUE(restored.isLocked());
+            EXPECT_EQ(restored.getLockLevel(), 45);
+            EXPECT_EQ(restored.getKey(), key);
         }
     }
 }
