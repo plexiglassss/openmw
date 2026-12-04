@@ -125,9 +125,12 @@ namespace MWGui
         // HStretch without Top means VCenter in MyGUI. Row positions must stay
         // anchored to the top when the scroll canvas is sized or resized.
         const MyGUI::Align rowAlign = MyGUI::Align::HStretch | MyGUI::Align::Top;
-        constexpr std::array<std::string_view, 4> toggles{ "#{OMWEngine:DialogueColouring}",
+        constexpr std::array<std::string_view, 5> toggles{ "#{OMWEngine:DialogueColouring}",
             "#{OMWEngine:DialogueUseSystemColour}", "#{OMWEngine:DialogueClassifyNarration}",
-            "#{OMWEngine:JournalColourNarration}" };
+            "#{OMWEngine:JournalColourNarration}", "#{OMWEngine:DialogueKeepSelectedReplies}" };
+        constexpr std::array<std::string_view, 5> hints{ "", "#{OMWEngine:DialogueUseSystemColourHint}",
+            "#{OMWEngine:DialogueNarrationHint}", "#{OMWEngine:DialogueNarrationHint}",
+            "#{OMWEngine:DialogueKeepSelectedRepliesHint}" };
         for (size_t i = 0; i < controls.mToggles.size(); ++i)
         {
             controls.mToggles[i] = controls.mContent->createWidget<MyGUI::Button>(
@@ -137,10 +140,9 @@ namespace MWGui
             label->setNeedMouseFocus(true);
             label->setCaptionWithReplacing(toggles[i]);
             controls.mToggleLabels[i] = label;
-            if (i != 0)
+            if (!hints[i].empty())
             {
-                const std::string hint(i == 1 ? "#{OMWEngine:DialogueUseSystemColourHint}"
-                                             : "#{OMWEngine:DialogueNarrationHint}");
+                const std::string hint(hints[i]);
                 for (MyGUI::Widget* widget : std::array<MyGUI::Widget*, 2>{ controls.mToggles[i], label })
                 {
                     widget->setUserString("ToolTipType", "Layout");
@@ -160,7 +162,7 @@ namespace MWGui
                  "#{OMWEngine:DialogueColourStat}", "#{OMWEngine:DialogueColourStatNegative}",
                  "#{OMWEngine:DialogueColourNarration}", "#{OMWEngine:DialogueColourJournal}",
                  "#{OMWEngine:DialogueColourJournalNarration}", "#{OMWEngine:DialogueColourTopic}",
-                 "#{OMWEngine:DialogueColourRemoval}" })
+                 "#{OMWEngine:DialogueColourRemoval}", "#{OMWEngine:DialogueColourPlayerReply}" })
             controls.mRole->addItem(translated(caption));
         controls.mRole->setIndexSelected(0);
 

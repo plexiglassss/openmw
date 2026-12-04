@@ -195,9 +195,10 @@ namespace MWGui
                 mPanel = mGui.createWidget<MyGUI::Widget>(
                     "", { 0, 0, size.width, size.height }, MyGUI::Align::Default, "Settings");
                 mControls = createDialogueColourControls(mPanel, "Test");
-                const std::array<std::string, 4> labels{ "Use different dialogue colours",
+                const std::array<std::string, 5> labels{ "Use different dialogue colours",
                     "Keep the normal dialogue system colour", "Recognise descriptions of nearby activities",
-                    "Colour descriptions of nearby activities in the journal" };
+                    "Colour descriptions of nearby activities in the journal",
+                    "Keep your selected replies in dialogue history" };
                 for (size_t i = 0; i < labels.size(); ++i)
                 {
                     mControls.mToggleLabels[i]->setCaption(labels[i]);
@@ -220,8 +221,9 @@ namespace MWGui
             std::vector<MyGUI::Widget*> rows() const
             {
                 return { mControls.mToggleLabels[0], mControls.mToggleLabels[1], mControls.mToggleLabels[2],
-                    mControls.mToggleLabels[3], mControls.mRoleLabel, mControls.mRole, mControls.mChannelLabels[0],
-                    mControls.mChannelLabels[1], mControls.mChannelLabels[2], mControls.mPreviewBackground,
+                    mControls.mToggleLabels[3], mControls.mToggleLabels[4], mControls.mRoleLabel, mControls.mRole,
+                    mControls.mChannelLabels[0], mControls.mChannelLabels[1], mControls.mChannelLabels[2],
+                    mControls.mPreviewBackground,
                     mControls.mReset, mControls.mHint };
             }
 
@@ -328,7 +330,7 @@ namespace MWGui
 
             auto* role = mControls.mRole;
             const size_t selected = role->getItemCount() - 1;
-            for (const char* caption : { "Your topics/questions", "My selected questions and conversation topics" })
+            for (const char* caption : { "Your selected replies", "My selected replies retained in the conversation" })
             {
                 SCOPED_TRACE(caption);
                 role->setItemNameAt(selected, caption);

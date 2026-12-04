@@ -45,6 +45,7 @@ file(GLOB UNITTEST_SRC_FILES
     mwgui/testluauilayout.cpp
 
     mwlua/testmodkeybindings.cpp
+    mwlua/testbartersalefilters.cpp
     mwlua/testobjectcache.cpp
     mwlua/testmwscriptbindings.cpp
     mwlua/testmagicbindings.cpp

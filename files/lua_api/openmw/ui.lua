@@ -5,6 +5,56 @@
 -- @usage
 -- local ui = require('openmw.ui')
 
+--- Version of the custom engine's native player-sale filter API (currently 1). Player scripts only.
+-- A missing field means that native barter cannot enforce these filters on that engine.
+-- @field [parent=#ui] #number BARTER_SALE_FILTER_VERSION
+
+--- Register or replace one native player-sale restriction. Player scripts only.
+-- The table is validated completely, copied, and published immediately. Later changes to the Lua table
+-- have no effect until this function is called again. Invalid input leaves the previous rule unchanged.
+-- A namespaced, nonempty ID should identify the registering mod. Reusing that exact ID replaces its rule.
+--
+-- A rule only applies to an item whose record ID is in `itemRecordIds`. An explicit
+-- `blockedMerchantRecordIds` match then denies the sale regardless of all type selections and exemptions.
+-- Otherwise, a sale is denied when the merchant's type is listed and no exact merchant, NPC race, or
+-- NPC primary faction exemption matches. Record IDs compare case-insensitively, as in game records.
+-- Missing array fields are empty. Empty itemRecordIds never restricts anything; empty merchantTypes
+-- restricts only explicitly blocked merchants. Exemptions cannot override another registered rule.
+--
+-- This only restricts the native barter window's player-to-merchant sales. Buying from merchants,
+-- withdrawing items from an offer, shopping while carrying a restricted item, and scripted item
+-- transfers are unaffected. Native merchant service/category checks still apply. A rejected final
+-- offer remains intact and has no item, gold, stolen-item, haggling, or disposition side effects.
+-- Lua replacement barter windows must enforce their own pre-transaction validation.
+--
+-- Rules are runtime state, cleared when a game is unloaded or scripts are reloaded. Republish them during
+-- player-script initialization and onLoad. Removing a mod then loading the game leaves no stale rules.
+-- @function [parent=#ui] setBarterSaleFilter
+-- @param #string id Namespaced registration ID. It is case-sensitive.
+-- @param #BarterSaleFilter rule Restriction data.
+-- @usage ui.setBarterSaleFilter('example:trade-policy', {
+--   itemRecordIds = {'example_restricted_item'},
+--   merchantTypes = {'NPC'},
+--   exemptMerchantRecordIds = {'example_trader'},
+--   rejectionMessage = 'This merchant does not buy that item.',
+-- })
+
+--- A native player-sale restriction. All fields are optional; unknown fields are rejected.
+-- All ID lists and merchantTypes must be dense arrays of nonempty strings.
+-- @type BarterSaleFilter
+-- @field #list<#string> itemRecordIds Item record IDs to restrict.
+-- @field #list<#string> merchantTypes Any of 'NPC' and 'Creature'. Type names are case-sensitive.
+-- @field #list<#string> blockedMerchantRecordIds Exact merchant record IDs denied before types or exemptions.
+-- @field #list<#string> exemptMerchantRecordIds Exact merchant record IDs exempted from this rule.
+-- @field #list<#string> exemptNpcRaceIds NPC record race IDs exempted from this rule.
+-- @field #list<#string> exemptNpcFactionIds NPC record primary faction IDs exempted from this rule.
+-- @field #string rejectionMessage Message shown on refusal; defaults to the localized sBarterDialog4.
+
+--- Remove the native player-sale filter with this exact ID. Player scripts only.
+-- Removing an unregistered ID is harmless. Other mods' registrations are unaffected.
+-- @function [parent=#ui] removeBarterSaleFilter
+-- @param #string id Namespaced registration ID.
+
 --- Cursor capture modes.
 -- @type CursorMode
 -- @field CONFINED The cursor can move only within the OpenMW window. It interacts with UI widgets, does not rotate the camera, and does not trigger gameplay mouse bindings.

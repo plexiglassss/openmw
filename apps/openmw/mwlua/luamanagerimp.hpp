@@ -16,6 +16,7 @@
 #include "../mwbase/windowmanager.hpp"
 
 #include "engineevents.hpp"
+#include "bartersalefilters.hpp"
 #include "globalscripts.hpp"
 #include "loadscripts.hpp"
 #include "localscripts.hpp"
@@ -125,6 +126,13 @@ namespace MWLua
         void objectTeleported(const MWWorld::Ptr& ptr) override;
         void questUpdated(const ESM::RefId& questId, int stage) override;
         void uiModeChanged(const MWWorld::Ptr& arg) override;
+        std::optional<std::string> getBarterSaleRejection(
+            const MWWorld::Ptr& merchant, const MWWorld::Ptr& item) const override;
+        void setBarterSaleFilter(std::string id, BarterSaleFilter filter)
+        {
+            mBarterSaleFilters.set(std::move(id), std::move(filter));
+        }
+        void removeBarterSaleFilter(std::string_view id) { mBarterSaleFilters.remove(id); }
         void viewportResized(int width, int height) override;
         void actorDied(const MWWorld::Ptr& actor) override;
         void onDialogueResponse(
@@ -240,6 +248,7 @@ namespace MWLua
         std::vector<LuaUtil::ScriptsContainerWeakPtr> mQueuedAutoStartedScripts;
         ObjectLists mObjectLists;
         NativeQueryService mNativeQueryService;
+        BarterSaleFilters mBarterSaleFilters;
 
         MWWorld::Ptr mPlayer;
 

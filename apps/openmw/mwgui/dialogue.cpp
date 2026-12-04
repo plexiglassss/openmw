@@ -278,12 +278,24 @@ namespace MWGui
             getDialoguePalette(MWBase::Environment::get().getWindowManager()->getTextColours(), true));
     }
 
+    PlayerReply::PlayerReply(std::string_view text)
+    {
+        mText = text;
+    }
+
+    void PlayerReply::write(std::shared_ptr<BookTypesetter> typesetter, const MWDialogue::KeywordSearch&,
+        std::unordered_map<std::string, std::unique_ptr<Link>>&) const
+    {
+        writeDialoguePlayerReply(
+            *typesetter, mText, MWBase::Environment::get().getWindowManager()->getTextColours());
+    }
+
     // --------------------------------------------------------------------------------------------------
 
     void Choice::activated()
     {
         MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));
-        eventChoiceActivated(mChoiceId);
+        eventChoiceActivated(mChoiceIndex);
     }
 
     void Topic::activated()
@@ -687,7 +699,7 @@ namespace MWGui
         size_t choiceIndex = 0;
         for (const std::pair<std::string, int>& choice : mChoices)
         {
-            auto link = std::make_unique<Choice>(choice.second);
+            auto link = std::make_unique<Choice>(choiceIndex);
             link->eventChoiceActivated += MyGUI::newDelegate(this, &DialogueWindow::onChoiceActivated);
             auto interactiveId = TypesetBook::InteractiveId(link.get());
             mLinks.push_back(std::move(link));
@@ -816,24 +828,43 @@ namespace MWGui
         if (index >= mChoices.size())
             return true;
 
-        const int id = mChoices[index].second;
         MWBase::Environment::get().getWindowManager()->playSound(ESM::RefId::stringRefId("Menu Click"));
-        onChoiceActivated(id);
+        onChoiceActivated(index);
         return true;
     }
 
-    void DialogueWindow::onChoiceActivated(int id)
+    void DialogueWindow::onChoiceActivated(size_t index)
     {
         Diagnostics::Scope timing("dialogue-ui",
             Diagnostics::enabled() && !mPtr.isEmpty() ? mPtr.getCellRef().getRefId().serializeText() : std::string{},
             "onChoiceActivated");
+        auto manager = MWBase::Environment::get().getDialogueManager();
+        // Mouse, keyboard and controller must resolve the same displayed choice.
+        // Different answers may share a script ID, so keep their display index
+        // until both the original text and the script ID have been captured.
+        if (!isVisible() || mPtr.isEmpty() || index >= mChoices.size()
+            || mGoodbye != manager->isGoodbye() || mChoices != manager->getChoices())
+            return;
         if (mGoodbye)
         {
             onGoodbyeActivated();
             return;
         }
-        MWBase::Environment::get().getDialogueManager()->questionAnswered(id, mCallback.get());
+
+        const int id = mChoices[index].second;
+        if (Settings::gui().mDialogueKeepSelectedReplies)
+        {
+            // questionAnswered can synchronously clear choices and append NPC
+            // responses. Own the unnumbered text first to retain conversation order.
+            mHistoryContents.push_back(std::make_unique<PlayerReply>(mChoices[index].first));
+            mTextColoursDirty = true;
+        }
+        manager->questionAnswered(id, mCallback.get());
         updateTopics();
+        // A choice need not produce an NPC response or change the topic list.
+        // In that case there was no callback to render the new history entry.
+        if (mTextColoursDirty)
+            updateHistory();
     }
 
     void DialogueWindow::onGoodbyeActivated()
@@ -865,7 +896,8 @@ namespace MWGui
     {
         // Coalesce changes from RGB sliders and repaint only when this window is
         // next active. Stored response text and semantic message categories stay
-        // intact, so changing the palette also updates existing history.
+        // intact, so changing the palette also updates existing history. The
+        // retention toggle hides or restores previously captured player replies.
         mTextColoursDirty = true;
     }
 
@@ -1042,9 +1074,9 @@ namespace MWGui
             if (mChoices.size() > 0)
             {
                 if (mChoices.size() == 1)
-                    onChoiceActivated(mChoices[0].second);
+                    onChoiceActivated(0);
                 else if (mControllerChoice >= 0 && mControllerChoice < static_cast<int>(mChoices.size()))
-                    onChoiceActivated(mChoices[mControllerChoice].second);
+                    onChoiceActivated(static_cast<size_t>(mControllerChoice));
             }
             else if (mControllerFocus == mTopicsList->getItemCount())
                 onGoodbyeActivated();

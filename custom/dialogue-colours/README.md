@@ -9,6 +9,8 @@ including the accepted lighting, interior-map and saved-AI-target fixes.
 - Ordinary dialogue follows the current system/theme font colour by default.
 - Your selected topic/question headings, such as "Haldenshore" and "latest rumors", use soft cyan.
   This also applies to other response headings, such as persuasion/service headings.
+- Your selected replies remain in the current conversation history, above the following NPC response.
+  This is enabled by default and has a separate soft-cyan colour setting.
 - **Items added** and **Items removed** have separate colour settings.
 - **Stat changes (positive or zero)** retain the existing light-blue default and any saved custom stat colour.
 - **Stat changes (negative)** have a separate soft-red default (RGB 242, 92, 82).
@@ -36,8 +38,9 @@ It does not replace your separately installed frame-generation version.dll, open
 The feature is enabled by default. **Use theme colour for normal dialogue** is also enabled by default.
 Leave it enabled to retain the colour you already like, including theme changes.
 
-Choose one of nine text types and adjust Red, Green and Blue from 0 to 255 in one-unit steps.
+Choose one of ten text types and adjust Red, Green and Blue from 0 to 255 in one-unit steps.
 Select **Your topics/questions** to change the headings independently of NPC speech.
+Select **Your selected replies** to change the text retained after you choose a reply.
 The preview shows the result on a dark background, or on paper for journal narration. The reset button
 restores only the selected colour. To set a custom ordinary-dialogue colour, first turn off the system-colour option.
 
@@ -47,6 +50,23 @@ Existing dialogue history is recoloured when the dialogue window resumes. Reopen
 The section is created by the engine even if a mod provides an older settings-window layout.
 Wheel over blank space, labels or buttons to scroll. Sliders, dropdowns and editable text retain
 their own wheel behaviour. Native Options tabs remain separate from the Custom sections.
+
+### Selected reply history
+
+**Keep your selected replies in dialogue history** is on by default. Selecting a reply with
+the mouse, its keyboard shortcut or a controller leaves its wording in the conversation, before the NPC's response.
+The existing **Dialogue colours** page contains this toggle and its colour controls; no additional
+settings page is required.
+
+Turning the toggle off hides replies already retained and stops retaining new choices. Turning it on
+again restores the replies already retained in this conversation. Choices made while it was off are
+not added afterwards. The toggle operates independently of **Use dialogue colours**: disabling colours
+uses the theme's ordinary dialogue colour for retained replies.
+
+The settings are `[GUI] dialogue keep selected replies = true` and
+`color dialogue player reply = 0.55 0.85 0.85 1`. The default matches the existing topic-heading cyan,
+but each colour is saved and reset independently. This display feature does not create journal entries
+or change dialogue results, quest scripts or the wording supplied by a mod.
 
 ## Settings-tab repair
 
@@ -81,6 +101,10 @@ item or sound should remain dialogue. The narration toggles allow these inferred
   Repeat after switching tabs or resizing the game window; scroll to any controls below the viewport.
 - Select **Your topics/questions** and change its colour. Ask about "Haldenshore" or "latest rumors":
   the heading should change while the NPC response keeps your normal dialogue colour.
+- Select a reply with a number key and another with the mouse. Each selected wording should remain
+  once in the history before the NPC response, using **Your selected replies**. Change that colour,
+  then toggle reply history off and on to check that retained replies hide and reappear. A choice made
+  while history retention is off should stay absent when the toggle is re-enabled.
 - Repeat a conversation that awards an item and a journal entry. The NPC speech should keep its familiar colour;
   the inventory notice should be green and the journal notice grey.
 - Try a conversation that explicitly prints a stat gain or loss. Gains and zero changes should use the positive/zero colour; losses should use the negative colour.

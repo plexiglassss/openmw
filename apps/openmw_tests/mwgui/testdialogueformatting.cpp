@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <string>
 #include <tuple>
+#include <utility>
 
 namespace MWGui
 {
@@ -52,8 +53,10 @@ namespace MWGui
             const bool mOldEnabled = Settings::gui().mDialogueColouring;
             const bool mOldTheme = Settings::gui().mDialogueUseSystemColour;
             const bool mOldJournal = Settings::gui().mJournalColourNarration;
+            const bool mOldKeepReplies = Settings::gui().mDialogueKeepSelectedReplies;
             const MyGUI::Colour mOldNormal = Settings::gui().mColorDialogueNormal;
             const MyGUI::Colour mOldTopic = Settings::gui().mColorDialogueTopic;
+            const MyGUI::Colour mOldPlayerReply = Settings::gui().mColorDialoguePlayerReply;
             const Settings::CategorySettingVector mOldChanges = Settings::Manager::mChangedSettings;
 
             void SetUp() override
@@ -65,6 +68,7 @@ namespace MWGui
                 Settings::gui().mDialogueColouring.set(true);
                 Settings::gui().mDialogueUseSystemColour.set(true);
                 Settings::gui().mJournalColourNarration.set(true);
+                Settings::gui().mDialogueKeepSelectedReplies.set(true);
             }
 
             void TearDown() override
@@ -73,8 +77,10 @@ namespace MWGui
                 Settings::gui().mDialogueColouring.set(mOldEnabled);
                 Settings::gui().mDialogueUseSystemColour.set(mOldTheme);
                 Settings::gui().mJournalColourNarration.set(mOldJournal);
+                Settings::gui().mDialogueKeepSelectedReplies.set(mOldKeepReplies);
                 Settings::gui().mColorDialogueNormal.set(mOldNormal);
                 Settings::gui().mColorDialogueTopic.set(mOldTopic);
+                Settings::gui().mColorDialoguePlayerReply.set(mOldPlayerReply);
                 Settings::Manager::mChangedSettings = mOldChanges;
                 mResources.removeResource(&mBookFont);
                 mResources.removeResource(&mFont);
@@ -222,6 +228,154 @@ namespace MWGui
             ASSERT_FALSE(originalRuns.empty());
             EXPECT_EQ(runs.front().mTop, originalRuns.front().mTop);
             EXPECT_EQ(runs.front().mColour, colours.normal);
+        }
+
+        TEST_F(DialogueFormattingTest, SelectedRepliesKeepExactTextBeforeNpcResponseWithoutLinks)
+        {
+            const auto colours = theme();
+            const MyGUI::Colour replyColour(.26f, .72f, .91f);
+            Settings::gui().mColorDialoguePlayerReply.set(replyColour);
+            const std::string reply = "[Ask about @Balmora#] Île de Tel — yes, I agree.";
+            auto typesetter = BookTypesetter::create(1000, 320, 16);
+            writeDialogueText(*typesetter, "Question", {}, {}, getDialoguePalette(colours));
+            writeDialoguePlayerReply(*typesetter, reply, colours);
+            typesetter->sectionBreak(9);
+            writeDialogueText(*typesetter, "NPC response", {}, {}, getDialoguePalette(colours));
+            const auto book = typesetter->complete();
+            EXPECT_EQ(visibleText(*book), "Question" + reply + "NPC response");
+            std::string recordedReply;
+            int questionBottom = -1;
+            int replyBottom = -1;
+            bool foundNpcResponse = false;
+            for (const auto& run : book->getTextRuns())
+            {
+                EXPECT_EQ(run.mInteractiveId, 0);
+                EXPECT_EQ(book->getLinkAt((run.mLeft + run.mRight) / 2, (run.mTop + run.mBottom) / 2), 0);
+                if (run.mText == "Question")
+                {
+                    EXPECT_EQ(run.mColour, colours.normal);
+                    questionBottom = run.mBottom;
+                }
+                else if (run.mText == "NPC response")
+                {
+                    foundNpcResponse = true;
+                    EXPECT_EQ(run.mColour, colours.normal);
+                    EXPECT_GT(run.mTop, replyBottom);
+                }
+                else
+                {
+                    EXPECT_EQ(run.mColour, replyColour);
+                    EXPECT_GT(run.mTop, questionBottom);
+                    recordedReply.append(run.mText);
+                    replyBottom = run.mBottom;
+                }
+            }
+            EXPECT_EQ(recordedReply, reply);
+            EXPECT_TRUE(foundNpcResponse);
+        }
+
+        TEST_F(DialogueFormattingTest, SelectedRepliesPreserveLocalizedWrapping)
+        {
+            const auto colours = theme();
+            const std::string text = "Île de Tel : oui, je reviendrai demain. Ask about Balmora and the old road.";
+            auto typesetter = BookTypesetter::create(160, 320, 16);
+            writeDialoguePlayerReply(*typesetter, text, colours);
+            const auto book = typesetter->complete();
+            const auto plain = render(text, {}, {}, getDialoguePalette(colours), false, 160);
+            EXPECT_EQ(book->getSize(), plain->getSize());
+            EXPECT_EQ(book->pageCount(), plain->pageCount());
+            EXPECT_EQ(visibleText(*book), visibleText(*plain));
+            EXPECT_NE(visibleText(*book).find("Île"), std::string::npos);
+            const auto runs = book->getTextRuns();
+            const auto plainRuns = plain->getTextRuns();
+            ASSERT_EQ(runs.size(), plainRuns.size());
+            ASSERT_FALSE(runs.empty());
+            EXPECT_GT(runs.back().mTop, runs.front().mTop);
+            for (size_t i = 0; i < runs.size(); ++i)
+            {
+                EXPECT_EQ(runs[i].mText, plainRuns[i].mText);
+                EXPECT_EQ(std::tie(runs[i].mLeft, runs[i].mTop, runs[i].mRight, runs[i].mBottom),
+                    std::tie(plainRuns[i].mLeft, plainRuns[i].mTop, plainRuns[i].mRight, plainRuns[i].mBottom));
+                EXPECT_LE(runs[i].mRight, 160);
+                EXPECT_EQ(runs[i].mInteractiveId, 0);
+            }
+        }
+
+        TEST_F(DialogueFormattingTest, SelectedReplyColourRefreshAndMasterOptOutKeepLayout)
+        {
+            const auto colours = theme();
+            Settings::gui().mDialogueUseSystemColour.set(false);
+            Settings::gui().mColorDialogueNormal.set(MyGUI::Colour::Green);
+            const auto replyBook = [&] {
+                auto typesetter = BookTypesetter::create(220, 320, 16);
+                writeDialoguePlayerReply(*typesetter, "I will follow the road to Balmora.", colours);
+                return typesetter->complete();
+            };
+            const MyGUI::Colour firstColour(.3f, .7f, .9f);
+            const MyGUI::Colour secondColour(.8f, .4f, .6f);
+            Settings::gui().mColorDialoguePlayerReply.set(firstColour);
+            const auto first = replyBook();
+            Settings::gui().mColorDialoguePlayerReply.set(secondColour);
+            const auto second = replyBook();
+            Settings::gui().mDialogueColouring.set(false);
+            const auto disabled = replyBook();
+            const auto originalRuns = first->getTextRuns();
+            ASSERT_FALSE(originalRuns.empty());
+            for (const auto& [book, expectedColour] : { std::pair{ first, firstColour },
+                     std::pair{ second, secondColour }, std::pair{ disabled, colours.normal } })
+            {
+                EXPECT_EQ(book->getSize(), first->getSize());
+                EXPECT_EQ(visibleText(*book), visibleText(*first));
+                const auto runs = book->getTextRuns();
+                ASSERT_EQ(runs.size(), originalRuns.size());
+                for (size_t i = 0; i < runs.size(); ++i)
+                {
+                    EXPECT_EQ(runs[i].mColour, expectedColour);
+                    EXPECT_EQ(runs[i].mInteractiveId, 0);
+                    EXPECT_EQ(std::tie(runs[i].mLeft, runs[i].mTop, runs[i].mRight, runs[i].mBottom),
+                        std::tie(originalRuns[i].mLeft, originalRuns[i].mTop,
+                            originalRuns[i].mRight, originalRuns[i].mBottom));
+                }
+            }
+        }
+
+        TEST_F(DialogueFormattingTest, HiddenOrEmptyRepliesLeaveNoGapAndCanBeShownAgain)
+        {
+            const auto colours = theme();
+            const auto conversation = [&](bool includeReply, std::string_view reply) {
+                auto typesetter = BookTypesetter::create(1000, 320, 16);
+                writeDialogueText(*typesetter, "Question", {}, {}, getDialoguePalette(colours));
+                if (includeReply)
+                    writeDialoguePlayerReply(*typesetter, reply, colours);
+                typesetter->sectionBreak(9);
+                writeDialogueText(*typesetter, "NPC response", {}, {}, getDialoguePalette(colours));
+                return typesetter->complete();
+            };
+            const auto original = conversation(false, {});
+            const auto empty = conversation(true, {});
+            const auto shown = conversation(true, "Yes, I agree.");
+            Settings::gui().mDialogueKeepSelectedReplies.set(false);
+            const auto hidden = conversation(true, "Yes, I agree.");
+            Settings::gui().mDialogueKeepSelectedReplies.set(true);
+            const auto restored = conversation(true, "Yes, I agree.");
+            for (const auto& [book, expected] : { std::pair{ empty, original },
+                     std::pair{ hidden, original }, std::pair{ restored, shown } })
+            {
+                EXPECT_EQ(book->getSize(), expected->getSize());
+                EXPECT_EQ(visibleText(*book), visibleText(*expected));
+                const auto runs = book->getTextRuns();
+                const auto expectedRuns = expected->getTextRuns();
+                ASSERT_EQ(runs.size(), expectedRuns.size());
+                for (size_t i = 0; i < runs.size(); ++i)
+                {
+                    EXPECT_EQ(runs[i].mText, expectedRuns[i].mText);
+                    EXPECT_EQ(runs[i].mColour, expectedRuns[i].mColour);
+                    EXPECT_EQ(std::tie(runs[i].mLeft, runs[i].mTop, runs[i].mRight, runs[i].mBottom),
+                        std::tie(expectedRuns[i].mLeft, expectedRuns[i].mTop,
+                            expectedRuns[i].mRight, expectedRuns[i].mBottom));
+                }
+            }
+            EXPECT_GT(shown->getSize().second, hidden->getSize().second);
         }
 
         TEST_F(DialogueFormattingTest, ExplicitInventoryCategoryWorksWithLocalizedText)
