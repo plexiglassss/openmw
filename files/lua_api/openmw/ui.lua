@@ -27,7 +27,7 @@
 -- offer remains intact and has no item, gold, stolen-item, haggling, or disposition side effects.
 -- Lua replacement barter windows must enforce their own pre-transaction validation.
 --
--- Rules are runtime state, cleared when a game ends or scripts are reloaded. Republish them during
+-- Rules are runtime state, cleared when a game is unloaded or scripts are reloaded. Republish them during
 -- player-script initialization and onLoad. Removing a mod then loading the game leaves no stale rules.
 -- @function [parent=#ui] setBarterSaleFilter
 -- @param #string id Namespaced registration ID. It is case-sensitive.
