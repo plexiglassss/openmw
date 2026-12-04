@@ -99,12 +99,12 @@ namespace MWGui
 
     struct Choice : Link
     {
-        MyGUI::delegates::MultiDelegate<int> eventChoiceActivated;
-        Choice(int id)
-            : mChoiceId(id)
+        MyGUI::delegates::MultiDelegate<size_t> eventChoiceActivated;
+        Choice(size_t index)
+            : mChoiceIndex(index)
         {
         }
-        int mChoiceId;
+        size_t mChoiceIndex;
         void activated() override;
     };
 
@@ -137,6 +137,13 @@ namespace MWGui
         void write(std::shared_ptr<BookTypesetter> typesetter, const MWDialogue::KeywordSearch& keywordSearch,
             std::unordered_map<std::string, std::unique_ptr<Link>>& topicLinks) const override;
         Misc::DialogueText::Category mCategory;
+    };
+
+    struct PlayerReply : DialogueText
+    {
+        explicit PlayerReply(std::string_view text);
+        void write(std::shared_ptr<BookTypesetter> typesetter, const MWDialogue::KeywordSearch& keywordSearch,
+            std::unordered_map<std::string, std::unique_ptr<Link>>& topicLinks) const override;
     };
 
     class DialogueWindow : public WindowBase, public ReferenceInterface
@@ -184,7 +191,7 @@ namespace MWGui
         void onMouseWheel(MyGUI::Widget* sender, int rel);
         void onWindowResize(MyGUI::Window* sender);
         void onTopicActivated(const std::string& topicId);
-        void onChoiceActivated(int id);
+        void onChoiceActivated(size_t index);
         void onGoodbyeActivated();
 
         void onScrollbarMoved(MyGUI::ScrollBar* sender, size_t pos);

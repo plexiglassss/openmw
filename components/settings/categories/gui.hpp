@@ -47,8 +47,10 @@ namespace Settings
         SettingValue<bool> mDialogueUseSystemColour{ mIndex, "GUI", "dialogue use system colour" };
         SettingValue<bool> mDialogueClassifyNarration{ mIndex, "GUI", "dialogue classify narration" };
         SettingValue<bool> mJournalColourNarration{ mIndex, "GUI", "journal colour narration" };
+        SettingValue<bool> mDialogueKeepSelectedReplies{ mIndex, "GUI", "dialogue keep selected replies" };
         SettingValue<MyGUI::Colour> mColorDialogueNormal{ mIndex, "GUI", "color dialogue normal" };
         SettingValue<MyGUI::Colour> mColorDialogueTopic{ mIndex, "GUI", "color dialogue topic" };
+        SettingValue<MyGUI::Colour> mColorDialoguePlayerReply{ mIndex, "GUI", "color dialogue player reply" };
         SettingValue<MyGUI::Colour> mColorDialogueInventoryRemoval{ mIndex, "GUI", "color dialogue inventory removal" };
         SettingValue<MyGUI::Colour> mColorDialogueInventory{ mIndex, "GUI", "color dialogue inventory" };
         SettingValue<MyGUI::Colour> mColorDialogueStat{ mIndex, "GUI", "color dialogue stat" };

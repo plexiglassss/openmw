@@ -20,6 +20,19 @@ namespace MWGui
         typesetter.sectionBreak();
     }
 
+    void writeDialoguePlayerReply(BookTypesetter& typesetter, std::string_view text, const TextColours& colours)
+    {
+        const auto& settings = Settings::gui();
+        if (!settings.mDialogueKeepSelectedReplies || text.empty())
+            return;
+
+        const MyGUI::Colour colour = settings.mDialogueColouring
+            ? settings.mColorDialoguePlayerReply.get() : colours.normal;
+        typesetter.sectionBreak(9);
+        auto* style = typesetter.createStyle({}, colour, false);
+        typesetter.write(style, text);
+    }
+
     DialoguePalette getDialoguePalette(const TextColours& colours, bool message)
     {
         const auto& settings = Settings::gui();

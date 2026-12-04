@@ -88,8 +88,9 @@ GUI Settings
    :default: true
    :location: :bdg-success:`In Game > Options > Dialogue colours`
 
-   Uses separate colours for selected topic headings, inventory notices, stat changes, narration and
-   journal-update notices in dialogue. It also enables the optional journal
+   Uses separate colours for selected topic headings, retained player replies,
+   inventory notices, stat changes, narration and journal-update notices in
+   dialogue. It also enables the optional journal
    narration colour. Disable this setting to restore the previous text colours.
    Topic links and response choices keep their existing colours and behaviour.
    The settings tab is provided by the engine even when a UI mod replaces the
@@ -136,6 +137,21 @@ GUI Settings
    the journal's paper background. Other journal text keeps its current colour.
 
 .. omw-setting::
+   :title: dialogue keep selected replies
+   :type: boolean
+   :range: true, false
+   :default: true
+   :location: :bdg-success:`In Game > Options > Custom > Dialogue colours`
+
+   Retains the text of a selected player reply in the current conversation
+   history, before the NPC's response. Clicking a choice, using its keyboard
+   shortcut or selecting it with a controller retains the same text. This setting is independent of
+   ``dialogue colouring``. Turning it off hides replies already retained and
+   stops retaining new selections. Turning it on again restores earlier
+   retained replies; choices made while it was off are not added afterwards.
+   It does not change the dialogue choice, its result script, or journal entries.
+
+.. omw-setting::
    :title: color dialogue normal
    :type: color
    :range: [0, 1]
@@ -160,6 +176,19 @@ GUI Settings
    too. The default is soft cyan. It is independent of normal speech and
    clickable topic links. Turning off ``dialogue colouring`` restores the
    theme's original heading colour.
+
+.. omw-setting::
+   :title: color dialogue player reply
+   :type: color
+   :range: [0, 1]
+   :default: 0.55 0.85 0.85 1
+   :location: :bdg-success:`In Game > Options > Custom > Dialogue colours`
+
+   Colour for player reply text retained by ``dialogue keep selected replies``.
+   Select **Your selected replies** in the existing text-type dropdown to edit
+   its red, green and blue channels. It defaults to soft cyan and is independent
+   of the topic-heading colour. Turning off ``dialogue colouring`` uses the
+   theme's ordinary dialogue colour while continuing to retain selected replies.
 
 .. omw-setting::
    :title: color dialogue inventory

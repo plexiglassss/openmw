@@ -221,6 +221,11 @@ jobs:
           if ($LASTEXITCODE) { throw 'Notification geometry test compilation failed' }
           ./message-position-tests.exe | Tee-Object message-position-tests.txt
           if ($LASTEXITCODE) { throw 'Notification geometry regressions failed' }
+      - name: Test selected dialogue responses and response keys before compiling the engine
+        shell: pwsh
+        run: |
+          python custom/ui-features/test-dialogue-keys.py --compiler cl --output dialogue-response-history-tests.json
+          if ($LASTEXITCODE) { throw 'Selected dialogue response history or response-key regression failed' }
       - name: Validate native map classification and resource budget
         shell: pwsh
         run: |
@@ -933,6 +938,7 @@ jobs:
           Copy-Item lookup-*.xml install/
           Copy-Item shrine-tooltips-source-manifest.json install/
           Copy-Item dialogue-colours-source-manifest.json,components-tests.xml,openmw-tests.xml install/
+          Copy-Item dialogue-response-history-tests.json install/
           Copy-Item custom/gpu-skinning/README.md install/GPU-SKINNING.md
           Copy-Item custom/cell-streaming/README.md install/CELL-STREAMING.md
           Copy-Item custom/cell-streaming/NAVIGATION-PREPARATION.md install/NAVIGATION-PREPARATION.md
@@ -1078,6 +1084,7 @@ jobs:
             gameplay-responsiveness-source-manifest.json
             shrine-tooltips-source-manifest.json
             dialogue-colours-source-manifest.json
+            dialogue-response-history-tests.json
             components-tests.xml
             terrain-native-verification.json
             town-activation-native-verification.json

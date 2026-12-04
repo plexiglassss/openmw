@@ -79,18 +79,20 @@ namespace
     const std::string_view checkButtonType = "CheckButton";
     const std::string_view sliderType = "Slider";
 
-    constexpr std::array<std::string_view, 4> dialogueColourToggleSettings{
-        "dialogue colouring", "dialogue use system colour", "dialogue classify narration", "journal colour narration"
+    constexpr std::array<std::string_view, 5> dialogueColourToggleSettings{
+        "dialogue colouring", "dialogue use system colour", "dialogue classify narration", "journal colour narration",
+        "dialogue keep selected replies"
     };
-    constexpr std::array<std::string_view, 9> dialogueColourSettings{ "color dialogue normal",
+    constexpr std::array<std::string_view, 10> dialogueColourSettings{ "color dialogue normal",
         "color dialogue inventory", "color dialogue stat", "color dialogue stat negative", "color dialogue narration",
         "color dialogue journal", "color journal narration", "color dialogue topic",
-        "color dialogue inventory removal" };
-    constexpr std::array<std::string_view, 9> dialogueColourSamples{ "#{OMWEngine:DialogueColourSampleNormal}",
+        "color dialogue inventory removal", "color dialogue player reply" };
+    constexpr std::array<std::string_view, 10> dialogueColourSamples{ "#{OMWEngine:DialogueColourSampleNormal}",
         "#{OMWEngine:DialogueColourSampleInventory}", "#{OMWEngine:DialogueColourSampleStat}",
         "#{OMWEngine:DialogueColourSampleStatNegative}", "#{OMWEngine:DialogueColourSampleNarration}",
         "#{OMWEngine:DialogueColourSampleJournal}", "#{OMWEngine:DialogueColourSampleJournalNarration}",
-        "#{OMWEngine:DialogueColourSampleTopic}", "#{OMWEngine:DialogueColourSampleRemoval}" };
+        "#{OMWEngine:DialogueColourSampleTopic}", "#{OMWEngine:DialogueColourSampleRemoval}",
+        "#{OMWEngine:DialogueColourSamplePlayerReply}" };
 
     std::array<Settings::SettingValue<bool>*, 8> tooltipToggleSettings()
     {

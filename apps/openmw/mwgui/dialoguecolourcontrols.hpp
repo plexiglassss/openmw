@@ -25,8 +25,8 @@ namespace MWGui
     {
         MyGUI::ScrollView* mView = nullptr;
         MyGUI::Widget* mContent = nullptr;
-        std::array<MyGUI::Button*, 4> mToggles{};
-        std::array<MyGUI::EditBox*, 4> mToggleLabels{};
+        std::array<MyGUI::Button*, 5> mToggles{};
+        std::array<MyGUI::EditBox*, 5> mToggleLabels{};
         MyGUI::TextBox* mRoleLabel = nullptr;
         MyGUI::ComboBox* mRole = nullptr;
         std::array<MyGUI::TextBox*, 3> mChannelLabels{};

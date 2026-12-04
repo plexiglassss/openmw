@@ -35,6 +35,10 @@ namespace MWGui
     // than inferred prose. Keep their colour independent of NPC speech and links.
     void writeDialogueTopic(BookTypesetter& typesetter, std::string_view topic, const TextColours& colours);
 
+    // An accepted answer is plain history text, never a re-usable choice or
+    // inferred topic link. Read the current settings on every history rebuild.
+    void writeDialoguePlayerReply(BookTypesetter& typesetter, std::string_view text, const TextColours& colours);
+
     // Text is the already expanded display text. Both kinds of span refer to its
     // UTF-8 byte offsets. Links are ordered, non-overlapping, and always take
     // precedence over semantic colours; no text, topic IDs or whitespace changes.
