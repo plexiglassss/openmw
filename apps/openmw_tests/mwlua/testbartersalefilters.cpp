@@ -210,6 +210,28 @@ TEST(MWLuaBarterSaleFilters, LuaParserCopiesValidRulesAndDeduplicatesRecordIds)
     EXPECT_FALSE(filter.rejects("restricted_item", npc("other", "other", "allowed_faction")));
 }
 
+TEST(MWLuaBarterSaleFilters, UnknownOptionalModIdsStayLiteralAndNeverBecomeEmptyExemptions)
+{
+    sol::state lua;
+    auto rule = luaRule(lua);
+    rule["exemptMerchantRecordIds"] = lua.create_table_with(1, "optional_mod_merchant_not_loaded");
+    rule["exemptNpcRaceIds"] = lua.create_table_with(1, "optional_mod_race_not_loaded");
+    rule["exemptNpcFactionIds"] = lua.create_table_with(1, "optional_mod_faction_not_loaded");
+    const auto filter = readBarterSaleFilter(rule);
+    EXPECT_TRUE(filter.mItemRecordIds.contains("restricted_item"));
+    EXPECT_TRUE(filter.mExemptMerchantRecordIds.contains("optional_mod_merchant_not_loaded"));
+    EXPECT_TRUE(filter.mExemptNpcRaceIds.contains("optional_mod_race_not_loaded"));
+    EXPECT_TRUE(filter.mExemptNpcFactionIds.contains("optional_mod_faction_not_loaded"));
+    EXPECT_FALSE(filter.mExemptMerchantRecordIds.contains(""));
+    EXPECT_FALSE(filter.mExemptNpcRaceIds.contains(""));
+    EXPECT_FALSE(filter.mExemptNpcFactionIds.contains(""));
+    EXPECT_TRUE(filter.rejects("restricted_item", npc("unrelated_merchant", "ordinary_race", "")));
+    EXPECT_TRUE(filter.rejects("restricted_item", npc("unrelated_merchant", "", "")));
+    EXPECT_FALSE(filter.rejects("restricted_item", npc("optional_mod_merchant_not_loaded")));
+    EXPECT_FALSE(filter.rejects("restricted_item", npc("other", "optional_mod_race_not_loaded")));
+    EXPECT_FALSE(filter.rejects("restricted_item", npc("other", "other", "optional_mod_faction_not_loaded")));
+}
+
 TEST(MWLuaBarterSaleFilters, LuaParserRejectsMisspellingsAndWrongScalarTypes)
 {
     sol::state lua;

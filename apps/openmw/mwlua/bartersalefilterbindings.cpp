@@ -9,8 +9,6 @@
 
 #include <sol/sol.hpp>
 
-#include <components/esm/refid.hpp>
-
 namespace MWLua
 {
     namespace
@@ -54,7 +52,9 @@ namespace MWLua
         {
             BarterRecordIds result;
             for (const std::string& id : barterStringArray(rule, field))
-                result.insert(ESM::RefId::deserializeText(id).serializeText());
+                // Lua record IDs already use the engine's text representation. Keep unknown IDs
+                // intact for optional mods: deserializeText maps uninterned string IDs to empty.
+                result.insert(id);
             return result;
         }
 

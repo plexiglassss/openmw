@@ -528,7 +528,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f03b7a44f17f881ab9f74da406a8f163bf33d772"
+        "blob": "3bf0a824f286ea343e0b9c77c9b12cfd63b80033"
       },
       "status": "adapted_for_rc1"
     },
@@ -704,7 +704,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "8981e6a1be2d2d0c3d2f20467feb0ee9ebfc1e56"
+        "blob": "19ff460281f302730af038fce3713ad7c3c40088"
       },
       "status": "adapted_for_rc1"
     },
@@ -902,9 +902,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "9c486c47b449a877c9ec48cc9f0c055c45fca3c4"
+        "blob": "42e97b0f940c8f91ec7e48343deeac5309a4e0d5"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwgui/traveltooltip.cpp": {
       "cumulative": {
@@ -1199,7 +1199,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f404b115560f577eb8f1cfa64356010159d672d7"
+        "blob": "1ceae8949deffaab7c32d8bfecf092dcb6b8ee9c"
       },
       "status": "adapted_for_rc1"
     },
@@ -1210,7 +1210,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "7d37a1e13e568001f45eb4b756290f17df206da8"
+        "blob": "c522d3cfd369dd66b44798f91fea5bb44b751526"
       },
       "status": "adapted_for_rc1"
     },
@@ -1375,7 +1375,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4a0da0acaaa2ead362b36433564d3caea2f95f7a"
+        "blob": "a182c47fbea44366ab9f8fb29e7f7e7076bdd7b0"
       },
       "status": "adapted_for_rc1"
     },
@@ -2002,7 +2002,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a693885bdd6c90551ec42e26176c70bd49819d76"
+        "blob": "ad8189cfb78c30bb67cdad050b821dfdaeea1f49"
       },
       "status": "adapted_for_rc1"
     },
@@ -5684,7 +5684,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "01dc597cf1707cd28fcc7ed1738277bf91b647d5"
+        "blob": "c9e5fd819469ea7db624baecc929cab5a8f8f8ee"
       },
       "status": "adapted_for_rc1"
     },
@@ -6425,9 +6425,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f03b7a44f17f881ab9f74da406a8f163bf33d772"
+        "blob": "3bf0a824f286ea343e0b9c77c9b12cfd63b80033"
       },
-      "purpose": "Add data-driven location selection, settings and scene lifecycle integration on the accepted cumulative source. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline."
+      "purpose": "Add data-driven location selection, settings and scene lifecycle integration on the accepted cumulative source. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. Generic native barter sale filters: Compile the generic copied native barter sale-filter registry and strict Lua rule parser alongside the existing engine sources."
     },
     "apps/openmw/engine.cpp": {
       "upstream": {
@@ -6483,6 +6483,17 @@
         "blob": "117a64394117e8c678212029352c40b718e7d785"
       },
       "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/openmw/mwbase/luamanager.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "81606c3fba7aa37e5a1b846e64b8552f95f33bda"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "023aef8e021526060cd85186f744e46ef41c94b0"
+      },
+      "purpose": "Generic native barter sale filters: Expose a synchronous native player-sale rejection query with a side-effect-free default; the query never invokes Lua callbacks."
     },
     "apps/openmw/mwbase/mechanicsmanager.hpp": {
       "upstream": {
@@ -6688,9 +6699,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "8981e6a1be2d2d0c3d2f20467feb0ee9ebfc1e56"
+        "blob": "19ff460281f302730af038fce3713ad7c3c40088"
       },
-      "purpose": "Prepare the save-loaded inventory list once and refresh the player appearance after magic effects, with scoped load timing. Skip a hidden armor caption and update it on first visibility using the actual player combat interface. Retained or adapted to the official RC1 source/API."
+      "purpose": "Prepare the save-loaded inventory list once and refresh the player appearance after magic effects, with scoped load timing. Skip a hidden armor caption and update it on first visibility using the actual player combat interface. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Check player sale restrictions on selection and after quantity entry before unequipping or borrowing items; preserve ordinary purchases, merchant service checks and offer withdrawals."
     },
     "apps/openmw/mwgui/inventorywindow.hpp": {
       "upstream": {
@@ -7042,6 +7053,17 @@
       },
       "purpose": "Native tooltip integration: apps/openmw/mwgui/tooltipvisibility.hpp Keep native GUI tooltips visible when a cinematic dialogue mod hides the gameplay HUD; retain hidden-world and loading suppression. Retained or adapted to the official RC1 source/API."
     },
+    "apps/openmw/mwgui/tradewindow.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "93d5abb29fa9200cd5dc87b6d7f9b4b445558432"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "d060029b32c750caa04b94ff4cae5341e9023937"
+      },
+      "purpose": "Generic native barter sale filters: Reject a prohibited player sale before offer gold, stolen-item, haggling, disposition or transfer effects; retain the entire editable offer and leave merchant sales unrestricted by this API."
+    },
     "apps/openmw/mwgui/tradewindow.hpp": {
       "upstream": {
         "mode": "100644",
@@ -7049,9 +7071,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "9c486c47b449a877c9ec48cc9f0c055c45fca3c4"
+        "blob": "42e97b0f940c8f91ec7e48343deeac5309a4e0d5"
       },
-      "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
+      "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Declare the native player-sale check shared by inventory selection, quantity confirmation and final offer validation."
     },
     "apps/openmw/mwgui/traveltooltip.cpp": {
       "upstream": null,
@@ -7263,6 +7285,38 @@
       },
       "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
     },
+    "apps/openmw/mwlua/bartersalefilterbindings.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "08732559a07e20ea8863cd6e9fe8b9b0df3a8377"
+      },
+      "purpose": "Generic native barter sale filters: Validate complete generic rule tables before publication, reject malformed fields and dense-array violations, and preserve unknown optional-mod record IDs literally so they cannot collapse into empty race or faction exemptions."
+    },
+    "apps/openmw/mwlua/bartersalefilterbindings.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "8ea45a927aba692f96201f1518819eaf1f0fc548"
+      },
+      "purpose": "Generic native barter sale filters: Declare the strict native barter registration-ID and copied-rule parser used by player Lua UI bindings."
+    },
+    "apps/openmw/mwlua/bartersalefilters.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "11c9e953ac11728d879b3ef1fd27e9d26d58a8a8"
+      },
+      "purpose": "Generic native barter sale filters: Implement mutex-protected copied sale rules with case-insensitive exact IDs, explicit-block precedence, independent mod vetoes, atomic replacement and deterministic refusal messages."
+    },
+    "apps/openmw/mwlua/bartersalefilters.hpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "895e4dd52d4d06723476c0df96f4d558ac74bce2"
+      },
+      "purpose": "Generic native barter sale filters: Define generic immutable sale-rule data and a thread-safe registry without Lua callbacks, game-object pointers or mod-specific identities."
+    },
     "apps/openmw/mwlua/cellbindings.cpp": {
       "upstream": {
         "mode": "100644",
@@ -7366,9 +7420,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "f404b115560f577eb8f1cfa64356010159d672d7"
+        "blob": "1ceae8949deffaab7c32d8bfecf092dcb6b8ee9c"
       },
-      "purpose": "Prioritize required exterior work with bounded cancellation and graphics compilation; share immutable position inputs only across safe Lua read phases with action/revision invalidation. Preserve all cumulative features and verify the public query and scheduler paths. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Retained or adapted to the official RC1 source/API."
+      "purpose": "Prioritize required exterior work with bounded cancellation and graphics compilation; share immutable position inputs only across safe Lua read phases with action/revision invalidation. Preserve all cumulative features and verify the public query and scheduler paths. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Resolve native merchant record identity, race and primary faction for sale checks, and clear runtime rule registrations during game teardown and script reload before surviving scripts republish them."
     },
     "apps/openmw/mwlua/luamanagerimp.hpp": {
       "upstream": {
@@ -7377,9 +7431,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "7d37a1e13e568001f45eb4b756290f17df206da8"
+        "blob": "c522d3cfd369dd66b44798f91fea5bb44b751526"
       },
-      "purpose": "Recover and verify the native engine worker, deterministic bulk queries and bounded resource preparation. Own the spell read counters alongside the serialized Lua runtime. Keep ordered ray groups inside delayed-action FIFO boundaries, reset jobs at session changes and record per-frame usage. Share immutable actor attachment rules, preserve saved scripts and per-reference overrides and detail the arrival work. Retained or adapted to the official RC1 source/API."
+      "purpose": "Recover and verify the native engine worker, deterministic bulk queries and bounded resource preparation. Own the spell read counters alongside the serialized Lua runtime. Keep ordered ray groups inside delayed-action FIFO boundaries, reset jobs at session changes and record per-frame usage. Share immutable actor attachment rules, preserve saved scripts and per-reference overrides and detail the arrival work. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Own the native runtime sale-filter registry and expose copied-rule publication, removal and read-only rejection queries."
     },
     "apps/openmw/mwlua/magicbindings.cpp": {
       "upstream": {
@@ -7552,9 +7606,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "4a0da0acaaa2ead362b36433564d3caea2f95f7a"
+        "blob": "a182c47fbea44366ab9f8fb29e7f7e7076bdd7b0"
       },
-      "purpose": "Generic explicit empty world-tooltip override suppression, with legacy fallback and capability detection. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
+      "purpose": "Generic explicit empty world-tooltip override suppression, with legacy fallback and capability detection. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Publish versioned player-script set/remove sale-filter functions that validate and copy rule data immediately without running Lua inside native barter transactions."
     },
     "apps/openmw/mwlua/vfsbindings.cpp": {
       "upstream": {
@@ -8333,9 +8387,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a693885bdd6c90551ec42e26176c70bd49819d76"
+        "blob": "ad8189cfb78c30bb67cdad050b821dfdaeea1f49"
       },
-      "purpose": "Preserve verified HBFS god-mode repair 809fc3b3 alongside transition readiness; retain both regression suites, and require the five magic-effect tests in cumulative Windows validation. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Preserve verified HBFS god-mode repair 809fc3b3 alongside transition readiness; retain both regression suites, and require the five magic-effect tests in cumulative Windows validation. Generic spatial actor and immutable distance-query optimization; preserve exact results, mutation ordering, independent fallback switches and executed regression/package evidence. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Reviewed 17 November controls/save/barter follow-up. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Add native Smart Map behavior, settings, documented controls or required regression coverage as applicable; preserve existing cumulative features. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Clarify items-added colour, split stat gains/zero from losses, and repair Custom settings wheel input; preserve cumulative RC1 features. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. Generic native barter sale filters: Add the native barter filter GTest source while retaining every existing cumulative native test source and gate."
     },
     "apps/openmw_tests/controls-test-main.cpp": {
       "upstream": null,
@@ -8432,6 +8486,14 @@
         "blob": "392072600bba109292abb320f92cb592f19b2603"
       },
       "purpose": "Native tooltip integration: apps/openmw_tests/mwgui/testtraveltooltipdata.cpp; native configurable travel/key/cleared-cell behavior, integration tests, build wiring or user documentation; preserve cumulative baseline behavior. Retained or adapted to the official RC1 source/API."
+    },
+    "apps/openmw_tests/mwlua/testbartersalefilters.cpp": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "09c420c5bf87fb3cba9ab2f7410e1d7a82b30774"
+      },
+      "purpose": "Generic native barter sale filters: Exercise the production matcher, registry and Sol2 parser in 17 GTests covering exact exemptions, explicit blocks, copied data, independent vetoes, lifecycle operations, concurrency, malformed replacements and absent-mod IDs without empty exemptions."
     },
     "apps/openmw_tests/mwlua/testmagicbindings.cpp": {
       "upstream": null,
@@ -14081,9 +14143,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "01dc597cf1707cd28fcc7ed1738277bf91b647d5"
+        "blob": "c9e5fd819469ea7db624baecc929cab5a8f8f8ee"
       },
-      "purpose": "Generic explicit empty world-tooltip override suppression, with legacy fallback and capability detection. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API."
+      "purpose": "Generic explicit empty world-tooltip override suppression, with legacy fallback and capability detection. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API. Generic native barter sale filters: Document generic native player-sale filter capability, exact rule semantics, data copying, registration lifetime, preserved purchases and offer withdrawals, and the separate obligation of Lua replacement barter windows."
     },
     "files/lua_api/openmw/vfs.lua": {
       "upstream": {
