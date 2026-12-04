@@ -28,6 +28,7 @@
 #include <cmath>
 #include <numbers>
 
+#include "bartersalefilterbindings.hpp"
 #include "context.hpp"
 #include "luamanagerimp.hpp"
 
@@ -173,6 +174,18 @@ namespace MWLua
         };
         if (!menu)
         {
+            api["BARTER_SALE_FILTER_VERSION"] = 1;
+            api["setBarterSaleFilter"] = [luaManager = context.mLuaManager](
+                                             const sol::object& id, const sol::table& rule) {
+                std::string name = readBarterSaleFilterId(id);
+                // Parse and validate the complete table before replacing the old rule. Publishing
+                // copied rule data is immediate and does not run Lua from the native GUI thread.
+                BarterSaleFilter filter = readBarterSaleFilter(rule);
+                luaManager->setBarterSaleFilter(std::move(name), std::move(filter));
+            };
+            api["removeBarterSaleFilter"] = [luaManager = context.mLuaManager](const sol::object& id) {
+                luaManager->removeBarterSaleFilter(readBarterSaleFilterId(id));
+            };
             api["getInteractiveMessageBox"] = [windowManager](
                 sol::this_state state, sol::optional<double> previousId) -> sol::object {
                 std::optional<MWGui::MessageBoxId> lastId;

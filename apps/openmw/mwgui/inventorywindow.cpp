@@ -327,6 +327,10 @@ namespace MWGui
                 MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog4}");
                 return;
             }
+            // Returning a merchant's item only removes it from the offer; it is never a player sale.
+            if (item.mType != ItemStack::Type_Barter
+                && !MWBase::Environment::get().getWindowManager()->getTradeWindow()->checkPlayerSale(object))
+                return;
         }
 
         // If we unequip weapon during attack, it can lead to unexpected behaviour
@@ -437,6 +441,13 @@ namespace MWGui
 
     void InventoryWindow::sellItem(MyGUI::Widget* /*sender*/, std::size_t count)
     {
+        // The rule may have changed while the quantity dialog was open. Recheck before unequipping
+        // anything or borrowing either side of the transaction.
+        const ItemStack& selected = mTradeModel->getItem(mSelectedItem);
+        if (selected.mType != ItemStack::Type_Barter
+            && !MWBase::Environment::get().getWindowManager()->getTradeWindow()->checkPlayerSale(selected.mBase))
+            return;
+
         ensureSelectedItemUnequipped(static_cast<int>(count));
         const ItemStack& item = mTradeModel->getItem(mSelectedItem);
         const ESM::RefId& sound = item.mBase.getClass().getUpSoundId(item.mBase);

@@ -24,6 +24,8 @@
 #include <components/esm3/effectlist.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/loadcrea.hpp>
+#include <components/esm3/loadnpc.hpp>
 
 #include <components/misc/framestats.hpp>
 #include <components/settings/values.hpp>
@@ -41,6 +43,7 @@
 #include "../mwrender/postprocessor.hpp"
 
 #include "../mwworld/datetimemanager.hpp"
+#include "../mwworld/class.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/ptr.hpp"
@@ -486,6 +489,7 @@ namespace MWLua
         mGlobalStorage.setActive(false);
         mPlayerStorage.clearTemporaryAndRemoveCallbacks();
         mInputActions.clear();
+        mBarterSaleFilters.clear();
         mInputTriggers.clear();
         mQueuedAutoStartedScripts.clear();
         clearObjectCaches(mLua.unsafeState());
@@ -544,6 +548,27 @@ namespace MWLua
     {
         clear();
         mMenuScripts.stateChanged();
+    }
+
+    std::optional<std::string> LuaManager::getBarterSaleRejection(
+        const MWWorld::Ptr& merchant, const MWWorld::Ptr& item) const
+    {
+        if (mBarterSaleFilters.empty() || merchant.isEmpty() || item.isEmpty())
+            return std::nullopt;
+
+        const bool isNpc = merchant.getType() == ESM::NPC::sRecordId;
+        if (!isNpc && merchant.getType() != ESM::Creature::sRecordId)
+            return std::nullopt;
+
+        BarterMerchant info{ isNpc ? BarterMerchant::Type::Npc : BarterMerchant::Type::Creature,
+            merchant.getCellRef().getRefId().serializeText(), {}, {} };
+        if (isNpc)
+        {
+            const ESM::NPC& record = *merchant.get<ESM::NPC>()->mBase;
+            info.mNpcRaceId = record.mRace.serializeText();
+            info.mNpcFactionId = record.mFaction.serializeText();
+        }
+        return mBarterSaleFilters.rejection(item.getCellRef().getRefId().serializeText(), info);
     }
 
     void LuaManager::uiModeChanged(const MWWorld::Ptr& arg)
@@ -1021,6 +1046,10 @@ namespace MWLua
         mMenuScripts.removeAllScripts();
 
         mPlayerStorage.clearTemporaryAndRemoveCallbacks();
+
+        // Rules are runtime registrations, not save data. Removed scripts must leave no stale vetoes;
+        // surviving player scripts republish their rules during initialization/onLoad below.
+        mBarterSaleFilters.clear();
 
         mMenuScripts.addAutoStartedScripts();
 
