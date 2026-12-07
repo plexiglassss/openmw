@@ -12,9 +12,26 @@ requirements = {
                              'StreamingLookAhead': 4, 'CompileReadiness': 3,
                              'SceneryCoverage': 6, 'NextGridPreparation': 2,
                              'CompileReadinessCache': 5, 'ShaderManagerTest': 12,
-                             'CostAwarePreload': 5},
+                             'CostAwarePreload': 5, 'PreloadAdmissionTest': 5},
     'cell-packages-legacy.xml': {'CellPackagesTest': 4},
-    'openmw-tests.xml': {'PreloadDependenciesTest': 13},
+    'openmw-tests.xml': {'PreloadDependenciesTest': 19},
+}
+new_regressions = {
+    'components-tests.xml': {('PreloadAdmissionTest', name) for name in (
+        'RepeatedDoorRefreshCannotExcludeTheNextBorder',
+        'KeepsNearerSamePriorityAndProtectsRequiredArrivals',
+        'LowerPriorityHitsCannotRenewAnArrivalLease',
+        'ExpiresOldRoutePriorityAndPreservesCostRetention',
+        'InvalidOrReversedTimeCannotForceEviction',
+    )},
+    'openmw-tests.xml': {('PreloadDependenciesTest', name) for name in (
+        'BodyPartPredictionMatchesRuntimeGenderFallback',
+        'ShieldPredictionUsesWornPartThenGroundModel',
+        'ShieldPredictionRejectsNonArmorNamedPart',
+        'InitialSheathingUsesIndependentSettingsAndNestedGear',
+        'EquippedGearSnapshotUsesSameDependencySelection',
+        'SheathingPredictionRetainsCandidateBudget',
+    )},
 }
 files = {}
 for name, expected in requirements.items():
@@ -22,6 +39,7 @@ for name, expected in requirements.items():
     tree = ET.parse(path)
     counts = {suite: 0 for suite in expected}
     actual_scene_manager = False
+    executed_new = set()
     for case in tree.iter('testcase'):
         suite = case.get('classname')
         scene_manager = (suite == 'ResourceResourceSystem'
@@ -32,11 +50,17 @@ for name, expected in requirements.items():
             if suite in counts:
                 counts[suite] += 1
             actual_scene_manager |= scene_manager
+            identity = (suite, case.get('name'))
+            if identity in new_regressions.get(name, set()):
+                assert identity not in executed_new, ('Duplicate regression identity', identity)
+                executed_new.add(identity)
     assert counts == expected, (name, counts, expected)
+    assert executed_new == new_regressions.get(name, set()), (name, 'Missing exterior hitch regression', executed_new)
     if name == 'components-tests.xml':
         assert actual_scene_manager, 'Missing executed SceneManager integration regression'
     files[name] = {'sha256': hashlib.sha256(path.read_bytes()).hexdigest(),
-                   'tests': counts, 'scene_manager_integration': actual_scene_manager}
+                   'tests': counts, 'scene_manager_integration': actual_scene_manager,
+                   'exterior_hitch_regressions': sorted('::'.join(case) for case in executed_new)}
 output = {'result': 'PASS', 'files': files, 'in_game_measured': False}
 (root / 'cell-streaming-tests.json').write_text(json.dumps(output, indent=2) + '\n')
 print('PASS: cell preparation, ownership, cancellation, clone budget and Lua isolation/parity tests executed.')
