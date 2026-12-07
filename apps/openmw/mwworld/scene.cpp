@@ -505,6 +505,7 @@ namespace MWWorld
         mActiveCells.insert(&cell);
 
         Log(Debug::Info) << "Loading cell " << cell.getCell()->getDescription();
+        mPreloader->reportCellStatus(cell);
 
         const int cellX = cell.getCell()->getGridX();
         const int cellY = cell.getCell()->getGridY();
@@ -796,7 +797,7 @@ namespace MWWorld
             {
                 CellStore& cell = mWorld.getWorldModel().getExterior(
                     ESM::ExteriorCellLocation(x, y, playerCellIndex.mWorldspace));
-                mPreloader->preload(cell, mRendering.getReferenceTime());
+                mPreloader->preload(cell, mRendering.getReferenceTime(), SceneUtil::PreloadPriority::Required);
             }
             // Front promotions are performed farthest first. Activation order is unchanged.
             for (auto it = cellsPositionsToLoad.rbegin(); it != cellsPositionsToLoad.rend(); ++it)
@@ -1385,10 +1386,10 @@ namespace MWWorld
 
         if (mPreloadEnabled)
         {
-            if (mPreloadDoors)
-                preloadTeleportDoorDestinations(playerPos, predictedPos);
             if (mPreloadExteriorGrid)
                 preloadExteriorGrid(playerPos, predictedPos);
+            if (mPreloadDoors)
+                preloadTeleportDoorDestinations(playerPos, predictedPos);
             if (mPreloadFastTravel)
                 preloadFastTravelDestinations(playerPos, exteriorPositions);
         }
@@ -1545,7 +1546,8 @@ namespace MWWorld
         std::stable_sort(
             candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         for (const auto& candidate : candidates)
-            preloadCell(mWorld.getWorldModel().getExterior(candidate.second));
+            mPreloader->preload(mWorld.getWorldModel().getExterior(candidate.second), mRendering.getReferenceTime(),
+                SceneUtil::PreloadPriority::ExteriorBorder);
         // Promote in reverse order because WorkQueue promotions insert at the front.
         // Repeated predictions refresh retention for the cells still on the likely route.
         for (auto it = candidates.rbegin(); it != candidates.rend(); ++it)

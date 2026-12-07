@@ -39,6 +39,7 @@ def main():
     ]
     production = '\n'.join(signature + '\n' + body(source, signature) for signature in signatures)
     preamble = r'''
+#include <components/diagnostics/loading.hpp>
 #include <algorithm>
 #include <cstddef>
 #include <iostream>
@@ -77,13 +78,18 @@ struct Viewer {
     osg::FrameStamp stamp;
     osgUtil::IncrementalCompileOperation compile;
     int events = 0, updates = 0, graphics = 0, advances = 0;
+    bool failRendering = false;
     std::vector<int> presentedTracks;
     osg::Stats* getViewerStats() { return &stats; }
     osg::FrameStamp* getFrameStamp() { return &stamp; }
     osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation() { return &compile; }
     void eventTraversal() { ++events; }
     void updateTraversal() { ++updates; }
-    void renderingTraversals() { ++graphics; presentedTracks.push_back(bar->track); }
+    void renderingTraversals() {
+        ++graphics;
+        if (failRendering) throw std::runtime_error("expected rendering fixture failure");
+        presentedTracks.push_back(bar->track);
+    }
     void advance(double) { ++advances; ++stamp.number; }
 };
 struct Resources { int reports = 0; void reportStats(unsigned, osg::Stats*) { ++reports; } };
@@ -188,7 +194,52 @@ int main() {
     small.mTimer.now = 200;
     small.increaseProgress();
     require(small.viewer.graphics == 2 && small.bar.trackWrites == 2, "visible progress did not catch up");
+    using namespace Diagnostics::Loading;
+    const auto stage = [](Stage value) { return static_cast<size_t>(value); };
+    LoadingScreen captured;
+    Metrics metrics;
+    {
+        Session capture(metrics);
+        captured.setProgressRange(1000);
+        for (int i = 0; i < 10; ++i) captured.increaseProgress();
+        require(metrics.calls[stage(Stage::LoadingDraw)] == 0, "unadmitted draw was measured");
+        captured.refresh(true);
+        captured.refresh();
+        require(metrics.calls[stage(Stage::LoadingDraw)] == 1, "cadence-suppressed draw was measured");
+        captured.refresh(true);
+        for (auto value : {Stage::LoadingDraw, Stage::LoadingInput, Stage::LoadingEvent,
+                 Stage::LoadingUpdate, Stage::LoadingRender, Stage::LoadingAdvance}) {
+            require(metrics.calls[stage(value)] == 2 && metrics.depth[stage(value)] == 0,
+                "admitted draw omitted a diagnostic stage or leaked its depth");
+            require(metrics.maxElapsedMs[stage(value)] >= 0
+                    && metrics.maxElapsedMs[stage(value)] <= metrics.elapsedMs[stage(value)],
+                "diagnostic maximum is not a single draw duration");
+        }
+        captured.mNestedLoadingCount = 0;
+        captured.refresh(true);
+        require(metrics.calls[stage(Stage::LoadingDraw)] == 2, "inactive refresh measured a draw");
+    }
+    require(currentMetrics == nullptr, "loading draw capture leaked TLS");
+    captured.mNestedLoadingCount = 1;
+    captured.refresh(true);
+    require(metrics.calls[stage(Stage::LoadingDraw)] == 2, "uncaptured draw altered completed metrics");
+    LoadingScreen failing;
+    failing.viewer.failRendering = true;
+    Metrics failure;
+    bool propagated = false;
+    try {
+        Session capture(failure);
+        failing.refresh(true);
+    } catch (const std::runtime_error&) { propagated = true; }
+    require(propagated && currentMetrics == nullptr, "draw diagnostics swallowed failure or leaked TLS");
+    require(failure.calls[stage(Stage::LoadingDraw)] == 1
+            && failure.calls[stage(Stage::LoadingRender)] == 1
+            && failure.calls[stage(Stage::LoadingAdvance)] == 0,
+        "failed rendering reported an advance or lost measured stages");
+    for (auto depth : failure.depth) require(depth == 0, "failed draw leaked timing depth");
     std::cout << "PASS: 12000 object increments -> two admitted progress-widget writes; exact counters, forced/reset/decreasing/empty progress, zero-width/subpixel admission, nested refresh and unchanged graphics service/budget\n";
+    std::cout << "PASS: actual draw diagnostic scopes count only admitted frames, preserve uncaptured execution, "
+                 "measure every viewer stage and unwind rendering exceptions without changing control flow\n";
 }
 '''
     with tempfile.TemporaryDirectory(prefix='openmw-loading-progress-') as directory:
@@ -198,11 +249,11 @@ int main() {
         if shutil.which('cl'):
             binary = directory / 'test.exe'
             command = ['cl', '/nologo', '/std:c++20', '/EHsc', '/O2', '/W4', '/WX',
-                       '/wd4244', str(cpp), '/Fe:' + str(binary)]
+                       '/wd4244', '/I' + str(ROOT), str(cpp), '/Fe:' + str(binary)]
         else:
             binary = directory / 'test'
             command = ['g++', '-std=c++20', '-O2', '-Wall', '-Wextra', '-Werror',
-                       '-Wno-missing-field-initializers', str(cpp), '-o', str(binary)]
+                       '-Wno-missing-field-initializers', '-I', str(ROOT), str(cpp), '-o', str(binary)]
         subprocess.run(command, check=True, cwd=directory, timeout=120)
         result = subprocess.run([str(binary)], check=True, capture_output=True, text=True, timeout=30)
         print(result.stdout, end='')

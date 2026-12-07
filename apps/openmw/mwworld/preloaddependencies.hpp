@@ -67,6 +67,70 @@ namespace MWWorld
         std::size_t mMaxEntries = 8192;
     };
 
+    // Filled on the owner thread and copied before a preload worker runs. These
+    // are base mesh paths: the worker probes the optional _sh variant in the VFS.
+    struct EquipmentPreloadOptions
+    {
+        bool mWeaponSheathing = false;
+        bool mShieldSheathing = false;
+        std::vector<VFS::Path::NormalizedView> mSheathedModels;
+    };
+
+    inline const ESM::BodyPart* equipmentPreloadBodyPart(
+        const ESMStore& store, const ESM::PartReference& part, bool female)
+    {
+        const ESM::BodyPart* body = nullptr;
+        if (female && !part.mFemale.empty())
+            body = store.get<ESM::BodyPart>().search(part.mFemale);
+        if (!body && !part.mMale.empty())
+            body = store.get<ESM::BodyPart>().search(part.mMale);
+        return body;
+    }
+
+    inline VFS::Path::NormalizedView shieldPreloadModel(
+        const ESMStore& store, const ESM::Armor& armor, bool female)
+    {
+        // Match ActorAnimation::getShieldMesh, including its deliberate rejection
+        // of an invalid named shield part and its ground-model fallback.
+        for (const auto& part : armor.mParts.mParts)
+        {
+            if (part.mPart != ESM::PRT_Shield)
+                continue;
+            const auto& name = female && !part.mFemale.empty() ? part.mFemale : part.mMale;
+            if (name.empty())
+                continue;
+            const auto* body = store.get<ESM::BodyPart>().search(name);
+            if (!body || body->mData.mType != ESM::BodyPart::MT_Armor)
+                return {};
+            if (!body->mModel.empty())
+                return body->mModel.getNormalized();
+        }
+        return armor.mModel.getNormalized();
+    }
+
+    inline void appendSheathingPreloadModels(const ESMStore& store, ESM::RefId id, bool female,
+        EquipmentPreloadOptions* equipment, std::vector<VFS::Path::NormalizedView>& models)
+    {
+        if (!equipment)
+            return;
+        if (equipment->mWeaponSheathing)
+            if (const auto* weapon = store.get<ESM::Weapon>().search(id); weapon && !weapon->mModel.empty())
+                equipment->mSheathedModels.push_back(weapon->mModel.getNormalized());
+        if (equipment->mShieldSheathing)
+            if (const auto* armor = store.get<ESM::Armor>().search(id);
+                armor && armor->mData.mType == ESM::Armor::Shield)
+            {
+                const auto mesh = shieldPreloadModel(store, *armor, female);
+                if (!mesh.empty())
+                {
+                    // The ordinary mesh is still used when _sh is absent, or when
+                    // the _sh file only supplies an attachment transform.
+                    models.push_back(mesh);
+                    equipment->mSheathedModels.push_back(mesh);
+                }
+            }
+    }
+
     // Enumerate possible resources, never choose a spawn or consume randomness. A
     // bounded, breadth-first walk handles cycles and cross-kind nested lists. A
     // truncated prediction simply leaves the ordinary demand-loading path in place.
@@ -119,7 +183,8 @@ namespace MWWorld
     }
 
     inline void appendEquipmentPreloadModels(const ESMStore& store, const ESM::InventoryList& inventory, bool female,
-        const PreloadDependencyOptions& options, std::vector<VFS::Path::NormalizedView>& models)
+        const PreloadDependencyOptions& options, std::vector<VFS::Path::NormalizedView>& models,
+        EquipmentPreloadOptions* equipment = nullptr)
     {
         std::vector<ESM::RefId> roots;
         for (const auto& item : std::span(inventory.mList).first(std::min(inventory.mList.size(), options.mMaxRecords)))
@@ -131,17 +196,14 @@ namespace MWWorld
         const auto appendParts = [&](const auto& parts) {
             for (const auto& part : parts)
             {
-                const ESM::BodyPart* body = nullptr;
-                if (female && !part.mFemale.empty())
-                    body = store.get<ESM::BodyPart>().search(part.mFemale);
-                if (!body && !part.mMale.empty())
-                    body = store.get<ESM::BodyPart>().search(part.mMale);
+                const auto* body = equipmentPreloadBodyPart(store, part, female);
                 if (body && !body->mModel.empty())
                     models.push_back(body->mModel.getNormalized());
             }
         };
         for (const auto& id : collectPreloadCandidates(store, roots, options))
         {
+            appendSheathingPreloadModels(store, id, female, equipment, models);
             if (const auto* armor = store.get<ESM::Armor>().search(id))
                 appendParts(armor->mParts.mParts);
             else if (const auto* clothing = store.get<ESM::Clothing>().search(id))

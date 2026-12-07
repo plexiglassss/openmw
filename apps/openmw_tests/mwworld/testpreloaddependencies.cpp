@@ -179,6 +179,131 @@ namespace MWWorld
             EXPECT_EQ(equipment(inventory, false), std::vector<std::string>{ "light.nif" });
         }
 
+        TEST_F(PreloadDependenciesTest, BodyPartPredictionMatchesRuntimeGenderFallback)
+        {
+            auto male = record<ESM::BodyPart>("male");
+            male.mModel = "male.nif";
+            mStore.insertStatic(male);
+            auto female = record<ESM::BodyPart>("female");
+            female.mModel = "female.nif";
+            mStore.insertStatic(female);
+            ESM::PartReference part{ ESM::PRT_Cuirass, male.mId, female.mId };
+            EXPECT_EQ(equipmentPreloadBodyPart(mStore, part, false)->mId, male.mId);
+            EXPECT_EQ(equipmentPreloadBodyPart(mStore, part, true)->mId, female.mId);
+            part.mFemale = id("missing");
+            EXPECT_EQ(equipmentPreloadBodyPart(mStore, part, true)->mId, male.mId);
+            part.mMale = {};
+            part.mFemale = female.mId;
+            EXPECT_EQ(equipmentPreloadBodyPart(mStore, part, false), nullptr);
+            EXPECT_EQ(equipmentPreloadBodyPart(mStore, part, true)->mId, female.mId);
+        }
+
+        TEST_F(PreloadDependenciesTest, ShieldPredictionUsesWornPartThenGroundModel)
+        {
+            auto male = record<ESM::BodyPart>("shield_male");
+            male.mModel = "armor/shield.nif";
+            male.mData.mType = ESM::BodyPart::MT_Armor;
+            mStore.insertStatic(male);
+            auto female = male;
+            female.mId = id("shield_female");
+            female.mModel = "armor/shield_f.nif";
+            mStore.insertStatic(female);
+            auto shield = record<ESM::Armor>("shield");
+            shield.mData.mType = ESM::Armor::Shield;
+            shield.mModel = "armor/shield_ground.nif";
+            EXPECT_EQ(shieldPreloadModel(mStore, shield, false).value(), "armor/shield_ground.nif");
+            shield.mParts.mParts = { { ESM::PRT_Shield, male.mId, female.mId } };
+            EXPECT_EQ(shieldPreloadModel(mStore, shield, false).value(), "armor/shield.nif");
+            EXPECT_EQ(shieldPreloadModel(mStore, shield, true).value(), "armor/shield_f.nif");
+            shield.mParts.mParts[0].mFemale = id("missing");
+            // getShieldMesh rejects a named invalid female part; it does not use
+            // addPartGroup's male fallback for the separate holstered model.
+            EXPECT_TRUE(shieldPreloadModel(mStore, shield, true).empty());
+            shield.mParts.mParts[0].mFemale = {};
+            EXPECT_EQ(shieldPreloadModel(mStore, shield, true).value(), "armor/shield.nif");
+        }
+
+        TEST_F(PreloadDependenciesTest, ShieldPredictionRejectsNonArmorNamedPart)
+        {
+            auto body = record<ESM::BodyPart>("skin");
+            body.mModel = "skin.nif";
+            body.mData.mType = ESM::BodyPart::MT_Skin;
+            mStore.insertStatic(body);
+            auto shield = record<ESM::Armor>("shield");
+            shield.mModel = "ground.nif";
+            shield.mParts.mParts = { { ESM::PRT_Shield, body.mId, {} } };
+            EXPECT_TRUE(shieldPreloadModel(mStore, shield, false).empty());
+        }
+
+        TEST_F(PreloadDependenciesTest, InitialSheathingUsesIndependentSettingsAndNestedGear)
+        {
+            auto shield = record<ESM::Armor>("shield");
+            shield.mData.mType = ESM::Armor::Shield;
+            shield.mModel = "shield.nif";
+            mStore.insertStatic(shield);
+            list("gear", { { id("a"), 1 }, { shield.mId, 1 } });
+            ESM::InventoryList inventory;
+            inventory.mList = { { 1, id("gear") } };
+            EquipmentPreloadOptions paths;
+            std::vector<VFS::Path::NormalizedView> models;
+            appendEquipmentPreloadModels(mStore, inventory, false, mOptions, models, &paths);
+            EXPECT_TRUE(paths.mSheathedModels.empty());
+            paths.mWeaponSheathing = true;
+            appendEquipmentPreloadModels(mStore, inventory, false, mOptions, models, &paths);
+            ASSERT_EQ(paths.mSheathedModels.size(), 1);
+            EXPECT_EQ(paths.mSheathedModels[0].value(), "a.nif");
+            paths.mSheathedModels.clear();
+            paths.mWeaponSheathing = false;
+            paths.mShieldSheathing = true;
+            models.clear();
+            appendEquipmentPreloadModels(mStore, inventory, false, mOptions, models, &paths);
+            ASSERT_EQ(paths.mSheathedModels.size(), 1);
+            EXPECT_EQ(paths.mSheathedModels[0].value(), "shield.nif");
+            EXPECT_NE(std::find(models.begin(), models.end(), VFS::Path::NormalizedView("shield.nif")), models.end());
+            paths.mSheathedModels.clear();
+            paths.mWeaponSheathing = true;
+            appendEquipmentPreloadModels(mStore, inventory, false, mOptions, models, &paths);
+            EXPECT_EQ(paths.mSheathedModels.size(), 2);
+            EXPECT_EQ(inventory.mList[0].mItem, id("gear"));
+        }
+
+        TEST_F(PreloadDependenciesTest, EquippedGearSnapshotUsesSameDependencySelection)
+        {
+            auto body = record<ESM::BodyPart>("shield_part");
+            body.mModel = "shield_part.nif";
+            body.mData.mType = ESM::BodyPart::MT_Armor;
+            mStore.insertStatic(body);
+            auto shield = record<ESM::Armor>("shield");
+            shield.mData.mType = ESM::Armor::Shield;
+            shield.mModel = "unused_ground.nif";
+            shield.mParts.mParts = { { ESM::PRT_Shield, body.mId, {} } };
+            mStore.insertStatic(shield);
+            EquipmentPreloadOptions paths{ true, true, {} };
+            std::vector<VFS::Path::NormalizedView> models;
+            appendSheathingPreloadModels(mStore, id("a"), false, &paths, models);
+            appendSheathingPreloadModels(mStore, shield.mId, false, &paths, models);
+            appendSheathingPreloadModels(mStore, id("missing"), false, &paths, models);
+            ASSERT_EQ(paths.mSheathedModels.size(), 2);
+            EXPECT_EQ(paths.mSheathedModels[0].value(), "a.nif");
+            EXPECT_EQ(paths.mSheathedModels[1].value(), "shield_part.nif");
+            ASSERT_EQ(models.size(), 1);
+            EXPECT_EQ(models[0].value(), "shield_part.nif");
+        }
+
+        TEST_F(PreloadDependenciesTest, SheathingPredictionRetainsCandidateBudget)
+        {
+            list("gear", { { id("a"), 1 }, { id("b"), 1 }, { id("c"), 1 } });
+            ESM::InventoryList inventory;
+            inventory.mList = { { 1, id("gear") } };
+            EquipmentPreloadOptions paths{ true, true, {} };
+            std::vector<VFS::Path::NormalizedView> models;
+            mOptions.mMaxCandidates = 1;
+            appendEquipmentPreloadModels(mStore, inventory, false, mOptions, models, &paths);
+            ASSERT_EQ(paths.mSheathedModels.size(), 1);
+            EXPECT_EQ(paths.mSheathedModels[0].value(), "a.nif");
+            EXPECT_EQ(models.size(), 1);
+        }
+
         TEST_F(PreloadDependenciesTest, AnimationDirectoriesMatchNestedModelPaths)
         {
             using Misc::ResourceHelpers::additionalAnimationPath;

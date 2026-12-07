@@ -326,7 +326,8 @@ namespace MWWorld
         return false;
     }
 
-    void Class::getModelsToPreload(const ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const
+    void Class::getModelsToPreload(const ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models,
+        EquipmentPreloadOptions*) const
     {
         const VFS::Path::NormalizedView model = getModel(ptr);
         if (!model.empty())

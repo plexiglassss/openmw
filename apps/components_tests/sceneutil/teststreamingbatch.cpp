@@ -159,6 +159,90 @@ namespace
         EXPECT_EQ(SceneUtil::preloadRetentionBonus(1000), 2);
     }
 
+    struct PrioritizedEntry
+    {
+        double used = 0, cost = 0;
+        SceneUtil::PreloadPriorityLease priority;
+    };
+
+    auto priorityVictim(std::vector<PrioritizedEntry>& entries, double now, SceneUtil::PreloadPriority incoming,
+        bool costAware = true)
+    {
+        return SceneUtil::selectPrioritizedPreloadVictim(entries.begin(), entries.end(), now, costAware, incoming,
+            [](const auto& e) { return e.used; }, [](const auto& e) { return e.cost; },
+            [](const auto& e) { return e.priority; });
+    }
+
+    TEST(PreloadAdmissionTest, RepeatedDoorRefreshCannotExcludeTheNextBorder)
+    {
+        using P = SceneUtil::PreloadPriority;
+        std::vector<PrioritizedEntry> entries(20);
+        for (int frame = 0; frame < 120; ++frame)
+        {
+            const double now = 10 + frame / 60.0;
+            for (auto& e : entries)
+            {
+                e.used = now;
+                e.priority.refresh(P::Speculative, now);
+            }
+            EXPECT_EQ(priorityVictim(entries, now, P::Speculative), entries.end());
+            EXPECT_NE(priorityVictim(entries, now, P::ExteriorBorder), entries.end());
+        }
+    }
+
+    TEST(PreloadAdmissionTest, KeepsNearerSamePriorityAndProtectsRequiredArrivals)
+    {
+        using P = SceneUtil::PreloadPriority;
+        std::vector<PrioritizedEntry> entries{ { 10, 0, { P::Required, 10 } },
+            { 10, 0, { P::ExteriorBorder, 10 } } };
+        EXPECT_EQ(priorityVictim(entries, 10, P::Speculative), entries.end());
+        EXPECT_EQ(priorityVictim(entries, 10, P::ExteriorBorder), entries.end());
+        EXPECT_EQ(priorityVictim(entries, 10, P::Required), entries.begin() + 1);
+        entries[1].priority.refresh(P::Required, 10);
+        EXPECT_EQ(priorityVictim(entries, 10, P::Required), entries.end());
+    }
+
+    TEST(PreloadAdmissionTest, LowerPriorityHitsCannotRenewAnArrivalLease)
+    {
+        using P = SceneUtil::PreloadPriority;
+        SceneUtil::PreloadPriorityLease priority{ P::Required, 10 };
+        priority.refresh(P::Speculative, 10.5);
+        EXPECT_EQ(priority.mRequested, 10);
+        EXPECT_EQ(priority.at(11), P::Required);
+        EXPECT_EQ(priority.at(11.001), P::Speculative);
+        priority.refresh(P::ExteriorBorder, 11.001);
+        EXPECT_EQ(priority.at(11.5), P::ExteriorBorder);
+        EXPECT_EQ(priority.mRequested, 11.001);
+        priority.refresh(P::Speculative, 11.7);
+        EXPECT_EQ(priority.at(12.1), P::Speculative);
+    }
+
+    TEST(PreloadAdmissionTest, ExpiresOldRoutePriorityAndPreservesCostRetention)
+    {
+        using P = SceneUtil::PreloadPriority;
+        std::vector<PrioritizedEntry> entries{ { 10, 0.5, { P::ExteriorBorder, 10 } },
+            { 10.5, 0, { P::Speculative, 10.5 } } };
+        EXPECT_EQ(priorityVictim(entries, 12, P::Speculative), entries.begin() + 1);
+        EXPECT_EQ(priorityVictim(entries, 12, P::Speculative, false), entries.begin());
+        // Lower-priority predictions lose first even when an older, expensive
+        // border could otherwise be selected by the age/cost score.
+        entries = { { 8, 0, { P::ExteriorBorder, 10 } }, { 10, 2, { P::Speculative, 10 } } };
+        EXPECT_EQ(priorityVictim(entries, 10, P::Required), entries.begin() + 1);
+    }
+
+    TEST(PreloadAdmissionTest, InvalidOrReversedTimeCannotForceEviction)
+    {
+        using P = SceneUtil::PreloadPriority;
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        std::vector<PrioritizedEntry> entries{ { 10, 0, {} }, { nan, 0, {} } };
+        EXPECT_EQ(priorityVictim(entries, 9, P::Required), entries.end());
+        EXPECT_EQ(priorityVictim(entries, nan, P::Required), entries.end());
+        entries[0].priority = { P::Required, 10 };
+        entries[0].priority.refresh(P::Speculative, nan);
+        EXPECT_EQ(entries[0].priority.mRequested, 10);
+        EXPECT_EQ(entries[0].priority.at(10), P::Required);
+    }
+
     struct SlicedWork : SceneUtil::WorkItem
     {
         int remaining = 3;
