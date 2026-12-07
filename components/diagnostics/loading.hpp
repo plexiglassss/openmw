@@ -1,6 +1,7 @@
 #ifndef OPENMW_DIAGNOSTICS_LOADING_H
 #define OPENMW_DIAGNOSTICS_LOADING_H
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
@@ -77,6 +78,12 @@ namespace Diagnostics::Loading
         CellPhysics,
         CellLua,
         CellProgress,
+        LoadingDraw,
+        LoadingInput,
+        LoadingEvent,
+        LoadingUpdate,
+        LoadingRender,
+        LoadingAdvance,
         CullPrepare,
         CullTraverse,
         SceneryPrepared,
@@ -96,20 +103,67 @@ namespace Diagnostics::Loading
         "pagedModelLoadCpu", "pagedModelShaderCpu", "playerInventoryList", "playerPreviewRebuild",
         "playerPreviewUpdate", "playerSpellWindow", "playerMagicEffects", "playerPreviewGeometry", "playerArmorCaption",
         "playerArmorCaptionHidden", "luaContainerStartup", "pagedChunkGroup", "pagedCandidateSelection", "cellModel",
-        "cellRendering", "cellMechanics", "cellPhysics", "cellLua", "cellProgress", "cullPrepare", "cullTraverse",
+        "cellRendering", "cellMechanics", "cellPhysics", "cellLua", "cellProgress", "loadingDraw", "loadingInput",
+        "loadingEvent", "loadingUpdate", "loadingRender", "loadingAdvance", "cullPrepare", "cullTraverse",
         "sceneryPrepared", "sceneryRequired", "sceneryAhead", "sceneryCancelled" };
+
+    enum class TemplateMissReason
+    {
+        PendingRegistry,
+        Prepared,
+        Waited,
+        CacheRecheck,
+    };
+
+    struct SlowTemplate
+    {
+        // Fixed storage keeps both memory and a captured session's log output bounded.
+        std::array<char, 256> path{};
+        std::size_t pathSize = 0;
+        double elapsedMs = 0;
+        TemplateMissReason reason = TemplateMissReason::PendingRegistry;
+        bool truncated = false;
+        bool exception = false;
+    };
 
     struct Metrics
     {
         std::array<double, stageCount> elapsedMs{};
+        std::array<double, stageCount> maxElapsedMs{};
         std::array<std::uint64_t, stageCount> calls{};
         std::array<unsigned, stageCount> depth{};
+        std::array<SlowTemplate, 3> slowTemplates{};
+        std::size_t slowTemplateCount = 0;
+
+        void recordTemplateMiss(std::string_view path, TemplateMissReason reason, double elapsed, bool exception) noexcept
+        {
+            if (!(elapsed >= 0))
+                return;
+            std::size_t position = 0;
+            while (position < slowTemplateCount && elapsed <= slowTemplates[position].elapsedMs)
+                ++position;
+            if (position == slowTemplates.size())
+                return;
+            const auto last = std::min(slowTemplateCount, slowTemplates.size() - 1);
+            for (std::size_t i = last; i > position; --i)
+                slowTemplates[i] = slowTemplates[i - 1];
+            auto& entry = slowTemplates[position];
+            entry = {};
+            entry.pathSize = std::min(path.size(), entry.path.size());
+            std::copy_n(path.begin(), entry.pathSize, entry.path.begin());
+            entry.elapsedMs = elapsed;
+            entry.reason = reason;
+            entry.truncated = path.size() > entry.pathSize;
+            entry.exception = exception;
+            slowTemplateCount = std::min(slowTemplateCount + 1, slowTemplates.size());
+        }
 
         void accumulate(Stage destination, const Metrics& other, Stage source)
         {
             const auto to = static_cast<std::size_t>(destination);
             const auto from = static_cast<std::size_t>(source);
             elapsedMs[to] += other.elapsedMs[from];
+            maxElapsedMs[to] = std::max(maxElapsedMs[to], other.maxElapsedMs[from]);
             calls[to] += other.calls[from];
         }
     };
@@ -149,18 +203,90 @@ namespace Diagnostics::Loading
             {
                 --mMetrics->depth[mIndex];
                 if (mOuter)
-                    mMetrics->elapsedMs[mIndex] += milliseconds(Clock::now() - mStart);
+                {
+                    const double elapsed = milliseconds(Clock::now() - mStart);
+                    mMetrics->elapsedMs[mIndex] += elapsed;
+                    mMetrics->maxElapsedMs[mIndex] = std::max(mMetrics->maxElapsedMs[mIndex], elapsed);
+                }
             }
         }
         Timer(const Timer&) = delete;
         Timer& operator=(const Timer&) = delete;
     };
 
+    class TemplateMiss
+    {
+        Metrics* const mMetrics = currentMetrics;
+        const std::string_view mPath;
+        Clock::time_point mStart{};
+        const int mExceptions = std::uncaught_exceptions();
+        TemplateMissReason mReason = TemplateMissReason::PendingRegistry;
+    public:
+        // Construct only after the initial cache lookup missed. Outside a capture
+        // this performs no clock read or path allocation, including at destruction.
+        explicit TemplateMiss(std::string_view path) : mPath(path)
+        {
+            if (mMetrics)
+                mStart = Clock::now();
+        }
+        ~TemplateMiss()
+        {
+            if (mMetrics)
+                mMetrics->recordTemplateMiss(mPath, mReason, milliseconds(Clock::now() - mStart),
+                    std::uncaught_exceptions() > mExceptions);
+        }
+        void setReason(TemplateMissReason reason) { mReason = reason; }
+        TemplateMiss(const TemplateMiss&) = delete;
+        TemplateMiss& operator=(const TemplateMiss&) = delete;
+    };
+
+    inline std::string_view templateMissReasonName(TemplateMissReason reason)
+    {
+        switch (reason)
+        {
+            case TemplateMissReason::Prepared: return "prepared";
+            case TemplateMissReason::Waited: return "waited";
+            case TemplateMissReason::CacheRecheck: return "cacheRecheck";
+            case TemplateMissReason::PendingRegistry: return "pendingRegistry";
+        }
+        return "unknown";
+    }
+
+    inline void writeTemplatePath(std::ostream& stream, const SlowTemplate& entry)
+    {
+        constexpr std::string_view hex = "0123456789abcdef";
+        stream << '"';
+        for (std::size_t i = 0; i < entry.pathSize; ++i)
+        {
+            const auto c = static_cast<unsigned char>(entry.path[i]);
+            if (c == '\\' || c == '"')
+                stream << '\\' << static_cast<char>(c);
+            else if (c < 32 || c >= 127)
+                stream << "\\x" << hex[c >> 4] << hex[c & 15];
+            else
+                stream << static_cast<char>(c);
+        }
+        stream << '"';
+    }
+
     inline std::ostream& operator<<(std::ostream& stream, const Metrics& metrics)
     {
         for (std::size_t i = 0; i < stageCount; ++i)
             if (metrics.calls[i])
+            {
                 stream << ' ' << stageNames[i] << "Ms=" << metrics.elapsedMs[i] << "/calls=" << metrics.calls[i];
+                if (i == static_cast<std::size_t>(Stage::LoadingDraw))
+                    stream << "/maxMs=" << metrics.maxElapsedMs[i];
+            }
+        for (std::size_t i = 0; i < metrics.slowTemplateCount; ++i)
+        {
+            const auto& entry = metrics.slowTemplates[i];
+            stream << " templateMiss" << i + 1 << "={reason=" << templateMissReasonName(entry.reason)
+                   << ",ms=" << entry.elapsedMs << ",exception=" << entry.exception << ",truncated=" << entry.truncated
+                   << ",path=";
+            writeTemplatePath(stream, entry);
+            stream << '}';
+        }
         return stream;
     }
 

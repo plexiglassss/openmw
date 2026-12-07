@@ -14,6 +14,7 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/loading.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
 #include <components/myguiplatform/myguirendermanager.hpp>
@@ -332,6 +333,8 @@ namespace MWGui
         if (!force && !needToDrawLoadingScreen())
             return;
 
+        Diagnostics::Loading::Timer drawTiming(Diagnostics::Loading::Stage::LoadingDraw);
+
         // Object insertion can report thousands of increments between two draws.
         // Keep the counter current, but change the widgets only for a frame that
         // will actually be presented. Graphics compilation and draw admission are
@@ -351,7 +354,10 @@ namespace MWGui
             showFrameCopy();
         }
 
-        MWBase::Environment::get().getInputManager()->update(0, true, true);
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingInput);
+            MWBase::Environment::get().getInputManager()->update(0, true, true);
+        }
 
         osg::Stats* const stats = mViewer->getViewerStats();
         const unsigned frameNumber = mViewer->getFrameStamp()->getFrameNumber();
@@ -368,10 +374,22 @@ namespace MWGui
         // at the time this function is called we are in the middle of a frame,
         // so out of order calls are necessary to get a correct frameNumber for the next frame.
         // refer to the advance() and frame() order in Engine::go()
-        mViewer->eventTraversal();
-        mViewer->updateTraversal();
-        mViewer->renderingTraversals();
-        mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingEvent);
+            mViewer->eventTraversal();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingUpdate);
+            mViewer->updateTraversal();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingRender);
+            mViewer->renderingTraversals();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingAdvance);
+            mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
+        }
 
         mLastRenderTime = mTimer.time_m();
     }

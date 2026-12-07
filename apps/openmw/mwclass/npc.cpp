@@ -56,6 +56,7 @@
 #include "../mwworld/inventorystore.hpp"
 #include "../mwworld/localscripts.hpp"
 #include "../mwworld/ptr.hpp"
+#include "../mwworld/preloaddependencies.hpp"
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwrender/npcanimation.hpp"
@@ -430,7 +431,8 @@ namespace MWClass
         return Settings::models().mBaseanim.get();
     }
 
-    void Npc::getModelsToPreload(const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const
+    void Npc::getModelsToPreload(const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models,
+        MWWorld::EquipmentPreloadOptions* equipment) const
     {
         const MWWorld::LiveCellRef<ESM::NPC>* npc = ptr.get<ESM::NPC>();
         const auto& esmStore = MWBase::Environment::get().getESMStore();
@@ -463,15 +465,13 @@ namespace MWClass
                 MWWorld::ConstContainerStoreIterator equipped = invStore.getSlot(slot);
                 if (equipped != invStore.end())
                 {
+                    MWWorld::appendSheathingPreloadModels(
+                        *esmStore, equipped->getCellRef().getRefId(), female, equipment, models);
                     const auto addParts = [&](const std::vector<ESM::PartReference>& parts) {
                         for (const ESM::PartReference& partRef : parts)
                         {
-                            const ESM::RefId& partname
-                                = (female && !partRef.mFemale.empty()) || (!female && partRef.mMale.empty())
-                                ? partRef.mFemale
-                                : partRef.mMale;
-
-                            const ESM::BodyPart* part = esmStore->get<ESM::BodyPart>().search(partname);
+                            const ESM::BodyPart* part
+                                = MWWorld::equipmentPreloadBodyPart(*esmStore, partRef, female);
                             if (part && !part->mModel.empty())
                                 models.push_back(part->mModel.getNormalized());
                         }

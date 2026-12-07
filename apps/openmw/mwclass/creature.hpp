@@ -110,7 +110,8 @@ namespace MWClass
         VFS::Path::NormalizedView getModel(const MWWorld::ConstPtr& ptr) const override;
 
         void getModelsToPreload(
-            const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const override;
+            const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models,
+            MWWorld::EquipmentPreloadOptions* equipment = nullptr) const override;
         ///< Get a list of models to preload that this object may use (directly or indirectly). default implementation:
         ///< list getModel().
 

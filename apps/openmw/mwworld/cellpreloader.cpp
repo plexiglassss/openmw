@@ -103,17 +103,17 @@ namespace MWWorld
             if (ptr.getType() == ESM::REC_NPC_)
             {
                 const auto* npc = ptr.get<ESM::NPC>()->mBase;
-                appendEquipmentPreloadModels(mStore, npc->mInventory, !npc->isMale(), mOptions, mOut);
+                appendEquipmentPreloadModels(mStore, npc->mInventory, !npc->isMale(), mOptions, mOut, &mEquipment);
             }
             else if (ptr.getType() == ESM::REC_CREA)
                 appendEquipmentPreloadModels(
-                    mStore, ptr.get<ESM::Creature>()->mBase->mInventory, false, mOptions, mOut);
+                    mStore, ptr.get<ESM::Creature>()->mBase->mInventory, false, mOptions, mOut, &mEquipment);
         }
 
         bool operator()(const MWWorld::ConstPtr& ptr)
         {
             const auto start = mOut.size();
-            ptr.getClass().getModelsToPreload(ptr, mOut);
+            ptr.getClass().getModelsToPreload(ptr, mOut, Misc::useActorResourcePreload() ? &mEquipment : nullptr);
             mCollisionScales.insert(mCollisionScales.end(), mOut.size() - start,
                 ptr.getClass().isActor() ? 1.f : ptr.getCellRef().getScale());
 
@@ -145,7 +145,7 @@ namespace MWWorld
                     {
                         ManualRef candidate(mStore, id);
                         const auto actor = candidate.getPtr();
-                        actor.getClass().getModelsToPreload(actor, mOut);
+                        actor.getClass().getModelsToPreload(actor, mOut, &mEquipment);
                         appendActorResources(actor);
                     }
                     catch (const std::exception&)
@@ -166,6 +166,7 @@ namespace MWWorld
         bool mExterior;
         const ESMStore& mStore;
         PreloadDependencyOptions mOptions;
+        EquipmentPreloadOptions& mEquipment;
         std::size_t mCandidateRecordsLeft = 128;
         std::set<ESM::RefId> mPredictedActors;
         std::set<ESM::RefId> mPredictedLists;
@@ -406,13 +407,16 @@ namespace MWWorld
             const PreloadDependencyOptions options{ level, Settings::game().mDelevelCreatures,
                 Settings::game().mDelevelItems };
             std::vector<VFS::Path::NormalizedView> meshes, instanceMeshes, animationMeshes;
+            EquipmentPreloadOptions equipment{
+                Settings::game().mWeaponSheathing, Settings::game().mShieldSheathing, {} };
             ListModelsVisitor visitor{ meshes, instanceMeshes, animationMeshes, mCollisionScales, mIsExterior,
-                *MWBase::Environment::get().getESMStore(), options };
+                *MWBase::Environment::get().getESMStore(), options, equipment };
             cell->forEachConst(visitor);
             // The worker must not retain views into mutable records or settings.
             mMeshes = snapshotPreloadModels(meshes);
             mInstanceMeshes = snapshotPreloadModels(instanceMeshes);
             mAnimationMeshes = snapshotPreloadModels(animationMeshes);
+            mSheathedMeshes = snapshotPreloadModels(equipment.mSheathedModels);
         }
 
         void abort() override { mAbort = true; }
@@ -453,7 +457,7 @@ namespace MWWorld
         }
 
     private:
-        enum class Stage { Terrain, Meshes, Instances, AnimationRoots, AnimationFiles, Done };
+        enum class Stage { Terrain, Meshes, SheathedMeshes, Instances, AnimationRoots, AnimationFiles, Done };
 
         static VFS::Path::Normalized meshPath(VFS::Path::NormalizedView path)
         {
@@ -484,7 +488,31 @@ namespace MWWorld
                     return;
                 case Stage::Meshes:
                     if (mMeshCursor < mMeshes.size())
-                        prepareMesh(mMeshCursor++);
+                    {
+                        prepareMesh(mMeshCursor, mMeshVariant);
+                        if (++mMeshVariant == 2)
+                        {
+                            mMeshVariant = 0;
+                            ++mMeshCursor;
+                        }
+                    }
+                    else
+                        mStage = Stage::SheathedMeshes;
+                    return;
+                case Stage::SheathedMeshes:
+                    if (mSheathedCursor < mSheathedMeshes.size())
+                    {
+                        const auto path = sheathedMeshPath(mSheathedMeshes[mSheathedCursor++]);
+                        try
+                        {
+                            if (vfs.exists(path))
+                                prepareResolvedMesh(path, 1.f, false);
+                        }
+                        catch (const std::exception& e)
+                        {
+                            Log(Debug::Warning) << "Failed to preload sheathed mesh " << path << ": " << e.what();
+                        }
+                    }
                     else
                         mStage = Stage::Instances;
                     return;
@@ -492,13 +520,19 @@ namespace MWWorld
                     if (mPreloadInstances && Misc::useCellRenderPreparation()
                         && mInstanceCursor < mInstanceMeshes.size())
                     {
-                        const auto& path = mInstanceMeshes[mInstanceCursor++];
+                        const auto& path = mInstanceMeshes[mInstanceCursor];
+                        const auto variant = mInstanceVariant;
+                        if (++mInstanceVariant == 2)
+                        {
+                            mInstanceVariant = 0;
+                            ++mInstanceCursor;
+                        }
                         const auto found = mResolvedMeshes.find(path);
-                        if (found == mResolvedMeshes.end() || found->second.empty())
+                        if (found == mResolvedMeshes.end() || found->second[variant].empty())
                             return;
                         try
                         {
-                            if (auto ticket = mSceneManager->cacheInstance(found->second, mAbort))
+                            if (auto ticket = mSceneManager->cacheInstance(found->second[variant], mAbort))
                                 mInstanceTickets.push_back(std::move(ticket));
                         }
                         catch (const std::exception& e)
@@ -579,7 +613,15 @@ namespace MWWorld
             }
         }
 
-        void prepareMesh(std::size_t i)
+        static VFS::Path::Normalized sheathedMeshPath(VFS::Path::NormalizedView path)
+        {
+            std::string value(meshPath(path).value());
+            const auto extension = value.rfind('.');
+            value.insert(extension == std::string::npos ? value.size() : extension, "_sh");
+            return VFS::Path::Normalized(std::move(value));
+        }
+
+        void prepareMesh(std::size_t i, std::size_t variant)
         {
             const VFS::Path::NormalizedView path = mMeshes[i];
             try
@@ -588,38 +630,22 @@ namespace MWWorld
                 auto resolved = mResolvedMeshes.find(path);
                 if (resolved == mResolvedMeshes.end())
                 {
-                    auto corrected = Misc::ResourceHelpers::correctActorModelPath(meshPath(path), &vfs);
-                    if (!vfs.exists(corrected))
+                    // Actor roots and animated objects use the corrected x-model,
+                    // but worn parts, weapons and ordinary objects use the exact
+                    // mesh. Preserve both when a KF redirects only one caller.
+                    auto original = meshPath(path);
+                    auto corrected = Misc::ResourceHelpers::correctActorModelPath(original, &vfs);
+                    if (corrected == original || !vfs.exists(corrected))
                         corrected = VFS::Path::Normalized{};
-                    resolved = mResolvedMeshes.emplace(path, std::move(corrected)).first;
+                    if (!vfs.exists(original))
+                        original = VFS::Path::Normalized{};
+                    resolved = mResolvedMeshes.emplace(path,
+                        std::array{ std::move(original), std::move(corrected) }).first;
                 }
-                const auto& mesh = resolved->second;
+                const auto& mesh = resolved->second[variant];
                 if (mesh.empty())
                     return;
-                if (mLoadedMeshes.contains(mesh))
-                {
-                    if (mPreloadInstances)
-                        mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh, mCollisionScales[i]));
-                    return;
-                }
-                if (Misc::getFileName(mesh).starts_with('x') && mesh.extension() == VFS::Path::ExtensionView("nif"))
-                {
-                    auto keyframe = mesh;
-                    keyframe.changeExtension(VFS::Path::ExtensionView("kf"));
-                    if (vfs.exists(keyframe))
-                        mPreloadedOwnedObjects.insert(mKeyframeManager->get(keyframe));
-                }
-                if (mTiming)
-                {
-                    ++mTiming->mAssets;
-                    mTiming->mColdAssets += !mSceneManager->getCachedTemplate(mesh);
-                }
-                mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
-                if (mPreloadInstances)
-                    mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh, mCollisionScales[i]));
-                else
-                    mPreloadedOwnedObjects.insert(mBulletShapeManager->getShape(mesh));
-                mLoadedMeshes.insert(mesh);
+                prepareResolvedMesh(mesh, mCollisionScales[i], true);
             }
             catch (const std::exception& e)
             {
@@ -627,9 +653,42 @@ namespace MWWorld
             }
         }
 
+        void prepareResolvedMesh(const VFS::Path::Normalized& mesh, float scale, bool collision)
+        {
+            if (mLoadedMeshes.contains(mesh))
+            {
+                if (collision && mPreloadInstances)
+                    mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh, scale));
+                return;
+            }
+            const auto& vfs = *mSceneManager->getVFS();
+            if (Misc::getFileName(mesh).starts_with('x') && mesh.extension() == VFS::Path::ExtensionView("nif"))
+            {
+                VFS::Path::Normalized keyframe(mesh);
+                keyframe.changeExtension(VFS::Path::ExtensionView("kf"));
+                if (vfs.exists(keyframe))
+                    mPreloadedOwnedObjects.insert(mKeyframeManager->get(keyframe));
+            }
+            if (mTiming)
+            {
+                ++mTiming->mAssets;
+                mTiming->mColdAssets += !mSceneManager->getCachedTemplate(mesh);
+            }
+            mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
+            if (collision)
+            {
+                if (mPreloadInstances)
+                    mPreloadedOwnedObjects.insert(mBulletShapeManager->cacheInstance(mesh, scale));
+                else
+                    mPreloadedOwnedObjects.insert(mBulletShapeManager->getShape(mesh));
+            }
+            mLoadedMeshes.emplace(mesh);
+        }
+
         Stage mStage = Stage::Terrain;
         std::size_t mMeshCursor = 0, mInstanceCursor = 0, mAnimationCursor = 0;
-        std::map<VFS::Path::NormalizedView, VFS::Path::Normalized> mResolvedMeshes;
+        std::size_t mMeshVariant = 0, mInstanceVariant = 0, mSheathedCursor = 0;
+        std::map<VFS::Path::NormalizedView, std::array<VFS::Path::Normalized, 2>> mResolvedMeshes;
         std::set<VFS::Path::Normalized> mLoadedMeshes, mAnimationPaths, mAnimationRoots, mAnimationDirectories;
         std::set<VFS::Path::Normalized>::const_iterator mNextDirectory;
         std::optional<VFS::RecursiveDirectoryIterator> mDirectoryCursor, mDirectoryEnd;
@@ -641,6 +700,7 @@ namespace MWWorld
         std::vector<float> mCollisionScales;
         std::vector<VFS::Path::Normalized> mInstanceMeshes;
         std::vector<VFS::Path::Normalized> mAnimationMeshes;
+        std::vector<VFS::Path::Normalized> mSheathedMeshes;
         std::vector<Resource::SceneInstanceCache::TicketPtr> mInstanceTickets;
         Resource::SceneManager* mSceneManager;
         Resource::BulletShapeManager* mBulletShapeManager;
@@ -832,7 +892,7 @@ namespace MWWorld
         clearAllTasks();
     }
 
-    void CellPreloader::preload(CellStore& cell, double timestamp)
+    void CellPreloader::preload(CellStore& cell, double timestamp, SceneUtil::PreloadPriority priority)
     {
         if (!mWorkQueue)
         {
@@ -850,6 +910,7 @@ namespace MWWorld
         {
             // Refresh useful predictions and move queued arrival work ahead without duplicating it.
             found->second.mTimeStamp = timestamp;
+            found->second.mPriority.refresh(priority, timestamp);
             return;
         }
 
@@ -862,21 +923,27 @@ namespace MWWorld
             Diagnostics::Scope measured("preload-cache", "admission", "evict");
             const auto lastUse = [](const auto& v) { return v.second.mTimeStamp; };
             const auto cost = [](const auto& v) { return v.second.preparationSeconds(); };
-            const auto oldestCell = SceneUtil::selectPreloadVictim(
-                mPreloadCells.begin(), mPreloadCells.end(), timestamp, Misc::usePreloadRetention(), lastUse, cost);
+            const auto lease = [](const auto& v) { return v.second.mPriority; };
+            const auto oldestCell = SceneUtil::selectPrioritizedPreloadVictim(mPreloadCells.begin(),
+                mPreloadCells.end(), timestamp, Misc::usePreloadRetention(), priority, lastUse, cost, lease);
             if (oldestCell != mPreloadCells.end())
             {
                 if (Misc::usePreloadRetention()
                     && oldestCell
-                        != SceneUtil::selectPreloadVictim(
-                            mPreloadCells.begin(), mPreloadCells.end(), timestamp, false, lastUse, cost))
+                        != SceneUtil::selectPrioritizedPreloadVictim(
+                            mPreloadCells.begin(), mPreloadCells.end(), timestamp, false, priority, lastUse, cost, lease))
                     ++mCostRetentions;
+                if (oldestCell->second.mPriority.at(timestamp) < priority)
+                    ++mPriorityEvictions;
                 mWorkQueue->cancelWorkItem(oldestCell->second.mWorkItem);
                 mPreloadCells.erase(oldestCell);
                 ++mEvicted;
             }
             else
+            {
+                ++mAdmissionRejected;
                 return;
+            }
         }
 
         auto item = std::make_shared<PreloadItem>(&cell, mResourceSystem->getSceneManager(), mBulletShapeManager,
@@ -885,8 +952,28 @@ namespace MWWorld
             item->mTiming = std::make_shared<SceneUtil::PreparationSample>();
         mWorkQueue->addWorkItem(item);
 
-        mPreloadCells.emplace(&cell, PreloadEntry(timestamp, item, item->mTiming));
+        mPreloadCells.emplace(&cell, PreloadEntry(timestamp, item, item->mTiming, priority));
         ++mAdded;
+    }
+
+    void CellPreloader::reportCellStatus(const CellStore& cell) const
+    {
+        const auto found = mPreloadCells.find(&cell);
+        const auto* sample = found != mPreloadCells.end() ? found->second.mTiming.get() : nullptr;
+        // The worker's counters are published together at completion. Never
+        // inspect them while a sliced job is still updating its snapshot.
+        const bool completed = sample && sample->mComplete.load(std::memory_order_acquire);
+        const char* state = found == mPreloadCells.end() ? "not-admitted"
+            : completed ? (sample->mSuccessful ? "complete" : "cancelled-or-failed")
+            : found->second.mWorkItem->isDone() ? "complete-unmeasured" : "pending";
+        Log(Debug::Info) << "Cell preload arrival: " << cell.getCell()->getDescription() << " state=" << state
+            << " ageMs=" << (sample ? sample->age() * 1000 : 0)
+            << " queueMs=" << (completed ? sample->mQueueSeconds * 1000 : 0)
+            << " workMs=" << (completed ? sample->mWorkSeconds * 1000 : 0)
+            << " assets=" << (completed ? sample->mAssets : 0)
+            << " coldAssets=" << (completed ? sample->mColdAssets : 0)
+            << " cache=" << mPreloadCells.size() << '/' << mMaxCacheSize
+            << " priorityEvictions=" << mPriorityEvictions << " rejected=" << mAdmissionRejected;
     }
 
     void CellPreloader::notifyLoaded(CellStore* cell)
@@ -1262,6 +1349,8 @@ namespace MWWorld
         stats.setAttribute(frameNumber, "CellPreloader Loaded", static_cast<double>(mLoaded));
         stats.setAttribute(frameNumber, "CellPreloader Expired", static_cast<double>(mExpired));
         stats.setAttribute(frameNumber, "CellPreloader Cost Retentions", static_cast<double>(mCostRetentions));
+        stats.setAttribute(frameNumber, "CellPreloader Priority Evictions", static_cast<double>(mPriorityEvictions));
+        stats.setAttribute(frameNumber, "CellPreloader Admission Rejected", static_cast<double>(mAdmissionRejected));
         stats.setAttribute(frameNumber, "CellPreloader Static Jobs",
             mStaticPreloads ? static_cast<double>(mStaticPreloads->mJobs.size()) : 0.0);
     }

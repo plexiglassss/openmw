@@ -251,6 +251,12 @@ jobs:
         timeout-minutes: 5
         shell: pwsh
         run: |
+          cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /I. custom/performance-tests/loading.cpp /Fe:loading-diagnostics-test.exe
+          if ($LASTEXITCODE) { throw 'Loading diagnostics test compilation failed' }
+          ./loading-diagnostics-test.exe | Tee-Object loading-diagnostics-windows.log
+          if ($LASTEXITCODE) { throw 'Bounded loading diagnostics, scopes or worker isolation regression failed' }
+          python custom/performance-tests/test-template-diagnostics.py --output template-diagnostics.json
+          if ($LASTEXITCODE) { throw 'Actual template miss, producer or waiter diagnostics regression failed' }
           cl /nologo /std:c++20 /EHsc /O2 /W4 /WX /wd4100 /I. custom/performance-tests/loading-reporter.cpp components/loadinglistener/reporter.cpp /Fe:loading-reporter-test.exe
           if ($LASTEXITCODE) { throw 'Loading Reporter regression compilation failed' }
           ./loading-reporter-test.exe | Tee-Object loading-reporter-windows.log
@@ -891,7 +897,7 @@ jobs:
           Copy-Item loading-repair-source-manifest.json,loading-repair-applied.patch install/
           Copy-Item custom/loading-repair/README.md install/LOADING-REPAIR.md
           Copy-Item custom/performance-tests/LOADING-PROGRESS-20261120.md install/LOADING-PROGRESS.md
-          Copy-Item loading-reporter-windows.log,loading-progress-windows.json,loading-quality-preservation.json install/
+          Copy-Item loading-reporter-windows.log,loading-progress-windows.json,loading-quality-preservation.json,loading-diagnostics-windows.log,template-diagnostics.json install/
           Copy-Item custom/smart-map/README.md install/SMART-MAP.md
           Copy-Item smart-map-native-tests.json install/
           Copy-Item custom/journal-typography/README.md install/JOURNAL-TYPOGRAPHY.md
@@ -1051,6 +1057,8 @@ jobs:
             install/verification/WINDOWS-DISTRIBUTION.json
             stock-menu-layout.json
             loading-reporter-windows.log
+            loading-diagnostics-windows.log
+            template-diagnostics.json
             atomic-save-windows.log
             save-load-content-mapping.json
             loading-progress-windows.json
@@ -1165,6 +1173,9 @@ jobs:
           ./verify-generated-profile custom/automatic-lighting/fixtures/location-rendering.yaml
       - name: Exercise production scenery handover and detached static preparation
         run: |
+          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I. custom/performance-tests/loading.cpp -o loading-diagnostics-test
+          ./loading-diagnostics-test
+          python3 custom/performance-tests/test-template-diagnostics.py --output template-diagnostics-linux.json
           python3 custom/cell-streaming/test-scenery-handover.py
           python3 custom/cell-streaming/test-static-preload.py
           python3 custom/cell-streaming/test-batch-planning.py

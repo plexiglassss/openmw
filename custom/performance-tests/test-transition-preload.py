@@ -17,6 +17,11 @@ grid=extract(scene,'void Scene::changeCellGrid(')
 assert grid.index('mPreloader->preload(cell,') < grid.index('mPreloader->syncTerrainLoad') < grid.index('                loadCell(cell,')
 assert 'if (mPreloadEnabled)' in grid
 assert grid.count('sortCellsToLoad(')==1
+assert 'SceneUtil::PreloadPriority::Required' in grid
+border = extract(scene, 'void Scene::preloadExteriorGrid(')
+assert 'SceneUtil::PreloadPriority::ExteriorBorder' in border
+frame = extract(scene, 'void Scene::preloadCells(')
+assert frame.index('preloadExteriorGrid(playerPos, predictedPos)') < frame.index('preloadTeleportDoorDestinations(playerPos, predictedPos)')
 code=r'''
 #include <components/sceneutil/preparationcost.hpp>
 #include <components/sceneutil/preloadplancache.hpp>
@@ -48,15 +53,17 @@ struct PreloadItem {std::shared_ptr<SceneUtil::PreparationSample> mTiming;
 struct WorkQueue {int jobs=0;void cancelWorkItem(const osg::ref_ptr<PreloadItem>& item){item->abort();}void addWorkItem(const osg::ref_ptr<PreloadItem>&){++jobs;}};
 struct Resource {int getSceneManager(){return 0;}int getKeyframeManager(){return 0;}};
 struct PreloadEntry {double mTimeStamp;osg::ref_ptr<PreloadItem> mWorkItem;std::shared_ptr<SceneUtil::PreparationSample> mTiming;
+ SceneUtil::PreloadPriorityLease mPriority;
  double mPreparationSeconds=0;double preparationSeconds() const PREPARATION_SECONDS_BODY
- PreloadEntry(double t,osg::ref_ptr<PreloadItem> i,std::shared_ptr<SceneUtil::PreparationSample> timing):mTimeStamp(t),mWorkItem(i),mTiming(std::move(timing)){}};
+ PreloadEntry(double t,osg::ref_ptr<PreloadItem> i,std::shared_ptr<SceneUtil::PreparationSample> timing,
+ SceneUtil::PreloadPriority priority=SceneUtil::PreloadPriority::Speculative):mTimeStamp(t),mWorkItem(i),mTiming(std::move(timing)),mPriority{priority,t}{}};
 struct CellPreloader {
  WorkQueue queue;WorkQueue* mWorkQueue=&queue;Resource resource;Resource* mResourceSystem=&resource;
  int mBulletShapeManager=0,mTerrain=0,mLandManager=0;bool mPreloadInstances=true;
  using PreloadMap=std::map<const CellStore*,PreloadEntry>;PreloadMap mPreloadCells;
- std::size_t mMaxCacheSize=9;int mAdded=0,mEvicted=0,mCostRetentions=0;
+ std::size_t mMaxCacheSize=9;int mAdded=0,mEvicted=0,mCostRetentions=0,mPriorityEvictions=0,mAdmissionRejected=0;
  std::size_t getMaxCacheSize(){return mMaxCacheSize;}std::size_t getCacheSize(){return mPreloadCells.size();}
- void preload(CellStore& cell,double timestamp);
+ void preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority=SceneUtil::PreloadPriority::Speculative);
 };
 struct WorldModel {std::map<std::pair<int,int>,CellStore> cells;int lookups=0;
  CellStore& getExterior(ESM::ExteriorCellLocation p){++lookups;auto& c=cells[{p.x,p.y}];c.info={p.x,p.y};return c;}};
@@ -69,7 +76,7 @@ struct Scene {World mWorld;Rendering mRendering;CellPreloader* mPreloader;int mH
 template<class F> void iterateOverCellsAround(int x,int y,int r,F f){for(int a=x-r;a<=x+r;++a)for(int b=y-r;b<=y+r;++b)f(a,b);}
 void sortCellsToLoad(int x,int y,std::vector<std::pair<int,int>>& cells){
  std::stable_sort(cells.begin(),cells.end(),[=](auto a,auto b){return std::abs(a.first-x)+std::abs(a.second-y)<std::abs(b.first-x)+std::abs(b.second-y);});}
-void CellPreloader::preload(CellStore& cell,double timestamp)
+void CellPreloader::preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority)
 '''
 code=code.replace('PREPARATION_SECONDS_BODY',extract(preload_header,'double preparationSeconds() const'))
 code+=extract(preload,'void CellPreloader::preload(')
@@ -96,7 +103,40 @@ int main(int argc,char** argv){
  CellStore interior;interior.exterior=false;CellPreloader inside;Scene indoors;indoors.mPreloader=&inside;
  indoors.preloadCellWithSurroundings(interior);assert(inside.queue.jobs==1 && indoors.mWorld.model.lookups==0);
  assert(static_cast<bool>(inside.mPreloadCells.at(&interior).mTiming)==Misc::batch);
- std::cout<<"PASS: production door-grid and preload admission: full-cache refresh, no duplicate jobs, eviction, small/zero capacity, interior; transition scheduling precedes terrain wait and insertion.\n";
+ // The former failure: every cached door was refreshed each frame, so a new
+ // approaching exterior never passed admission even after seconds of walking.
+ using Priority=SceneUtil::PreloadPriority;
+ CellPreloader crowded;crowded.mMaxCacheSize=2;CellStore door1,door2,next,next2,arrival;
+ door1.exterior=door2.exterior=false;
+ crowded.preload(door1,20);crowded.preload(door2,20);
+ for(int frame=0;frame<120;++frame){
+   const double now=20+frame/60.;crowded.preload(door1,now);crowded.preload(door2,now);
+ }
+ crowded.preload(next,22,Priority::ExteriorBorder);
+ assert(crowded.mPreloadCells.contains(&next) && crowded.mPriorityEvictions==1 && crowded.queue.jobs==3);
+ const auto first=crowded.mPreloadCells.at(&next).mWorkItem;
+ crowded.preload(next2,22,Priority::ExteriorBorder);
+ assert(crowded.mPreloadCells.contains(&next2) && crowded.mPriorityEvictions==2 && crowded.getCacheSize()==2);
+ for(int frame=0;frame<120;++frame){
+   const double now=22+frame/60.;
+   crowded.preload(next,now,Priority::ExteriorBorder);crowded.preload(next2,now,Priority::ExteriorBorder);
+   crowded.preload(door1,now);crowded.preload(door2,now);
+   assert(crowded.mPreloadCells.contains(&next) && crowded.mPreloadCells.contains(&next2));
+ }
+ assert(crowded.mPreloadCells.at(&next).mWorkItem==first && !first->aborted && crowded.queue.jobs==4);
+ // Actual arrival admission overtakes one border; cancellation never touches
+ // an already-required peer and a late ordinary hit cannot extend its lease.
+ crowded.preload(arrival,24,Priority::Required);
+ assert(crowded.mPreloadCells.contains(&arrival) && crowded.queue.jobs==5 && crowded.getCacheSize()==2);
+ crowded.preload(arrival,24.5);assert(crowded.mPreloadCells.at(&arrival).mPriority.mRequested==24);
+ crowded.preload(arrival,25.1,Priority::ExteriorBorder);
+ assert(crowded.mPreloadCells.at(&arrival).mPriority.at(25.1)==Priority::ExteriorBorder && crowded.queue.jobs==5);
+ // An abandoned route releases the small cache to ordinary door prediction.
+ crowded.preload(door1,27);crowded.preload(door2,27);
+ assert(crowded.mPreloadCells.contains(&door1) && crowded.mPreloadCells.contains(&door2));
+ assert(crowded.getCacheSize()==2 && crowded.mEvicted==5);
+ zero.preload(next,10,Priority::Required);assert(zero.getCacheSize()==0 && zero.queue.jobs==0);
+ std::cout<<"PASS: production door-grid and preload admission: full-cache refresh, no duplicate jobs, eviction, small/zero capacity, interior; crowded-door starvation fixed, stable border/required leases and abandoned-route recovery; transition scheduling precedes terrain wait and insertion.\n";
 }
 '''
 with tempfile.TemporaryDirectory() as d:

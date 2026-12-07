@@ -88,7 +88,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "97e854e433898a85ff24460006b6a6d4e81d87d6"
+        "blob": "d1cdaad1323e646ce8a9d4385a0f96d1dca49d04"
       },
       "status": "adapted_for_rc1"
     },
@@ -418,7 +418,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "e140abb834ceee4850602c420b0152798b76d1e0"
+        "blob": "ef75382c8b5ed08f4ac87319559ad934578fe5cc"
       },
       "status": "adapted_for_rc1"
     },
@@ -748,7 +748,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "ba893b9cd0093084186694185c2e91bfaac6754f"
+        "blob": "536e96d9f95e17175e2673dc98962c627f5a55a9"
       },
       "status": "adapted_for_rc1"
     },
@@ -1782,7 +1782,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "dabdf6a72139cb6f51a3042b497b301001ab80eb"
+        "blob": "a7a0296408a4426c2a85932175a5009ac5c6f6ec"
       },
       "status": "adapted_for_rc1"
     },
@@ -1793,7 +1793,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "0ad5c7780182ffa6b79ea9b587b8ce53335b5a82"
+        "blob": "80c4b41550d10d9d135d95e7a0639fc1c48d7543"
       },
       "status": "adapted_for_rc1"
     },
@@ -1881,9 +1881,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "bf67e3925e68c2736c35cbdc1ca0ccf58d224603"
+        "blob": "9fc4c99b000b0d9798a4621b4fd4b1a3238e64d8"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw/mwworld/ptrregistry.hpp": {
       "cumulative": {
@@ -1936,7 +1936,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "31964784897f0b782f3da871fb8855c8a4dabb8c"
+        "blob": "486fdf0841c417023b29ebb9249aae55332c0709"
       },
       "status": "adapted_for_rc1"
     },
@@ -2222,9 +2222,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "b774f294c8698a52db905b7308d02a8db52f1b7f"
+        "blob": "f8a7a1f67539a43b2c96c7281b716d5fab3f0df6"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/openmw_tests/mwworld/testpreloadplans.cpp": {
       "cumulative": {
@@ -2310,9 +2310,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "3504a8339fb79f22c3b759ab27b954bbd5af22f2"
+        "blob": "6d2c2772d9f6db3b9b236241ab641bb15027a3ca"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "components/esm/defs.hpp": {
       "cumulative": {
@@ -3003,7 +3003,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a07f7483485641145f29dc63e3401ac1badbb5f3"
+        "blob": "9a49597ff8a8a70f2d227e9e940d91f8a74a2140"
       },
       "status": "adapted_for_rc1"
     },
@@ -3201,9 +3201,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "447bbb60f7f9b9eeea1dfd5b6f966b6c5abf8328"
+        "blob": "2f52bfd36992eb67fff26feaa45588a6a3829291"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "components/sceneutil/preparationcost.hpp": {
       "cumulative": {
@@ -5104,7 +5104,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "661c20d7aa1d06d7623843099f8c68c4b5ba9dcc"
+        "blob": "aa97e25e8c523d626a6caac55b5e6e8b4044717f"
       },
       "status": "adapted_for_rc1"
     },
@@ -5126,7 +5126,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "da20a89a37b63ac3666f45bae5536580aecd14cf"
+        "blob": "cc6d31f99a7a6bd88f3dd4c5d5ed4f8aa0e6e503"
       },
       "status": "adapted_for_rc1"
     },
@@ -5934,9 +5934,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "97e854e433898a85ff24460006b6a6d4e81d87d6"
+        "blob": "d1cdaad1323e646ce8a9d4385a0f96d1dca49d04"
       },
-      "purpose": "Retain both cumulative spell/UI gates and the latest cell-streaming batch verification. Retained or adapted to the official RC1 source/API.; 2026-11-20: Run loading worker/progress regression and visual-source preservation checks on Windows; include their results in the cumulative package. Require executed Smart Map policy, native controls and settings tests; package guide and receipt with existing cumulative/performance tests retained. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Fix interior map icon exposure during dragging by retaining each cell door widget set, immediately restoring fog depth after new artwork, and executing production lifecycle plus real MyGUI draw-order regressions. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Require all eight standalone custom-category cases and the three actual dialogue-colour widget cases. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. Added optional selected dialogue response history, enabled by default, with configurable colour on the existing dialogue settings page; preserved response-key behavior and added native regression coverage. Preserve key assignments on unlocked saved lockable references; retain format-0 content behavior and intentional key removal; cover native serialization and unlock/reload/relock, and include installation/test guidance."
+      "purpose": "Retain both cumulative spell/UI gates and the latest cell-streaming batch verification. Retained or adapted to the official RC1 source/API.; 2026-11-20: Run loading worker/progress regression and visual-source preservation checks on Windows; include their results in the cumulative package. Require executed Smart Map policy, native controls and settings tests; package guide and receipt with existing cumulative/performance tests retained. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-11-21 terrain preparation and buffer reuse; see custom/terrain-preparation/README.md. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. Restore native settings pages and limit grouping to explicitly owned custom sections; correct initial minimum sizing and resize handling, with production-layout and package regression gates. Fix interior map icon exposure during dragging by retaining each cell door widget set, immediately restoring fog depth after new artwork, and executing production lifecycle plus real MyGUI draw-order regressions. Shared automatic lighting: replace per-mod profile discovery with the single active-user-config YAML and validate lifecycle-based generic matching while preserving unrelated RC1 features. Require all eight standalone custom-category cases and the three actual dialogue-colour widget cases. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. Added optional selected dialogue response history, enabled by default, with configurable colour on the existing dialogue settings page; preserved response-key behavior and added native regression coverage. Preserve key assignments on unlocked saved lockable references; retain format-0 content behavior and intentional key removal; cover native serialization and unlock/reload/relock, and include installation/test guidance. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     ".github/workflows/windows.yml": {
       "upstream": {
@@ -6295,9 +6295,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "e140abb834ceee4850602c420b0152798b76d1e0"
+        "blob": "ef75382c8b5ed08f4ac87319559ad934578fe5cc"
       },
-      "purpose": "Cell streaming batch: indexed renderer unloading, validated preload plan reuse, cost-sensitive retention and cooperative resource cleanup; native regressions and complete cumulative Windows verification. Retained or adapted to the official RC1 source/API."
+      "purpose": "Cell streaming batch: indexed renderer unloading, validated preload plan reuse, cost-sensitive retention and cooperative resource cleanup; native regressions and complete cumulative Windows verification. Retained or adapted to the official RC1 source/API. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/components_tests/sceneutil/testvisualraybatch.cpp": {
       "upstream": null,
@@ -6784,9 +6784,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "ba893b9cd0093084186694185c2e91bfaac6754f"
+        "blob": "536e96d9f95e17175e2673dc98962c627f5a55a9"
       },
-      "purpose": "Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API.; 2026-11-20: Coalesce per-object progress widget writes at admitted loading frames; preserve draw admission, graphics service and forced refresh. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Correct the reported city FPS and cell-transition regression: default to complete optimized scenery, bound gameplay graphics compilation by elapsed time while allowing cheap dependencies to progress, preserve unrelated source-cell preparation and reject affected stale results; retain all cumulative engine/UI/gameplay features and full Windows tools. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API.; 2026-11-20: Coalesce per-object progress widget writes at admitted loading frames; preserve draw admission, graphics service and forced refresh. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwgui/loadingscreen.hpp": {
       "upstream": {
@@ -8127,9 +8127,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "dabdf6a72139cb6f51a3042b497b301001ab80eb"
+        "blob": "a7a0296408a4426c2a85932175a5009ac5c6f6ec"
       },
-      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline."
+      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwworld/cellpreloader.hpp": {
       "upstream": {
@@ -8138,9 +8138,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "0ad5c7780182ffa6b79ea9b587b8ce53335b5a82"
+        "blob": "80c4b41550d10d9d135d95e7a0639fc1c48d7543"
       },
-      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline."
+      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwworld/cellref.cpp": {
       "upstream": {
@@ -8204,9 +8204,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a60ae6d77dab33e5a80c7468a6183a94a6f6f7ea"
+        "blob": "3054a905b2ec206b59adf01d93f7e23e632d893b"
       },
-      "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts."
+      "purpose": "Integrate cumulative custom behavior with RC1 native ownership, API and regression contracts. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwworld/esmstore.cpp": {
       "upstream": {
@@ -8242,9 +8242,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "bf67e3925e68c2736c35cbdc1ca0ccf58d224603"
+        "blob": "9fc4c99b000b0d9798a4621b4fd4b1a3238e64d8"
       },
-      "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API."
+      "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwworld/ptr.cpp": {
       "upstream": {
@@ -8305,9 +8305,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "31964784897f0b782f3da871fb8855c8a4dabb8c"
+        "blob": "486fdf0841c417023b29ebb9249aae55332c0709"
       },
-      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Notify native UI after actual player-cell changes, including already-active exterior crossings; retain scene activation and rendering order. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Notify native UI after actual player-cell changes, including already-active exterior crossings; retain scene activation and rendering order. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw/mwworld/scene.hpp": {
       "upstream": {
@@ -8662,9 +8662,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b774f294c8698a52db905b7308d02a8db52f1b7f"
+        "blob": "f8a7a1f67539a43b2c96c7281b716d5fab3f0df6"
       },
-      "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API."
+      "purpose": "Actor resource prediction, owned preload snapshots and direct native regression coverage. Actor resource follow-up: preserve latest UI/HBFS behavior, warm bounded immutable actor dependencies, and expose slow insertion/cull subphases. Retained or adapted to the official RC1 source/API. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "apps/openmw_tests/mwworld/testpreloadplans.cpp": {
       "upstream": null,
@@ -8867,9 +8867,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "3504a8339fb79f22c3b759ab27b954bbd5af22f2"
+        "blob": "6d2c2772d9f6db3b9b236241ab641bb15027a3ca"
       },
-      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Retained or adapted to the official RC1 source/API."
+      "purpose": "Prepare predicted exterior scenery before visibility; finish required camera geometry through existing demand semantics, wait for full arrival CPU coverage, cancel duplicate speculation, preserve prior cumulative fixes and graphics readiness boundaries. Retained or adapted to the official RC1 source/API. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "components/diagnostics/mwscript.hpp": {
       "upstream": null,
@@ -9725,9 +9725,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "a07f7483485641145f29dc63e3401ac1badbb5f3"
+        "blob": "9a49597ff8a8a70f2d227e9e940d91f8a74a2140"
       },
-      "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md."
+      "purpose": "Exterior cell preparation: bounded private render clones, arrival priority, isolated Lua package snapshots, lifecycle regressions and full-build integration. Retained or adapted to the official RC1 source/API. 2026-11-21 actor preparation, recent model reuse and incremental quest scans; see custom/town-activation/README.md. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "components/resource/scenemanager.hpp": {
       "upstream": {
@@ -9907,9 +9907,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "447bbb60f7f9b9eeea1dfd5b6f966b6c5abf8328"
+        "blob": "2f52bfd36992eb67fff26feaa45588a6a3829291"
       },
-      "purpose": "Cell streaming batch: indexed renderer unloading, validated preload plan reuse, cost-sensitive retention and cooperative resource cleanup; native regressions and complete cumulative Windows verification. Retained or adapted to the official RC1 source/API."
+      "purpose": "Cell streaming batch: indexed renderer unloading, validated preload plan reuse, cost-sensitive retention and cooperative resource cleanup; native regressions and complete cumulative Windows verification. Retained or adapted to the official RC1 source/API. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "components/sceneutil/preparationcost.hpp": {
       "upstream": null,
@@ -12729,9 +12729,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "b5b880cb9a6b3233c0298bbbcdde97cfb179a293"
+        "blob": "4a609a0d660db107ccc106926d993655fc277cf7"
       },
-      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1."
+      "purpose": "Preserve cumulative assets, build integration or supporting tests on RC1. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "custom/performance-tests/parallel.cpp": {
       "upstream": null,
@@ -12913,9 +12913,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "57e75ab74e1c8f48434deef5ef5808e04feda00b"
+        "blob": "b5cc4043527380b3ea4b377352882d6f5fc235d3"
       },
-      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Execute production progress/draw bodies against counted UI/viewer doubles, including forced current progress and unchanged graphics work. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "custom/performance-tests/test-postload-integration.py": {
       "upstream": null,
@@ -12929,9 +12929,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "661c20d7aa1d06d7623843099f8c68c4b5ba9dcc"
+        "blob": "aa97e25e8c523d626a6caac55b5e6e8b4044717f"
       },
-      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline."
+      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Track postponed collision work by registered object identity, prepare exact-scale detached collision instances before activation, and verify lifecycle/geometry parity and cumulative packaging. Retained or adapted to the official RC1 source/API. Cooperative cell-resource preparation, preserved arrival priority, six grouped settings pages, AWM v11 rebuild isolation, or their validation and packaging; preserve the cumulative baseline. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "custom/performance-tests/test-save-metadata.py": {
       "upstream": null,
@@ -12953,17 +12953,17 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "da20a89a37b63ac3666f45bae5536580aecd14cf"
+        "blob": "cc6d31f99a7a6bd88f3dd4c5d5ed4f8aa0e6e503"
       },
-      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Update counted-boundary fixture for current retention and destination-plan interfaces, extract actual preparationSeconds method and execute both batch modes without dropping existing admission checks. Retained or adapted to the official RC1 source/API. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md."
+      "purpose": "Bound compound graphics preparation by shader/buffer constituents with original finalization, and adapt bounded exterior prediction to measured resource cost and queue age; preserve all cumulative520 features and execute publication, admission and real-GL progress regressions. Update counted-boundary fixture for current retention and destination-plan interfaces, extract actual preparationSeconds method and execute both batch modes without dropping existing admission checks. Retained or adapted to the official RC1 source/API. 2026-11-20 save/load and repeated-work update; see custom/save-load-performance/README.md. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "custom/performance-tests/verify-loading-quality.py": {
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "3cc754434c733094f74e03d77b638d39a44d5353"
+        "blob": "ada75f958789bfba6f4eedc2909507c6380a404f"
       },
-      "purpose": "Require exact retention of all other production/resources paths and original loading admission/graphics lifecycle. Bind accepted ffca70e5 loading optimization to its original baseline and preserve its three source files exactly in the combined build. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions."
+      "purpose": "Require exact retention of all other production/resources paths and original loading admission/graphics lifecycle. Bind accepted ffca70e5 loading optimization to its original baseline and preserve its three source files exactly in the combined build. Selected 0.53-to-custom-RC1 backports: buffered ESM records, navmesh WAL, reference persistence/lifetime, startup progress and frame-numbered loading capture; preserve cumulative custom behavior and verify executed native/graphics regressions. 2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     },
     "custom/performance-tests/vfs.cpp": {
       "upstream": null,
@@ -14326,6 +14326,77 @@
         "blob": "747a9a69608a63d3b3caeea2ef3738fda3736568"
       },
       "purpose": "Preserve key assignments on unlocked saved lockable references; retain format-0 content behavior and intentional key removal; cover native serialization and unlock/reload/relock, and include installation/test guidance."
+    },
+    "apps/openmw/mwclass/creature.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "b5b1ff15de96d51da2d785ab8b02fc57b6d71f40"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "12a5bdb5079e058ed75344231b4ae56bb0b43f50"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "apps/openmw/mwclass/creature.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "cab1489346739c8688497aafdc03fa91dbd2aa84"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "289ea38850d6e99d34728d227381eefbb1250638"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "apps/openmw/mwclass/npc.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "b1b298196a6d2741129192a11ac4b5f7d82e5d13"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "2ebbaff032e7f423bdf6b6583121ffe08a8b9f2c"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "apps/openmw/mwclass/npc.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "3b03fc93112dc8980efa487eeb7ba888002be8c4"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "48f886693b224a4ec2e4264a10c049e8ea37aa56"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "apps/openmw/mwworld/class.hpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "a300dfb73ea9e909842f5b91d9e4d6f9a911be29"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "3de6bc21b17f122c5bc1fe615893f0c5ece2a38b"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "custom/cell-streaming/HITCH-FOLLOWUP-20261207.md": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "8d2ecd8deea074c8deef5a4145dedaf0a246b858"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
+    },
+    "custom/performance-tests/test-template-diagnostics.py": {
+      "upstream": null,
+      "ported": {
+        "mode": "100644",
+        "blob": "2710369e750fe3610e4c0369f260dfbf47cc18c9"
+      },
+      "purpose": "2026-12-07 exterior hitch follow-up: exact/animated/sheathing resource coverage, priority admission for approaching exterior cells and required arrivals, bounded template/loading diagnostics, and production/native regression evidence; preserve gameplay activation, visible readiness and cumulative custom features."
     }
   },
   "intentional_retirements": {
@@ -14380,5 +14451,13 @@
     "vulkan_in_normal_engine": false,
     "native_test_contract": "custom/053-backports/verify-tests.py",
     "meaning": "Reviewed source identity. Native execution, graphics behavior and gameplay evidence are separate."
+  },
+  "exterior_hitch_followup_20261207": {
+    "accepted_base": "ac63dfc026fa6ae2a3a345bd99a49bd51c670ce7",
+    "accepted_tree": "30719c0c8d19a78e50762f9e09229b74767efe6e",
+    "source_note": "custom/cell-streaming/HITCH-FOLLOWUP-20261207.md",
+    "mod_or_save_changes": false,
+    "in_game_performance_measured": false,
+    "visibility_and_activation_preserved": true
   }
 }

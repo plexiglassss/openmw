@@ -27,6 +27,7 @@ int corrections=0, actorCorrections=0, templates=0, instances=0, shapes=0, keys=
 int templatesBeforeFirstKey=-1, renderClones=0, clonesBeforeFirstKey=-1;
 std::vector<float> mCollisionScales, preparedScales;
 bool failOnce=false, abortOnInstance=false, abortOnKey=false, failKeyOnce=false;
+std::set<std::string> requestedTemplates;
 namespace VFS {
 struct RecursiveDirectoryIterator {
  std::shared_ptr<std::vector<Normalized>> values;std::size_t index=0;
@@ -73,7 +74,8 @@ struct SceneManager {
  const VFS::Manager* getVFS() {return &vfs;}
  bool getCachedTemplate(const Normalized&) {return false;}
  int cacheInstance(const Normalized&, bool) { ++renderClones; return 7; }
- int getTemplate(const Normalized&) {
+ int getTemplate(const Normalized& path) {
+  requestedTemplates.insert(path.value());
   ++attempts; if(failOnce){failOnce=false;throw std::runtime_error("expected failure");}
   ++templates; return 1;
  }
@@ -99,6 +101,7 @@ int mCellId=0;
 std::vector<NormalizedView> mMeshes;
 std::vector<NormalizedView> mInstanceMeshes;
 std::vector<NormalizedView> mAnimationMeshes;
+std::vector<NormalizedView> mSheathedMeshes;
 std::vector<int> mInstanceTickets;
 std::set<int> mPreloadedObjects;
 std::set<int> mPreloadedOwnedObjects; // RC1 owns non-OSG resources separately; routing doubles remain integer tokens.
@@ -110,9 +113,9 @@ tests = r'''
 void run() { mTiming=std::make_shared<SceneUtil::PreparationSample>();mCollisionScales.resize(mMeshes.size(),1.f); PreloadWork work;work.doWork(); }
 void reset() {
  corrections=actorCorrections=templates=instances=shapes=keys=attempts=0;
- scene.vfs.checks=0; mAbort=false; failOnce=false; abortOnInstance=false; abortOnKey=false; failKeyOnce=false;
+ scene.vfs.checks=0; requestedTemplates.clear(); mAbort=false; failOnce=false; abortOnInstance=false; abortOnKey=false; failKeyOnce=false;
  mTiming=std::make_shared<SceneUtil::PreparationSample>();
- mPreloadAdditionalAnimations=false; mAnimationMeshes.clear(); requestedKeys.clear(); templatesBeforeFirstKey=-1;
+ mPreloadAdditionalAnimations=false; mAnimationMeshes.clear(); mSheathedMeshes.clear(); requestedKeys.clear(); templatesBeforeFirstKey=-1;
  mPreloadInstances=true; mPreloadedObjects.clear(); mPreloadedOwnedObjects.clear(); mInstanceMeshes.clear(); mInstanceTickets.clear(); renderClones=0;clonesBeforeFirstKey=-1;
  mCollisionScales.clear();preparedScales.clear();
  scene.vfs.files={"meshes/a.nif","meshes/xanim.nif","meshes/xanim.kf"};
@@ -181,7 +184,42 @@ int main() {
  assert(cancelled.doWorkSlice() && instances==before && mTiming->mComplete && !mTiming->mSuccessful);
  reset();Misc::sliced=false;mMeshes.assign(2000,NormalizedView("a.nif"));mCollisionScales.resize(mMeshes.size(),1.f);
  PreloadWork unsliced;assert(unsliced.doWorkSlice() && instances==2000 && mTiming->mSlices==1);
- std::cout << "PASS: actual preload body preserves instance counts, aliases, keyframes, missing paths, next-job refresh, retries and aborts; 2000 repeated paths resolve once\n";
+
+ // A KF redirects an animated object root, not an NPC body-part attachment
+ // using that same source name. Both exact templates must be ready.
+ reset();mMeshes={NormalizedView("direct.nif")};mInstanceMeshes=mMeshes;
+ scene.vfs.files.insert({"meshes/direct.nif","meshes/xdirect.nif","meshes/xdirect.kf"});
+ run();assert(requestedTemplates.contains("meshes/direct.nif") && requestedTemplates.contains("meshes/xdirect.nif"));
+ assert(templates==2 && instances==2 && renderClones==2 && keys==1);
+ // Missing redirected geometry must not suppress a valid exact model.
+ reset();mMeshes={NormalizedView("direct.nif")};
+ scene.vfs.files.insert("meshes/direct.nif");run();
+ assert(templates==1 && requestedTemplates.contains("meshes/direct.nif") && instances==1);
+ // A missing original may still have a usable animated variant.
+ reset();mMeshes={NormalizedView("direct.nif")};
+ scene.vfs.files.insert("meshes/xdirect.nif");run();
+ assert(templates==1 && requestedTemplates.contains("meshes/xdirect.nif") && instances==1);
+ // Optional sheathing assets use the exact _sh path, run before render clones,
+ // and do not prepare collision for non-world attachments.
+ reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;
+ mSheathedMeshes={NormalizedView("gear/sword.nif"),NormalizedView("gear/sword.nif"),NormalizedView("meshes/gear/shield.nif")};
+ scene.vfs.files.insert({"meshes/gear/sword_sh.nif","meshes/gear/shield_sh.nif"});
+ run();assert(templates==3 && instances==1 && shapes==0 && renderClones==1);
+ assert(requestedTemplates.contains("meshes/gear/sword_sh.nif") && requestedTemplates.contains("meshes/gear/shield_sh.nif"));
+ assert(mTiming->mAssets==3);
+ // No missing _sh error-marker template is created, and an absent optional
+ // sheath never prevents the ordinary weapon or shield model from preparing.
+ reset();mMeshes={NormalizedView("a.nif")};mSheathedMeshes={NormalizedView("a.nif")};
+ run();assert(templates==1 && !requestedTemplates.contains("meshes/a_sh.nif"));
+ // Settings-off collection supplies no candidates even if the VFS has a sheath.
+ reset();mMeshes={NormalizedView("a.nif")};scene.vfs.files.insert("meshes/a_sh.nif");
+ run();assert(templates==1 && !requestedTemplates.contains("meshes/a_sh.nif"));
+ // Cancellation after one variant must stop before the other variant or sheath.
+ reset();mMeshes={NormalizedView("direct.nif")};mSheathedMeshes={NormalizedView("a.nif")};
+ scene.vfs.files.insert({"meshes/direct.nif","meshes/xdirect.nif","meshes/a_sh.nif"});
+ abortOnInstance=true;run();assert(templates==1 && requestedTemplates.contains("meshes/direct.nif"));
+ assert(!requestedTemplates.contains("meshes/xdirect.nif") && !requestedTemplates.contains("meshes/a_sh.nif"));
+ std::cout << "PASS: actual preload body preserves instance counts, aliases, keyframes, missing paths, next-job refresh, retries and aborts; exact and animated templates, sheathed assets, no sheath collision and cancellation verified; 2000 repeated paths resolve once\n";
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

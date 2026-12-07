@@ -3,8 +3,9 @@
 This source-preservation check is additional to native graphics/readiness tests;
 it does not establish visual parity or performance on the user's installed mods.
 The accepted optimization is checked against its original baseline. The Reporter
-blobs remain exact; LoadingScreen accepts only the pinned upstream frame-copy
-repair while keeping progress, admission and graphics service unchanged. Other
+blobs remain exact; LoadingScreen accepts the pinned upstream frame-copy repair
+and an enumerated diagnostic-only scope delta. Removing exactly those scopes
+must reproduce the full earlier file, preserving progress, admission and graphics service. Other
 cumulative changes are checked by the RC1 source plan and feature regressions.
 """
 from pathlib import Path
@@ -18,6 +19,7 @@ BASE = '8f466b0b6c736c12d7f5a76eebf6cf46434a0017'
 PERFORMANCE = 'ffca70e561427c3b54ec3e1972db3ce0fc20a0a3'
 FRAME_COPY_UPSTREAM = 'd559b39faf7c357ffe2b7727794210899597d56c'
 FRAME_COPY_PORT_BLOB = 'ba893b9cd0093084186694185c2e91bfaac6754f'
+LOADING_DIAGNOSTICS_BLOB = '536e96d9f95e17175e2673dc98962c627f5a55a9'
 FRAME_COPY_BASE = 'e0e11148592690f5381bd613e0d24328b3101502'
 LOADING_SCREEN = 'apps/openmw/mwgui/loadingscreen.cpp'
 
@@ -35,6 +37,33 @@ def body(source, signature):
     return source[start:end]
 
 
+def without_loading_diagnostics(source):
+    """Remove only the exact reviewed RAII additions, never arbitrary diagnostics/code."""
+    replacements = [
+        ('#include <components/diagnostics/loading.hpp>\n', ''),
+        ('        Diagnostics::Loading::Timer drawTiming(Diagnostics::Loading::Stage::LoadingDraw);\n\n', ''),
+    ]
+    for stage, statement in [
+        ('LoadingInput', 'MWBase::Environment::get().getInputManager()->update(0, true, true);'),
+        ('LoadingEvent', 'mViewer->eventTraversal();'),
+        ('LoadingUpdate', 'mViewer->updateTraversal();'),
+        ('LoadingRender', 'mViewer->renderingTraversals();'),
+        ('LoadingAdvance', 'mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());'),
+    ]:
+        wrapped = (
+            '        {\n'
+            f'            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::{stage});\n'
+            f'            {statement}\n'
+            '        }'
+        )
+        replacements.append((wrapped, '        ' + statement))
+    for inserted, original in replacements:
+        if source.count(inserted) != 1:
+            raise RuntimeError('Missing, duplicated or modified reviewed loading diagnostic scope: ' + inserted)
+        source = source.replace(inserted, original, 1)
+    return source
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--output', type=Path, required=True)
@@ -50,11 +79,14 @@ def main():
     for path in sorted(expected):
         accepted = git('show', PERFORMANCE + ':' + path)
         if path == LOADING_SCREEN:
-            # This is the reviewed !5788 backport, not permission to change other
-            # loading behavior. The entire adapted source remains blob-bound.
-            if git('rev-parse', 'HEAD:' + path).decode().strip() != FRAME_COPY_PORT_BLOB:
-                raise RuntimeError('Reviewed frame-copy port changed: ' + path)
+            # This is the reviewed !5788 backport plus diagnostic scopes, not
+            # permission to change admission, loading or graphics behavior.
+            if git('rev-parse', 'HEAD:' + path).decode().strip() != LOADING_DIAGNOSTICS_BLOB:
+                raise RuntimeError('Reviewed loading diagnostics source changed: ' + path)
             accepted = git('show', 'HEAD:' + path)
+            previous = git('cat-file', 'blob', FRAME_COPY_PORT_BLOB).decode()
+            if without_loading_diagnostics(accepted.decode()) != previous:
+                raise RuntimeError('Loading diagnostics changed behavior outside the exact reviewed scopes')
         if git('show', 'HEAD:' + path) != accepted:
             raise RuntimeError('Accepted loading optimization changed in committed build: ' + path)
         # Git's Windows checkout can use CRLF. Compare normalized text bytes so
@@ -66,7 +98,7 @@ def main():
     path = LOADING_SCREEN
     before = git('show', BASE + ':' + path).decode()
     optimized = git('show', PERFORMANCE + ':' + path).decode()
-    after = (ROOT / path).read_text()
+    after = without_loading_diagnostics((ROOT / path).read_text())
     unchanged = [
         'double LoadingScreen::getTargetFrameRate() const',
         'void LoadingScreen::loadingOn()', 'void LoadingScreen::loadingOff()',
@@ -112,11 +144,14 @@ def main():
         'admitted_graphics_service_unchanged': True,
         'accepted_optimization_all_other_production_files_unchanged': True,
         'loading_optimization_preserved_in_combined_build': True,
-        'source_comparison': 'exact Reporter Git blobs and pinned frame-copy port blob; '
-                             'all progress/admission/graphics service bodies preserved; '
+        'source_comparison': 'exact Reporter Git blobs and pinned loading-diagnostics blob; '
+                             'removal of exactly seven reviewed additions reproduces the full frame-copy port blob; '
+                             'all normalized progress/admission/graphics service bodies preserved; '
                              'working source bytes after CRLF normalization',
         'frame_copy_upstream': FRAME_COPY_UPSTREAM,
         'frame_copy_port_blob': FRAME_COPY_PORT_BLOB,
+        'loading_diagnostics_blob': LOADING_DIAGNOSTICS_BLOB,
+        'loading_diagnostics_semantic_delta': 'none; enumerated RAII timing scopes only',
         'save_body_preserved_from': FRAME_COPY_BASE,
         'save_body_only_change': 'request the next loading background immediately before the existing screenshot',
         'unchanged_progress_methods': preserved_progress,
@@ -126,7 +161,7 @@ def main():
                        'gameplay are separate.',
     }
     args.output.write_text(json.dumps(result, indent=2) + '\n')
-    print('PASS: accepted loading optimization preserved; its scene activation, view distance, resources, readiness and admitted graphics work unchanged')
+    print('PASS: exact diagnostic scopes preserve the accepted loading implementation; scene activation, view distance, resources, readiness and admitted graphics work unchanged')
 
 
 if __name__ == '__main__':

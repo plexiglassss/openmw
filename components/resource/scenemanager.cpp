@@ -1357,12 +1357,17 @@ namespace Resource
         }
         if (obj)
             return osg::ref_ptr<const osg::Node>(static_cast<osg::Node*>(obj.get()));
+        Diagnostics::Loading::TemplateMiss miss(path.value());
         return mPendingTemplates.get(std::string(path.value()), [&]() -> osg::ref_ptr<const osg::Node> {
             const std::shared_lock settingsLock(mModelSettingsMutex);
             // Another producer may have published between our first lookup and
             // joining the pending registry. Recheck before loading anything.
             if (auto cached = mCache->getRefFromObjectCache(path))
+            {
+                miss.setReason(Diagnostics::Loading::TemplateMissReason::CacheRecheck);
                 return static_cast<osg::Node*>(cached.get());
+            }
+            miss.setReason(Diagnostics::Loading::TemplateMissReason::Prepared);
             Diagnostics::Scope prepareTiming("model", "template", "prepare");
             Diagnostics::Loading::Timer prepareLoading(Diagnostics::Loading::Stage::TemplatePrepare);
             osg::ref_ptr<osg::Node> loaded;
@@ -1403,7 +1408,8 @@ namespace Resource
                 mCache->addEntryToObjectCache(path.value(), loaded);
             }
             return loaded;
-        }, [](const auto& future) {
+        }, [&](const auto& future) {
+            miss.setReason(Diagnostics::Loading::TemplateMissReason::Waited);
             Diagnostics::Scope timing("model", "template", "waitForPreparation");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateWait);
             return future.get();
