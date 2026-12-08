@@ -126,6 +126,63 @@ namespace
         EXPECT_NE(posedVertices(*fixture.rig), picked);
     }
 
+    // Models an attached osg::Array with an allocated object but no usable
+    // backing storage, as observed in the 2026-12-08 Windows crash dump.
+    class NullBackingVec4Array : public osg::Vec4Array
+    {
+    public:
+        const GLvoid* getDataPointer() const override { return nullptr; }
+    };
+
+    TEST(GpuSkinning, ReplacesTangentArraysWithUnavailableBackingStorage)
+    {
+        RigFixture fixture;
+        auto first = fixture.frame(1);
+        ASSERT_TRUE(first);
+
+        osg::ref_ptr<NullBackingVec4Array> tangent = new NullBackingVec4Array;
+        tangent->assign(3, osg::Vec4f(1, 0, 0, -1));
+        osg::ref_ptr<NullBackingVec4Array> fallback = new NullBackingVec4Array;
+        fallback->assign(3, osg::Vec4f(0, 1, 0, 1));
+        first->setTexCoordArray(7, tangent, osg::Array::BIND_PER_VERTEX);
+        first->setVertexAttribArray(SceneUtil::FallbackTangentAttribute, fallback, osg::Array::BIND_PER_VERTEX);
+
+        fixture.frame(2);
+        auto repaired = fixture.frame(3);
+        ASSERT_EQ(repaired, first);
+        auto* repairedTangent = dynamic_cast<osg::Vec4Array*>(repaired->getTexCoordArray(7));
+        auto* repairedFallback
+            = dynamic_cast<osg::Vec4Array*>(repaired->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+        ASSERT_NE(repairedTangent, nullptr);
+        ASSERT_NE(repairedFallback, nullptr);
+        EXPECT_NE(repairedTangent, tangent.get());
+        EXPECT_NE(repairedFallback, fallback.get());
+        EXPECT_NE(repairedTangent->getDataPointer(), nullptr);
+        EXPECT_NE(repairedFallback->getDataPointer(), nullptr);
+        EXPECT_EQ((*repairedTangent)[2], osg::Vec4f(1, 0, 0, -1));
+        EXPECT_EQ((*repairedFallback)[2], osg::Vec4f(0, 1, 0, 1));
+    }
+
+    TEST(GpuSkinning, RejectsSourceTangentsWithoutBackingStorage)
+    {
+        RigFixture fixture;
+        osg::ref_ptr<NullBackingVec4Array> tangent = new NullBackingVec4Array;
+        tangent->assign(3, osg::Vec4f(1, 0, 0, -1));
+        osg::ref_ptr<NullBackingVec4Array> fallback = new NullBackingVec4Array;
+        fallback->assign(3, osg::Vec4f(0, 1, 0, 1));
+        fallback->setUserValue(SceneUtil::FallbackTangentUserValue, true);
+        fixture.source->setTexCoordArray(7, tangent, osg::Array::BIND_PER_VERTEX);
+        fixture.source->setVertexAttribArray(
+            SceneUtil::FallbackTangentAttribute, fallback, osg::Array::BIND_PER_VERTEX);
+        fixture.rig->setSourceGeometry(fixture.source);
+
+        auto rendered = fixture.frame(1);
+        ASSERT_TRUE(rendered);
+        EXPECT_EQ(rendered->getTexCoordArray(7), nullptr);
+        EXPECT_EQ(rendered->getVertexAttribArray(SceneUtil::FallbackTangentAttribute), nullptr);
+        EXPECT_EQ(posedVertices(*rendered).size(), 3u);
+    }
+
     TEST(GpuSkinning, RecoversClearedCpuTangentBuffers)
     {
         RigFixture fixture;
