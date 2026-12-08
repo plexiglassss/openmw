@@ -159,6 +159,8 @@ namespace
         EXPECT_NE(repairedFallback, fallback.get());
         EXPECT_NE(repairedTangent->getDataPointer(), nullptr);
         EXPECT_NE(repairedFallback->getDataPointer(), nullptr);
+        EXPECT_EQ(repairedTangent->getVertexBufferObject(), repaired->getVertexArray()->getVertexBufferObject());
+        EXPECT_EQ(repairedFallback->getVertexBufferObject(), repaired->getVertexArray()->getVertexBufferObject());
         EXPECT_EQ((*repairedTangent)[2], osg::Vec4f(1, 0, 0, -1));
         EXPECT_EQ((*repairedFallback)[2], osg::Vec4f(0, 1, 0, 1));
     }
