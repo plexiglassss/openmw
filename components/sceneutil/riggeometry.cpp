@@ -217,7 +217,11 @@ namespace SceneUtil
             }
         }
 
-        if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
+        // Do not publish a partial tangent attribute in a CPU clone. If
+        // shader generation fills the source later, skinCpu will attach the
+        // completed array to this buffer before drawing.
+        if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7));
+            tangents && tangents->size() == from.getVertexArray()->getNumElements())
         {
             osg::ref_ptr<osg::Array> tangentArray
                 = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
@@ -232,7 +236,7 @@ namespace SceneUtil
             fallbackTangents->getUserValue(FallbackTangentUserValue, fallbackTangent);
         if (!fallbackTangent)
             fallbackTangents = nullptr;
-        if (fallbackTangents)
+        if (fallbackTangents && fallbackTangents->size() == from.getVertexArray()->getNumElements())
         {
             osg::ref_ptr<osg::Array> tangentArray
                 = static_cast<osg::Array*>(fallbackTangents->clone(osg::CopyOp::DEEP_COPY_ALL));
