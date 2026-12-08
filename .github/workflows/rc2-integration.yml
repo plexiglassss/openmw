@@ -59,7 +59,26 @@ jobs:
             done < rc2-merge-audit/conflicts.txt
             cat rc2-merge-audit/merge-output.txt
             cat rc2-merge-audit/conflicts.txt
-            exit 1
+            printf '%s\n' \
+              'apps/openmw/engine.cpp' \
+              'apps/openmw/mwlua/uibindings.cpp' \
+              'components/lua_ui/element.cpp' \
+              'components/lua_ui/element.hpp' \
+              'components/lua_ui/widget.cpp' \
+              'components/lua_ui/widget.hpp' \
+              'components/vfs/registerarchives.cpp' > rc2-merge-audit/expected-conflicts.txt
+            if ! diff -u rc2-merge-audit/expected-conflicts.txt rc2-merge-audit/conflicts.txt; then
+              echo 'New/unreviewed conflict detected. Stopping without pushing.'
+              exit 1
+            fi
+            python3 -m py_compile custom/rc2/resolve_merge.py
+            python3 custom/rc2/resolve_merge.py
+            git add -- $(cat rc2-merge-audit/conflicts.txt)
+            if test -n "$(git ls-files -u)"; then
+              echo 'Unmerged index remains after reviewed resolutions.'
+              exit 1
+            fi
+            echo 'All seven conflicts resolved with reviewed combined implementations' | tee rc2-merge-audit/merge-status.txt
           fi
           git diff --cached --check
           git diff --cached --stat > rc2-merge-audit/merged-diff-stat.txt
