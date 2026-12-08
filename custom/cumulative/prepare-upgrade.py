@@ -31,13 +31,13 @@ def native_tests(path):
     return {**identity(path), "tests": len(cases), "failures": 0, "errors": 0, "disabled": 0, "skipped": 0}
 
 
-def prepare(root, source_root, menu_qol=False, deleveler=False, town_performance=False, rc1=False):
-    town_performance = town_performance or rc1
+def prepare(root, source_root, menu_qol=False, deleveler=False, town_performance=False, rc1=False, rc2=False):
+    town_performance = town_performance or rc1 or rc2
     if root == source_root or root != source_root / "install":
         raise ValueError("Only the repository's fresh CI install directory is supported")
     if (root / "UPGRADE-PRESERVATION.json").exists() or (root / "verification/CI-PACKAGE-SHA256.json").exists():
         raise ValueError("Package was already prepared; rebuild the fresh CI install tree")
-    prefix = "rc1" if rc1 else ("town-performance" if town_performance else ("deleveler" if deleveler else ("menu-qol" if menu_qol else "cumulative")))
+    prefix = "rc2" if rc2 else ("rc1" if rc1 else ("town-performance" if town_performance else ("deleveler" if deleveler else ("menu-qol" if menu_qol else "cumulative"))))
     include_menu = menu_qol or deleveler or town_performance
     for name in ("openmw.exe", "openmw-launcher.exe", "defaults.bin", "CI-ID.txt", "components-tests.xml", "openmw-tests.xml",
                  f"{prefix}-source-manifest.json", f"{prefix}-build-source-manifest.json", *REQUIRED_RUNTIME):
@@ -51,7 +51,17 @@ def prepare(root, source_root, menu_qol=False, deleveler=False, town_performance
     source_plan_hash = identity(source_plan_path)["sha256"]
     historical_manifests = {}
     historical_town_plan = None
-    if rc1:
+    if rc2:
+        spec = importlib.util.spec_from_file_location("rc2_package_sources", source_root / "custom/rc2/package-sources.py")
+        rc2_sources = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(rc2_sources)
+        current, historical, historical_town_plan = rc2_sources.verify(source_root, root, commit)
+        rc2_sources.require_rc2_cases(root)
+        manifests = {name: {**identity(root / name), "commit": row["commit"], "phase": row["phase"]}
+                     for name, row in current.items()}
+        historical_manifests = {name: {**identity(root / name), "commit": row["commit"], "phase": row["phase"]}
+                                for name, row in historical.items()}
+    elif rc1:
         spec = importlib.util.spec_from_file_location("rc1_package_sources", source_root / "custom/rc1/package-sources.py")
         rc1_sources = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(rc1_sources)
@@ -75,7 +85,7 @@ def prepare(root, source_root, menu_qol=False, deleveler=False, town_performance
     deleveler_resources = {}
     native_layout_parity = {}
     if town_performance:
-        baseline = (historical_town_plan if rc1 else json.loads(source_plan_path.read_text()))["baseline"]
+        baseline = (historical_town_plan if rc1 or rc2 else json.loads(source_plan_path.read_text()))["baseline"]
         historical_plan = subprocess.check_output(
             ["git", "show", f"{baseline}:custom/deleveler/source-plan.json"], cwd=source_root)
         historical_plan_hash = hashlib.sha256(historical_plan).hexdigest()
@@ -218,9 +228,9 @@ def prepare(root, source_root, menu_qol=False, deleveler=False, town_performance
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("--menu-qol", "--deleveler", "--town-performance", "--rc1")):
-        raise SystemExit("Usage: prepare-upgrade.py install [--menu-qol|--deleveler|--town-performance|--rc1]")
+    if len(sys.argv) not in (2, 3) or (len(sys.argv) == 3 and sys.argv[2] not in ("--menu-qol", "--deleveler", "--town-performance", "--rc1", "--rc2")):
+        raise SystemExit("Usage: prepare-upgrade.py install [--menu-qol|--deleveler|--town-performance|--rc1|--rc2]")
     option = sys.argv[2] if len(sys.argv) == 3 else None
     prepare(Path(sys.argv[1]).resolve(), ROOT, menu_qol=option == "--menu-qol", deleveler=option == "--deleveler",
-            town_performance=option == "--town-performance", rc1=option == "--rc1")
+            town_performance=option == "--town-performance", rc1=option == "--rc1", rc2=option == "--rc2")
     print("PASS: exact merged defaults; complete bootstrap and runtime files retained; no CI files removed.")
