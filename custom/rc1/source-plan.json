@@ -385,9 +385,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "c4ec5b90e64497eb11aa0778ebb58be55aba3841"
+        "blob": "a8366b7443eafe2cdfa56016161e6a149f67a039"
       },
-      "status": "exactly_retained"
+      "status": "adapted_for_rc1"
     },
     "apps/components_tests/sceneutil/testinstancepreparation.cpp": {
       "cumulative": {
@@ -3223,7 +3223,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "46a1a88c84c5146ad03136bc09c456be3db3b436"
+        "blob": "d629467e1a7fb42582436a032784b070cddd219f"
       },
       "status": "adapted_for_rc1"
     },
@@ -3234,7 +3234,7 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "b71dd88ef4b83beb7d2c4195427fb9d0e603e08b"
+        "blob": "c7b22ce95a1ed38d7c2f22d3b3381eee039165f9"
       },
       "status": "adapted_for_rc1"
     },
@@ -6263,9 +6263,9 @@
       "upstream": null,
       "ported": {
         "mode": "100644",
-        "blob": "c4ec5b90e64497eb11aa0778ebb58be55aba3841"
+        "blob": "a8366b7443eafe2cdfa56016161e6a149f67a039"
       },
-      "purpose": "Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API."
+      "purpose": "Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API. 2026-12-08: added focused regression coverage for cleared CPU tangent buffers, late shader-generated tangents, malformed attribute lengths and private VBO ownership."
     },
     "apps/components_tests/sceneutil/testinstancepreparation.cpp": {
       "upstream": null,
@@ -9934,9 +9934,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "46a1a88c84c5146ad03136bc09c456be3db3b436"
+        "blob": "d629467e1a7fb42582436a032784b070cddd219f"
       },
-      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API."
+      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API. 2026-12-08: guard CPU skinning against absent or undersized destination tangent arrays, resynchronize late source attributes and avoid publishing invalid partial arrays."
     },
     "components/sceneutil/riggeometry.hpp": {
       "upstream": {
@@ -9945,9 +9945,9 @@
       },
       "ported": {
         "mode": "100644",
-        "blob": "b71dd88ef4b83beb7d2c4195427fb9d0e603e08b"
+        "blob": "c7b22ce95a1ed38d7c2f22d3b3381eee039165f9"
       },
-      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API."
+      "purpose": "Support location-specific shader state and mesh-authored maps, preserve the ordinary scene and handle shader stages safely. Guarded GPU NIF skinning with immutable vertex arrays, double-buffered palettes, matching object/shadow/depth deformation, posed CPU picking and custom-program fallbacks; preserve cumulative Windows features and execute native/GL regressions. Retained or adapted to the official RC1 source/API. 2026-12-08: retire cached tangent-array pointers to prevent stale source observations when shaders replace arrays."
     },
     "components/sceneutil/riggeometryosgaextension.cpp": {
       "upstream": {
