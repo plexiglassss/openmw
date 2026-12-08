@@ -152,8 +152,8 @@ jobs:
             git worktree remove --force preservation-town
             if ($LASTEXITCODE) { throw 'Cannot remove historical cumulative worktree' }
           }
-          python custom/rc1/verify-source.py
-          if ($LASTEXITCODE) { throw 'RC1 port source verification failed' }
+          python custom/rc2/verify-source.py
+          if ($LASTEXITCODE) { throw 'RC2 dual-source preservation failed' }
       - name: Check RC1 package evidence separation
         run: python custom/rc1/test-package-sources.py
       - name: Reject missing built-in Lua entry scripts and helpers
@@ -303,11 +303,11 @@ jobs:
       - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba
         with:
           version: v0.18.0
-      - name: Verify committed RC1 build source and lookup optimization
+      - name: Verify committed RC2 build source and lookup optimization
         shell: pwsh
         run: |
-          python custom/rc1/verify-source.py --phase build
-          if ($LASTEXITCODE) { throw 'RC1 build source or loading-stage rollback validation failed' }
+          python custom/rc2/verify-source.py --phase build
+          if ($LASTEXITCODE) { throw 'RC2 source or rollback validation failed' }
       - name: Record dependency versions
         shell: bash
         run: sed '/^\s*#/d; /^\s*$/d' CI/deps_versions.msvc.sh >> "$GITHUB_ENV"
@@ -323,12 +323,12 @@ jobs:
           if ($LASTEXITCODE) { throw 'Dependency manifest download failed' }
           $lines = Get-Content "$manifest"
           $parts = -split $lines[1]
-          $archiveName = 'vcpkg-x64-windows-2022-2026-10-10.7z'
-          $releaseUrl = "https://github.com/OpenMW/openmw-deps-build/releases/download/2026-10-10/$archiveName"
+          $archiveName = 'vcpkg-x64-windows-2022-2026-11-05.7z'
+          $releaseUrl = "https://github.com/OpenMW/openmw-deps-build/releases/download/2026-11-05/$archiveName"
           if ($parts.Count -ne 2 -or $parts[1] -ne $archiveName -or $lines[0] -ne $releaseUrl) {
             throw 'Dependency manifest no longer identifies the pinned original release asset'
           }
-          curl --fail --retry 3 --connect-timeout 20 --max-time 300 -L -H 'Accept: application/octet-stream' -H "Authorization: Bearer $env:OPENMW_RELEASE_TOKEN" -o $archiveName https://api.github.com/repos/OpenMW/openmw-deps-build/releases/assets/626672698
+          curl --fail --retry 3 --connect-timeout 20 --max-time 300 -L -H 'Accept: application/octet-stream' -H "Authorization: Bearer $env:OPENMW_RELEASE_TOKEN" -o $archiveName https://api.github.com/repos/OpenMW/openmw-deps-build/releases/assets/714945192
           if ($LASTEXITCODE) { throw 'Dependency archive download failed' }
           if ((Get-FileHash $parts[1] -Algorithm SHA512).Hash -ne $parts[0]) { throw 'Dependency hash mismatch' }
           7z x -y "-ovcpkg-x64-windows-2022-${{ env.VCPKG_TAG }}" $parts[1]
@@ -915,10 +915,11 @@ jobs:
           Copy-Item deleveler-source-manifest.json,deleveler-build-source-manifest.json install/
           Copy-Item custom/deleveler/README.md install/NATIVE-DELEVELER.md
           Copy-Item town-performance-source-manifest.json,town-performance-build-source-manifest.json install/
-          Copy-Item rc1-source-manifest.json,rc1-build-source-manifest.json install/
+          Copy-Item rc2-source-manifest.json,rc2-build-source-manifest.json install/
           Copy-Item custom/save-load-performance/README.md install/SAVE-LOAD-PERFORMANCE.md
           Copy-Item atomic-save-windows.log,save-load-content-mapping.json install/
-          Copy-Item custom/rc1/README.md install/RC1-PORT.md
+          Copy-Item custom/rc1/README.md install/RC1-PORT-HISTORY.md
+          Copy-Item custom/rc2/README.md install/RC2-CUSTOM-BASELINE.md
           Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
           Copy-Item backport-native-verification.json install/
           Copy-Item custom/loading-frame-copy/README.md install/LOADING-FRAME-COPY.md
@@ -957,10 +958,10 @@ jobs:
           Copy-Item Quest_Guider_Lite_Incremental_Nearby_Queries_v1.0.zip install/
           Copy-Item custom/cell-streaming/SCENERY-CONTINUITY.md install/SCENERY-CONTINUITY.md
           Copy-Item cell-streaming-tests.json,cell-packages-legacy.xml install/
-          "Commit ${{ env.CUMULATIVE_COMMIT }}`nCombined native performance: UI geometry reuse, live compiled magic queries and shared typed cell snapshots; see COMBINED-PERFORMANCE.md`nFour optional mod adapters, TES3 actor neighbours, paging model decoding and same-executable cumulative comparison included`nNative Travel Tooltips, If The Key Fits and Been There, Done That; Options -> Custom -> Tooltips; see SETTINGS-MENU-REPAIR.md and NATIVE-TOOLTIPS.md`nNative world map location icons preserved; no AWM dependency; see NATIVE-MAP-ICONS.md`nLua UI image inheritance repair: actual Image regression required in optimized and legacy modes`nExperimental performance candidates retained: gameplay speedup has not been accepted`nOfficial OpenMW 0.52 RC1 baseline 4ff261bf7c0d42a6cc06dd1ebc5d451802cff055`nRC1 source: rc1-source-manifest.json`nCompiled source: rc1-build-source-manifest.json; lookup optimization is committed`nHistorical cumulative source: town-performance-source-manifest.json`nPreserved combined Continue and native deleveler source ce3d5a2e981999df432cf8df416352cc85842e97`nHistorical feature source manifests retain their original commits`nNative tests use the bundled CI Lua runtime; installed custom replacements, in-game appearance and game FPS remain untested`nComplete standard engine package includes bootstrap and runtime; user modlist configuration and optional FG remain separate" | Set-Content install/CI-ID.txt
-          python custom/combined-performance/prepare-package.py install --rc1
+          "Commit ${{ env.CUMULATIVE_COMMIT }}`nCombined native performance: UI geometry reuse, live compiled magic queries and shared typed cell snapshots; see COMBINED-PERFORMANCE.md`nFour optional mod adapters, TES3 actor neighbours, paging model decoding and same-executable cumulative comparison included`nNative Travel Tooltips, If The Key Fits and Been There, Done That; Options -> Custom -> Tooltips; see SETTINGS-MENU-REPAIR.md and NATIVE-TOOLTIPS.md`nNative world map location icons preserved; no AWM dependency; see NATIVE-MAP-ICONS.md`nLua UI image inheritance repair: actual Image regression required in optimized and legacy modes`nExperimental performance candidates retained: gameplay speedup has not been accepted`nOfficial OpenMW 0.52 RC2 baseline 6faeafe1b60997cb2234b1a0d682f4cd451c77c4 (custom RC1 history preserved)`nRC2 source: rc2-source-manifest.json`nCompiled source: rc2-build-source-manifest.json; lookup optimization is committed`nHistorical cumulative source: town-performance-source-manifest.json`nPreserved combined Continue and native deleveler source ce3d5a2e981999df432cf8df416352cc85842e97`nHistorical feature source manifests retain their original commits`nNative tests use the bundled CI Lua runtime; installed custom replacements, in-game appearance and game FPS remain untested`nComplete standard engine package includes bootstrap and runtime; user modlist configuration and optional FG remain separate" | Set-Content install/CI-ID.txt
+          python custom/combined-performance/prepare-package.py install --rc2
           if ($LASTEXITCODE) { throw 'Combined candidate tools, adapters or native verification packaging failed' }
-          python custom/cumulative/prepare-upgrade.py install --rc1
+          python custom/cumulative/prepare-upgrade.py install --rc2
           if ($LASTEXITCODE) { throw 'Complete package runtime or defaults verification failed' }
           ./custom/cumulative/check-startup.ps1 -PackageRoot install -EvidenceRoot package-startup
           Copy-Item -LiteralPath package-startup -Destination install/verification/startup -Recurse
@@ -989,7 +990,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Final Windows distribution inventory validation failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: openmw-0.52-rc1-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
+          name: openmw-0.52-rc2-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
           path: install/*
           if-no-files-found: error
       - name: Retain compiled companion tools if later packaging verification fails
@@ -1073,8 +1074,8 @@ jobs:
             menu-qol-build-source-manifest.json
             deleveler-source-manifest.json
             deleveler-build-source-manifest.json
-            rc1-source-manifest.json
-            rc1-build-source-manifest.json
+            rc2-source-manifest.json
+            rc2-build-source-manifest.json
             town-performance-source-manifest.json
             town-performance-build-source-manifest.json
             message-position-source-manifest.json
