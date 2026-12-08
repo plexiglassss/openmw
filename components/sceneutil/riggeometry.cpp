@@ -485,10 +485,11 @@ namespace SceneUtil
         // Recover it from the source using the CPU geometry's dedicated VBO.
         const auto syncTangentArray = [&](const osg::Vec4Array* source, osg::Vec4Array* destination,
                                           bool fallback) -> osg::Vec4Array* {
-            if (!source || source->size() != positionSrc->size())
+            if (!source || source->size() != positionSrc->size()
+                || (source->size() && !source->getDataPointer()))
             {
-                // Malformed or absent tangent data must not remain bound in the
-                // CPU draw geometry, where the shader could read past the end.
+                // Do not bind an array without live CPU storage, even if its
+                // reported length matches the vertices.
                 if (destination)
                 {
                     if (fallback)
@@ -498,19 +499,39 @@ namespace SceneUtil
                 }
                 return nullptr;
             }
-            if (!destination)
-            {
+
+            const auto cloneTangentArray = [&]() -> osg::Vec4Array* {
                 osg::ref_ptr<osg::Array> copy
                     = static_cast<osg::Array*>(source->clone(osg::CopyOp::DEEP_COPY_ALL));
+                if (!copy || (source->size() && !copy->getDataPointer()))
+                {
+                    if (fallback)
+                        geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    else
+                        geom.setTexCoordArray(7, nullptr);
+                    return nullptr;
+                }
                 copy->setVertexBufferObject(positionDst->getVertexBufferObject());
                 if (fallback)
                     geom.setVertexAttribArray(FallbackTangentAttribute, copy, osg::Array::BIND_PER_VERTEX);
                 else
                     geom.setTexCoordArray(7, copy, osg::Array::BIND_PER_VERTEX);
                 return static_cast<osg::Vec4Array*>(copy.get());
-            }
+            };
+
+            // An osg::Array can remain attached after its CPU storage is
+            // discarded. Length checks alone did not prevent the crash at
+            // RigGeometry::skinCpu (write through a null backing pointer).
+            if (!destination || (destination->size() && !destination->getDataPointer()))
+                return cloneTangentArray();
+
+            // Preserve existing array identity on ordinary empty/short CPU
+            // clones, which can be repaired by assign() without replacement.
             if (destination->size() != source->size())
                 destination->assign(source->begin(), source->end());
+            if (destination->size() != source->size()
+                || (destination->size() && !destination->getDataPointer()))
+                return cloneTangentArray();
             return destination;
         };
 
@@ -542,12 +563,27 @@ namespace SceneUtil
                 if (normalDst)
                     (*normalDst)[vertex] = osg::Matrixf::transform3x3((*normalSrc)[vertex], resultMat);
 
+                // A shader/visitor can discard array storage after the
+                // prepass above. Never write through a null backing pointer.
+                if (tangentDst && (!tangentDst->getDataPointer() || !tangentSrc->getDataPointer()
+                                      || vertex >= tangentDst->size() || vertex >= tangentSrc->size()))
+                {
+                    geom.setTexCoordArray(7, nullptr);
+                    tangentDst = nullptr;
+                }
                 if (tangentDst)
                 {
                     const osg::Vec4f& srcTangent = (*tangentSrc)[vertex];
                     osg::Vec3f transformedTangent = osg::Matrixf::transform3x3(
                         osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
                     (*tangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
+                }
+                if (fallbackTangentDst
+                    && (!fallbackTangentDst->getDataPointer() || !fallbackTangentSrc->getDataPointer()
+                        || vertex >= fallbackTangentDst->size() || vertex >= fallbackTangentSrc->size()))
+                {
+                    geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    fallbackTangentDst = nullptr;
                 }
                 if (fallbackTangentDst)
                 {
