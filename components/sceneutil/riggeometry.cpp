@@ -165,14 +165,6 @@ namespace SceneUtil
             mGeometry[i] = nullptr;
 
         mSourceGeometry = sourceGeometry;
-
-        mSourceTangents = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getTexCoordArray(7));
-        const auto* fallback
-            = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getVertexAttribArray(FallbackTangentAttribute));
-        bool marked = false;
-        if (fallback)
-            fallback->getUserValue(FallbackTangentUserValue, marked);
-        mSourceFallbackTangents = marked ? fallback : nullptr;
     }
 
     osg::ref_ptr<osg::Geometry> RigGeometry::createCpuGeometry() const
@@ -468,14 +460,60 @@ namespace SceneUtil
         // skinning
         const osg::Vec3Array* positionSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getVertexArray());
         const osg::Vec3Array* normalSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getNormalArray());
-        const osg::Vec4Array* tangentSrc = mSourceTangents;
+        // ShaderVisitor may populate or replace source tangents after the CPU geometry
+        // was cloned (for example, a picking request can create the clone early).
+        // Read the current source arrays rather than holding their initial pointers.
+        const auto* tangentSrc = dynamic_cast<const osg::Vec4Array*>(mSourceGeometry->getTexCoordArray(7));
+        const auto* fallbackTangentSrc
+            = dynamic_cast<const osg::Vec4Array*>(mSourceGeometry->getVertexAttribArray(FallbackTangentAttribute));
+        bool fallbackMarked = false;
+        if (fallbackTangentSrc)
+            fallbackTangentSrc->getUserValue(FallbackTangentUserValue, fallbackMarked);
+        if (!fallbackMarked)
+            fallbackTangentSrc = nullptr;
 
         osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(geom.getVertexArray());
         osg::Vec3Array* normalDst = static_cast<osg::Vec3Array*>(geom.getNormalArray());
-        osg::Vec4Array* tangentDst = static_cast<osg::Vec4Array*>(geom.getTexCoordArray(7));
-        auto* fallbackTangentDst = mSourceFallbackTangents
-            ? static_cast<osg::Vec4Array*>(geom.getVertexAttribArray(FallbackTangentAttribute))
-            : nullptr;
+
+        // Each CPU buffer has private, dynamically skinned arrays. If its tangent
+        // buffer predates shader tangent generation, it can still be empty while
+        // the source has valid entries. Never index an undersized destination.
+        // Recover it from the source using the CPU geometry's dedicated VBO.
+        const auto syncTangentArray = [&](const osg::Vec4Array* source, osg::Vec4Array* destination,
+                                          bool fallback) -> osg::Vec4Array* {
+            if (!source || source->size() != positionSrc->size())
+            {
+                // Malformed or absent tangent data must not remain bound in the
+                // CPU draw geometry, where the shader could read past the end.
+                if (destination)
+                {
+                    if (fallback)
+                        geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    else
+                        geom.setTexCoordArray(7, nullptr);
+                }
+                return nullptr;
+            }
+            if (!destination)
+            {
+                osg::ref_ptr<osg::Array> copy
+                    = static_cast<osg::Array*>(source->clone(osg::CopyOp::DEEP_COPY_ALL));
+                copy->setVertexBufferObject(positionDst->getVertexBufferObject());
+                if (fallback)
+                    geom.setVertexAttribArray(FallbackTangentAttribute, copy, osg::Array::BIND_PER_VERTEX);
+                else
+                    geom.setTexCoordArray(7, copy, osg::Array::BIND_PER_VERTEX);
+                return static_cast<osg::Vec4Array*>(copy.get());
+            }
+            if (destination->size() != source->size())
+                destination->assign(source->begin(), source->end());
+            return destination;
+        };
+
+        osg::Vec4Array* tangentDst = syncTangentArray(
+            tangentSrc, dynamic_cast<osg::Vec4Array*>(geom.getTexCoordArray(7)), false);
+        osg::Vec4Array* fallbackTangentDst = syncTangentArray(fallbackTangentSrc,
+            dynamic_cast<osg::Vec4Array*>(geom.getVertexAttribArray(FallbackTangentAttribute)), true);
 
         for (const auto& [influences, vertices] : mData->mInfluences)
         {
@@ -509,7 +547,7 @@ namespace SceneUtil
                 }
                 if (fallbackTangentDst)
                 {
-                    const osg::Vec4f& srcTangent = (*mSourceFallbackTangents)[vertex];
+                    const osg::Vec4f& srcTangent = (*fallbackTangentSrc)[vertex];
                     osg::Vec3f transformedTangent = osg::Matrixf::transform3x3(
                         osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
                     (*fallbackTangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
