@@ -12,7 +12,6 @@
 #include <ranges>
 
 #include <MyGUI_InputManager.h>
-#include <MyGUI_PointerManager.h>
 
 namespace
 {
@@ -195,11 +194,14 @@ namespace LuaUi
     {
     }
 
-    void WidgetExtension::initialize(lua_State* lua, MyGUI::Widget* self, bool isRoot)
+    void WidgetExtension::initialize(
+        lua_State* lua, MyGUI::Widget* self, bool isRoot, bool menu, ResourceManager* resources)
     {
         mLua = lua;
         mWidget = self;
         mElementRoot = isRoot;
+        mMenu = menu;
+        mResources = resources;
         initialize();
         updateTemplate();
     }
@@ -600,17 +602,7 @@ namespace LuaUi
         mVisible = propertyValue("visible", true);
         mWidget->setVisible(mVisible);
         mWidget->setNeedMouseFocus(!propertyValue("ignorePointerEvents", false));
-        CursorResource* cursor = propertyValue<CursorResource*>("cursor", nullptr);
-        // Preserve native cursor names used by existing Lua mods. An explicit
-        // RC1 cursor resource takes precedence; either form owns the cursor.
-        const std::string legacyPointer = propertyValue("pointer", std::string());
-        mHasCursor = cursor != nullptr || !legacyPointer.empty();
-        if (cursor)
-            setCursor(cursor->mName);
-        else if (!legacyPointer.empty())
-            setCursor(legacyPointer);
-        else
-            setInheritedCursor(mParent ? mParent->mCursor : "arrow");
+        updateCursor();
         mWidget->setAlpha(propertyValue("alpha", 1.f));
         const bool inheritAlpha = propertyValue("inheritAlpha", true);
         // MyGUI always walks the whole native subtree in this setter, even
@@ -618,6 +610,31 @@ namespace LuaUi
         if (!Misc::useSparseUiUpdates() || mWidget->getInheritsAlpha() != inheritAlpha)
             mWidget->setInheritsAlpha(inheritAlpha);
         parsePadding();
+    }
+
+    void WidgetExtension::updateCursor()
+    {
+        CursorResource* cursor = propertyValue<CursorResource*>("cursor", nullptr);
+        std::string pointer = propertyValue("pointer", std::string());
+        mHasCursor = cursor != nullptr || !pointer.empty();
+        if (cursor)
+            setCursor(cursor->resourceName());
+        else if (!pointer.empty())
+        {
+            auto registered = mResources ? mResources->findCursor(pointer, mMenu) : nullptr;
+            setCursor(registered ? registered->resourceName() : CursorResource::resourceName(pointer, mMenu));
+        }
+        else
+            setInheritedCursor(mParent ? mParent->mCursor : "arrow");
+    }
+
+    void WidgetExtension::updateCursors()
+    {
+        updateCursor();
+        for (WidgetExtension* child : mTemplateChildren)
+            child->updateCursors();
+        for (WidgetExtension* child : mChildren)
+            child->updateCursors();
     }
 
     void WidgetExtension::parsePadding()
@@ -649,9 +666,13 @@ namespace LuaUi
 
     void WidgetExtension::refreshCursor()
     {
-        MyGUI::Widget* focused = MyGUI::InputManager::getInstance().getMouseFocusWidget();
-        if (WidgetExtension* extension = dynamic_cast<WidgetExtension*>(focused))
-            MyGUI::PointerManager::getInstance().setPointer(extension->mCursor);
+        auto& inputManager = MyGUI::InputManager::getInstance();
+        MyGUI::Widget* focused = inputManager.getMouseFocusWidget();
+        if (dynamic_cast<WidgetExtension*>(focused))
+        {
+            // setPointer alone does not update MyGUI's cached cursor name or notify the hardware cursor
+            inputManager.eventChangeMouseFocus(focused);
+        }
     }
 
     void WidgetExtension::updateChildrenCoord()

@@ -16,6 +16,7 @@
 
 namespace LuaUi
 {
+    class ResourceManager;
     class WidgetExtension;
 
     // A layout cache is valid only while one Element action is being applied.
@@ -73,13 +74,15 @@ namespace LuaUi
         virtual ~WidgetExtension() = default;
 
         // must be called after creating the underlying MyGUI::Widget
-        void initialize(lua_State* lua, MyGUI::Widget* self, bool isRoot);
+        void initialize(lua_State* lua, MyGUI::Widget* self, bool isRoot, bool menu, ResourceManager* resources);
         // must be called after before destroying the underlying MyGUI::Widget
         virtual void deinitialize();
 
         MyGUI::Widget* widget() const { return mWidget; }
 
         bool isRoot() const { return mElementRoot; }
+        bool isMenu() const { return mMenu; }
+        ResourceManager* resourceManager() const { return mResources; }
         WidgetExtension* getParent() const { return mParent; }
         void detachFromParent();
 
@@ -128,6 +131,7 @@ namespace LuaUi
         void clearForced();
 
         virtual void updateCoord();
+        void updateCursors();
         static void refreshCursor();
 
         const sol::main_table& getLayout() { return mLayout; }
@@ -282,11 +286,14 @@ namespace LuaUi
         bool mElementRoot;
         MyGUI::Widget* mContentWidget;
         std::string mCursor;
+        bool mMenu = false;
+        ResourceManager* mResources = nullptr;
         bool mHasCursor;
 
         void attach(WidgetExtension* ext);
         void attachTemplate(WidgetExtension* ext);
         bool setCursor(const std::string& cursor);
+        void updateCursor();
         bool setInheritedCursor(const std::string& cursor);
 
         WidgetExtension* findDeep(std::string_view name);

@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include <components/debug/debuglog.hpp>
+#include <components/loadinglistener/loadinglistener.hpp>
 
 #include <components/vfs/bsaarchive.hpp>
 #include <components/vfs/filesystemarchive.hpp>
@@ -18,7 +19,8 @@ namespace VFS
 {
 
     void registerArchives(VFS::Manager* vfs, const Files::Collections& collections,
-        const std::vector<std::string>& archives, bool useLooseFiles, const ToUTF8::StatelessUtf8Encoder* encoder)
+        const std::vector<std::string>& archives, bool useLooseFiles, const ToUTF8::StatelessUtf8Encoder* encoder,
+        Loading::Listener* listener)
     {
         Diagnostics::Scope timing("startup", "vfs", "registerArchives");
         const Files::PathContainer& dataDirs = collections.getPaths();
@@ -31,6 +33,8 @@ namespace VFS
                 const auto archivePath = collections.getPath(*archive);
                 Log(Debug::Info) << "Adding BSA archive " << archivePath;
                 vfs->addArchive(makeBsaArchive(archivePath, encoder));
+                if (listener != nullptr)
+                    listener->increaseProgress();
             }
             else
             {
@@ -53,14 +57,22 @@ namespace VFS
                 else
                     Log(Debug::Info) << "Ignoring duplicate data directory " << dataDir;
             }
-            std::vector<std::unique_ptr<FileSystemArchive>> scanned(uniqueDirs.size());
-            // Bound disk pressure and memory use; never mutate the VFS from workers.
-            const auto workers = std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
-            Misc::parallelFor(uniqueDirs.size(), workers,
-                [&](std::size_t i) { scanned[i] = std::make_unique<FileSystemArchive>(uniqueDirs[i]); });
-            // Completion order must not change which mod wins an asset conflict.
-            for (auto& archive : scanned)
-                vfs->addArchive(std::move(archive));
+            if (listener)
+            {
+                // Preserve RC2's per-file progress on the UI thread.
+                for (const auto& dataDir : uniqueDirs)
+                    vfs->addArchive(std::make_unique<FileSystemArchive>(dataDir, listener));
+            }
+            else
+            {
+                // Preserve the custom parallel scanner with deterministic archive priority.
+                std::vector<std::unique_ptr<FileSystemArchive>> scanned(uniqueDirs.size());
+                const auto workers = std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
+                Misc::parallelFor(uniqueDirs.size(), workers,
+                    [&](std::size_t i) { scanned[i] = std::make_unique<FileSystemArchive>(uniqueDirs[i]); });
+                for (auto& archive : scanned)
+                    vfs->addArchive(std::move(archive));
+            }
         }
 
         Diagnostics::Scope indexTiming("startup", "vfs", "buildIndex");
