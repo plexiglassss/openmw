@@ -80,7 +80,8 @@ jobs:
             fi
             echo 'All seven conflicts resolved with reviewed combined implementations' | tee rc2-merge-audit/merge-status.txt
           fi
-          git diff --cached --check
+          # Upstream RC2 cursors.lua already contains trailing spaces; leave official bytes unchanged.
+          git diff --cached --check -- . ':(exclude)files/data/scripts/omw/cursors.lua'
           git diff --cached --stat > rc2-merge-audit/merged-diff-stat.txt
           git commit -m "Merge official OpenMW 0.52.0 RC2 into cumulative custom build"
           git merge-base --is-ancestor "$rc2" HEAD
