@@ -1,0 +1,107 @@
+"""Verify all RC1 custom-only and RC2 upstream-only source blobs and both historical ancestors."""
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import argparse
+
+ROOT = Path(__file__).resolve().parents[2]
+PLAN_PATH = ROOT / "custom/rc2/source-plan.json"
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+def check(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+def tree(ref):
+    out = {}
+    for row in git("ls-tree", "-r", "-z", ref).split(b"\0"):
+        if row:
+            metadata, name = row.split(b"\t", 1)
+            mode, kind, sha = metadata.decode().split()
+            check(kind == "blob", "Unexpected non-file record: " + name.decode())
+            out[name.decode()] = (mode, sha)
+    return out
+
+def git_blob(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+def run(phase):
+    plan = json.loads(PLAN_PATH.read_text())
+    base, custom, upstream = (plan[key] for key in ("upstream_rc1", "custom_rc1", "upstream_rc2"))
+    commit = git("rev-parse", "HEAD").decode().strip()
+    for historical in (base, custom, upstream, plan["merge_commit"]):
+        subprocess.run(["git", "merge-base", "--is-ancestor", historical, "HEAD"], cwd=ROOT, check=True)
+    check(git("show", "-s", "--format=%P", plan["merge_commit"]).decode().split()
+          == ["ad063e67f88412bf9f7120167dfd5550a05947c7", upstream], "Original RC2 merge parents changed")
+    for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
+        check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
+    old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
+    allowed = set(plan["permitted_migration_paths"])
+    overlaps = set()
+    custom_ok = upstream_ok = 0
+    violations = []
+    for path in set(old)|set(ours)|set(theirs)|set(final):
+        a,b,c,d=old.get(path),ours.get(path),theirs.get(path),final.get(path)
+        is_custom, is_upstream=b!=a,c!=a
+        if is_custom and is_upstream:
+            overlaps.add(path)
+            if (b or c) and not d:
+                violations.append(path+": both-source file lost")
+        elif is_custom:
+            if d!=b and path not in allowed:
+                violations.append(path+": custom-only change discarded")
+            else:
+                custom_ok+=1
+        elif is_upstream:
+            if d!=c and path not in allowed:
+                violations.append(path+": upstream-only RC2 change discarded")
+            else:
+                upstream_ok+=1
+        elif d!=a and path not in allowed:
+            violations.append(path+": unreviewed additional change")
+    check(not violations, "Preservation failed: "+repr(violations[:30]))
+    check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
+    for path,(mode,sha) in final.items():
+        f=ROOT/path
+        check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
+              "Source working tree does not match checked out commit: "+path)
+    for path in ("files/data/shader_profiles/horror_mod.yaml","components/loadinglistener/gameplayhandoff.hpp","custom/loading-repair/handoff-test.cpp"):
+        check(path not in final,"Retired/rejected path reintroduced: "+path)
+    combined={
+      "apps/openmw/engine.cpp":("mStartupScreen","VFS::registerArchives"),
+      "apps/openmw/mwlua/uibindings.cpp":("deferUntilAttached","uiResourceManager()"),
+      "components/lua_ui/element.cpp":("resourceManager()","keptAttached"),
+      "components/lua_ui/element.hpp":("mChangedLayouts","mResources"),
+      "components/lua_ui/widget.cpp":("updateCursor()",),
+      "components/vfs/registerarchives.cpp":("Misc::parallelFor","if (listener)")
+    }
+    for path,markers in combined.items():
+        contents=(ROOT/path).read_text(encoding="utf-8")
+        for marker in markers:
+            check(marker in contents,"RC2/custom behavior missing in "+path+": "+marker)
+    report={"schema_version":1,"result":"PASS","phase":phase,"commit":commit,
+            "upstream_rc1":base,"custom_rc1":custom,"upstream_rc2":upstream,
+            "source_plan_sha256":hashlib.sha256(PLAN_PATH.read_bytes()).hexdigest(),
+            "preserved_ancestry_verified":True,"tracked_paths_verified":len(final),
+            "custom_only_paths_preserved":custom_ok,"upstream_only_paths_preserved":upstream_ok,
+            "reviewed_conflicts":plan["integration_conflict_paths"],"overlap_paths":sorted(overlaps),
+            "gameplay_tested":False,"meaning":"Source integrity only; native and in-game tests are separate evidence"}
+    target="rc2-build-source-manifest.json" if phase=="build" else "rc2-source-manifest.json"
+    (ROOT/target).write_text(json.dumps(report,indent=2)+"\n")
+    if phase=="build":
+        paths=["apps/openmw/mwworld/worldmodel.cpp","apps/openmw/mwworld/worldmodel.hpp"]
+        receipt={"commit":commit,"mode":"committed_source","build_time_edits":0,
+                 "files":{p:{"mode":final[p][0],"blob":final[p][1]} for p in paths},
+                 "postload_waiting_stage":"absent"}
+        (ROOT/"loading-repair-source-manifest.json").write_text(json.dumps(receipt,indent=2)+"\n")
+        (ROOT/"loading-repair-applied.patch").write_bytes(git("diff",custom,"HEAD","--",*paths))
+    print("PASS: custom-only",custom_ok,"upstream-only",upstream_ok,
+          "tracked files",len(final),"phase",phase)
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--phase",choices=("source","build"),default="source")
+    run(parser.parse_args().phase)

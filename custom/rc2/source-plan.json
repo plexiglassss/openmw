@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "upstream_rc1": "4ff261bf7c0d42a6cc06dd1ebc5d451802cff055",
+  "custom_rc1": "2b35648a03f045cdbf0adbeff455d01bdb1ad957",
+  "upstream_rc2": "6faeafe1b60997cb2234b1a0d682f4cd451c77c4",
+  "merge_commit": "42eb32b6cc8d091b22c1f884ac02ff60b4ac8cf6",
+  "integration_conflict_paths": [
+    "apps/openmw/engine.cpp",
+    "apps/openmw/mwlua/uibindings.cpp",
+    "components/lua_ui/element.cpp",
+    "components/lua_ui/element.hpp",
+    "components/lua_ui/widget.cpp",
+    "components/lua_ui/widget.hpp",
+    "components/vfs/registerarchives.cpp"
+  ],
+  "permitted_migration_paths": [
+    ".github/workflows/push.yml",
+    ".github/workflows/rc2-integration.yml",
+    ".github/workflows/rc2-compile.yml",
+    "custom/rc2/README.md",
+    "custom/rc2/source-plan.json",
+    "custom/rc2/resolve_merge.py",
+    "custom/rc2/verify-source.py",
+    "custom/rc2/package-sources.py",
+    "custom/combined-performance/prepare-package.py",
+    "custom/cumulative/prepare-upgrade.py"
+  ]
+}
