@@ -50,6 +50,13 @@ jobs:
             echo "Conflict: merge stopped without creating a commit" | tee rc2-merge-audit/merge-status.txt
             git diff --name-only --diff-filter=U               | tee rc2-merge-audit/conflicts.txt
             git ls-files -u > rc2-merge-audit/unmerged-index.txt
+            while IFS= read -r path; do
+              mkdir -p "rc2-merge-audit/versions/$(dirname "$path")"
+              cp "$path" "rc2-merge-audit/versions/$path.conflicted"
+              for stage in 1 2 3; do
+                git show ":$stage:$path" > "rc2-merge-audit/versions/$path.stage-$stage" || true
+              done
+            done < rc2-merge-audit/conflicts.txt
             cat rc2-merge-audit/merge-output.txt
             cat rc2-merge-audit/conflicts.txt
             exit 1
