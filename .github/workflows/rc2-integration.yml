@@ -1,0 +1,70 @@
+name: Integrate official OpenMW 0.52 RC2 without losing custom history
+
+on:
+  push:
+    branches: [openmw-0.52-rc2-custom]
+    paths:
+      - .github/workflows/rc2-integration.yml
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rc2-source-integration
+  cancel-in-progress: false
+
+jobs:
+  integrate:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout complete custom history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - name: Merge the pinned official RC2 tag, stopping on conflicts
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p rc2-merge-audit
+          git config user.name "OpenMW RC2 integration"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config core.autocrlf false
+          git fetch --no-tags https://github.com/OpenMW/openmw.git             refs/tags/openmw-52-rc2:refs/tags/verified-openmw-52-rc2
+          rc2="$(git rev-parse refs/tags/verified-openmw-52-rc2^{commit})"
+          rc1=4ff261bf7c0d42a6cc06dd1ebc5d451802cff055
+          test "$rc2" = 6faeafe1b60997cb2234b1a0d682f4cd451c77c4
+          git merge-base --is-ancestor "$rc1" HEAD
+          printf 'RC1 base: %s\nOfficial RC2: %s\nCustom starting head: %s\n'             "$rc1" "$rc2" "$(git rev-parse HEAD)" | tee rc2-merge-audit/identity.txt
+          git diff --name-only "$rc1" "$rc2" | sort > rc2-merge-audit/upstream-changed-paths.txt
+          git diff --name-only "$rc1" HEAD | sort > rc2-merge-audit/custom-changed-paths.txt
+          comm -12 rc2-merge-audit/upstream-changed-paths.txt             rc2-merge-audit/custom-changed-paths.txt             > rc2-merge-audit/overlapping-paths.txt
+          echo 'Overlapping paths:'
+          cat rc2-merge-audit/overlapping-paths.txt
+          if git merge-base --is-ancestor "$rc2" HEAD; then
+            echo "RC2 is already an ancestor; skipping duplicate merge" | tee rc2-merge-audit/merge-status.txt
+            exit 0
+          fi
+          if ! git merge --no-ff --no-commit "$rc2"                 > rc2-merge-audit/merge-output.txt 2>&1; then
+            echo "Conflict: merge stopped without creating a commit" | tee rc2-merge-audit/merge-status.txt
+            git diff --name-only --diff-filter=U               | tee rc2-merge-audit/conflicts.txt
+            git ls-files -u > rc2-merge-audit/unmerged-index.txt
+            cat rc2-merge-audit/merge-output.txt
+            cat rc2-merge-audit/conflicts.txt
+            exit 1
+          fi
+          git diff --cached --check
+          git diff --cached --stat > rc2-merge-audit/merged-diff-stat.txt
+          git commit -m "Merge official OpenMW 0.52.0 RC2 into cumulative custom build"
+          git merge-base --is-ancestor "$rc2" HEAD
+          git merge-base --is-ancestor "$rc1" HEAD
+          printf 'Successful merged commit: %s\n' "$(git rev-parse HEAD)"             | tee rc2-merge-audit/merge-status.txt
+          git push origin HEAD:refs/heads/openmw-0.52-rc2-custom
+      - name: Store identity, overlap and conflict evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rc2-merge-audit
+          path: rc2-merge-audit/
+          if-no-files-found: warn
