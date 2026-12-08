@@ -1,9 +1,9 @@
-name: OpenMW RC1 - cumulative custom features
+name: OpenMW RC2 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
   pull_request:
-    branches: [openmw-0.52-rc1-custom]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
   workflow_dispatch:
 env:
