@@ -23,6 +23,30 @@
     "custom/rc2/verify-source.py",
     "custom/rc2/package-sources.py",
     "custom/combined-performance/prepare-package.py",
-    "custom/cumulative/prepare-upgrade.py"
+    "custom/cumulative/prepare-upgrade.py",
+    "components/sceneutil/riggeometry.cpp",
+    "components/sceneutil/riggeometry.hpp",
+    "apps/components_tests/sceneutil/testgpuskinning.cpp",
+    "apps/openmw_tests/mwgui/testluauilayout.cpp"
+  ],
+  "reviewed_followup_changes": [
+    {
+      "name": "RC2 Lua cursor compatibility",
+      "origin": "Native Windows regression failures in 48028875184 and 48028772440",
+      "paths": [
+        "apps/openmw_tests/mwgui/testluauilayout.cpp"
+      ],
+      "scope": "Expect RC2's namespaced Lua UI pointer values; retain existing inheritance and pointer-priority tests, and do not change the production cursor implementation."
+    },
+    {
+      "name": "CPU skinning tangent-array crash protection",
+      "origin": "Cherry-picked exact implementation and focused tests from PR #34 (fix/riggeometry-cpu-tangent-recovery-20261208), without merging its RC1 ancestry",
+      "paths": [
+        "components/sceneutil/riggeometry.cpp",
+        "components/sceneutil/riggeometry.hpp",
+        "apps/components_tests/sceneutil/testgpuskinning.cpp"
+      ],
+      "scope": "Recover cleared destination buffers, accept late source tangent generation, reject partial source arrays and retain private CPU VBO ownership."
+    }
   ]
 }
