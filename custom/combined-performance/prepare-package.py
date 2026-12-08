@@ -83,7 +83,7 @@ def write_root_adapter_command(destination, restore=False):
     (destination / name).write_bytes("\r\n".join(lines).encode())
 
 
-def prepare(destination, rc1=False):
+def prepare(destination, rc1=False, rc2=False):
     destination = destination.resolve()
     if destination != ROOT / "install" or not (destination / "openmw.exe").is_file():
         raise ValueError("Only the fresh complete CI install tree is supported")
@@ -93,7 +93,11 @@ def prepare(destination, rc1=False):
     commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT).decode().strip()
 
     historical_source_manifests = {}
-    if rc1:
+    if rc2:
+        rc2_sources = module(ROOT / 'custom/rc2/package-sources.py', 'rc2_package_sources')
+        source_manifests, historical_source_manifests, _ = rc2_sources.verify(ROOT, ROOT, commit)
+        rc2_sources.require_rc2_cases(destination)
+    elif rc1:
         rc1_sources = module(ROOT / "custom/rc1/package-sources.py", "rc1_package_sources")
         source_manifests, historical_source_manifests, _ = rc1_sources.verify(ROOT, ROOT, commit)
         rc1_sources.require_rc1_cases(destination)
@@ -207,7 +211,10 @@ def prepare(destination, rc1=False):
             "upstream_rc1": source_manifests["rc1-source-manifest.json"]["upstream_rc1"],
             "custom_union": source_manifests["rc1-source-manifest.json"]["custom_union"],
             "player_feature": json.loads((ROOT / "custom/rc1/source-plan.json").read_text())["additional_feature"]["original_commit"]}
-           if rc1 else {"source_parent": "8bd0d90b2727b8d654288d5c42e45a3edefc7146"}),
+           if rc1 else ({"upstream_rc2": source_manifests["rc2-source-manifest.json"]["upstream_rc2"],
+                         "custom_rc1": source_manifests["rc2-source-manifest.json"]["custom_rc1"],
+                         "custom_union": json.loads((ROOT / "custom/rc1/source-plan.json").read_text())["custom_union"]}
+                        if rc2 else {"source_parent": "8bd0d90b2727b8d654288d5c42e45a3edefc7146"})),
         "source_manifest_sha256": {name: sha(destination / name) for name in source_manifests},
         "historical_source_manifest_sha256": {name: sha(destination / name) for name in historical_source_manifests},
         "native_query_verification_sha256": sha(destination / "combined-native-tests.json"),
@@ -233,5 +240,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path)
     parser.add_argument("--rc1", action="store_true")
+    parser.add_argument("--rc2", action="store_true")
     args = parser.parse_args()
-    prepare(args.destination, rc1=args.rc1)
+    if args.rc1 and args.rc2:
+        parser.error("RC1 and RC2 flags are mutually exclusive")
+    prepare(args.destination, rc1=args.rc1, rc2=args.rc2)
