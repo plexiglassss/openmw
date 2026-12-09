@@ -14,6 +14,7 @@
 #include <osgUtil/CullVisitor>
 #include <osgUtil/IncrementalCompileOperation>
 
+#include <components/debug/debuglog.hpp>
 #include <components/resource/imagemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/resource/scenemanager.hpp>
@@ -37,6 +38,7 @@
 #include <components/fallback/fallback.hpp>
 
 #include <components/settings/values.hpp>
+#include <components/vfs/manager.hpp>
 
 #include "../mwworld/cellstore.hpp"
 
@@ -602,11 +604,41 @@ namespace MWRender
         Stereo::shaderStereoDefines(defineMap);
 
         Shader::ShaderManager& shaderMgr = mResourceSystem->getSceneManager()->getShaderManager();
-        osg::ref_ptr<osg::Program> program = shaderMgr.getProgram("water", defineMap);
-
+        // Keep an optional water material's fragment shader and normal map paired.
+        // Neither file replaces a stock resource; an incomplete pack must use stock water.
         constexpr VFS::Path::NormalizedView waterImage("textures/omw/water_nm.png");
-        osg::ref_ptr<osg::Texture2D> normalMap(
-            new osg::Texture2D(mResourceSystem->getImageManager()->getImage(waterImage)));
+        constexpr VFS::Path::NormalizedView customWaterImage("textures/omw/water_custom_nm.png");
+        auto* imageManager = mResourceSystem->getImageManager();
+        const bool hasCustomShader = shaderMgr.hasShaderTemplate("water_custom.frag");
+        const bool hasCustomImage = mResourceSystem->getVFS()->exists(customWaterImage);
+        osg::ref_ptr<osg::Program> program;
+        osg::ref_ptr<osg::Image> image;
+
+        if (hasCustomShader && hasCustomImage)
+        {
+            auto customImage = imageManager->getImage(customWaterImage);
+            if (customImage && customImage.get() != imageManager->getWarningImage())
+            {
+                auto vertex = shaderMgr.getShader("water.vert", defineMap);
+                auto fragment = shaderMgr.getShader("water_custom.frag", defineMap);
+                if (vertex && fragment)
+                {
+                    program = shaderMgr.getProgram(std::move(vertex), std::move(fragment));
+                    image = std::move(customImage);
+                }
+            }
+        }
+        if (!program)
+        {
+            if (hasCustomShader || hasCustomImage)
+                Log(Debug::Warning) << "Incomplete or unreadable custom water material; using stock water resources";
+            program = shaderMgr.getProgram("water", defineMap);
+            image = imageManager->getImage(waterImage);
+        }
+        else
+            Log(Debug::Info) << "Using paired custom water material: water_custom.frag + textures/omw/water_custom_nm.png";
+
+        osg::ref_ptr<osg::Texture2D> normalMap(new osg::Texture2D(image));
         normalMap->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
         normalMap->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
         mResourceSystem->getSceneManager()->applyFilterSettings(normalMap);
