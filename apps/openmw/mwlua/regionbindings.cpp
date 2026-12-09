@@ -1,5 +1,8 @@
 #include "regionbindings.hpp"
 #include "recordstore.hpp"
+#include "weathertrace.hpp"
+
+#include <components/diagnostics/weathertrace.hpp>
 
 #include <algorithm>
 #include <span>
@@ -66,15 +69,17 @@ namespace MWLua
             }
             return LuaUtil::makeReadOnly(res);
         });
-        regionT["setProbability"] = [](const ESM::Region& rec, std::string_view weatherId, int value) {
+        regionT["setProbability"] = [](const ESM::Region& rec, std::string_view weatherId, int value, sol::this_state state) {
             MWBase::World* world = MWBase::Environment::get().getWorld();
             ESM::RefId id = ESM::RefId::deserializeText(weatherId);
             const MWWorld::Weather* weather = world->getAllWeather().find(id);
             auto chances = world->getRegionWeatherChances(rec.mId);
             chances[weather->mId] = static_cast<uint8_t>(std::clamp(value, 0, 100));
+            const WeatherTrace::SourceScope source("setProbability " + weatherTraceLuaSource(state));
             world->modRegion(rec.mId, chances);
         };
-        auto resetProbability = [](const ESM::Region& rec) {
+        auto resetProbability = [](const ESM::Region& rec, sol::this_state state) {
+            const WeatherTrace::SourceScope source("resetProbability " + weatherTraceLuaSource(state));
             MWBase::Environment::get().getWorld()->modRegion(rec.mId, rec.mData.mProbabilities);
         };
         regionT["resetProbability"] = resetProbability;

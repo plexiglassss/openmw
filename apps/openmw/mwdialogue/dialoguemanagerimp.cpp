@@ -7,6 +7,7 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/weathertrace.hpp>
 
 #include <components/esm3/dialoguestate.hpp>
 #include <components/esm3/esmwriter.hpp>
@@ -199,7 +200,11 @@ namespace MWDialogue
                     MWScript::InterpreterContext interpreterContext(&mActor.getRefData().getLocals(), mActor);
                     callback->addResponse({}, Interpreter::fixDefinesDialog(info->mResponse, interpreterContext));
                     MWBase::Environment::get().getLuaManager()->onDialogueResponse(mActor, *info, dialogue);
-                    executeScript(info->mResultScript, mActor);
+                    {
+                        const WeatherTrace::SourceScope weatherSource("dialogue info=" + info->mId.serializeText()
+                            + " actor=" + mActor.getCellRef().getRefId().serializeText());
+                        executeScript(info->mResultScript, mActor);
+                    }
                     mLastTopic = dialogue.mId;
 
                     addTopicsFromText(info->mResponse);
@@ -343,7 +348,11 @@ namespace MWDialogue
 
             mLastTopic = topic;
 
-            executeScript(info->mResultScript, mActor);
+            {
+                const WeatherTrace::SourceScope weatherSource("dialogue info=" + info->mId.serializeText()
+                    + " actor=" + mActor.getCellRef().getRefId().serializeText());
+                executeScript(info->mResultScript, mActor);
+            }
 
             addTopicsFromText(info->mResponse);
         }
@@ -522,7 +531,11 @@ namespace MWDialogue
                             MWBase::Environment::get().getJournal()->addTopic(mLastTopic, info->mId, mActor);
                     }
 
-                    executeScript(info->mResultScript, mActor);
+                    {
+                        const WeatherTrace::SourceScope weatherSource("dialogue info=" + info->mId.serializeText()
+                            + " actor=" + mActor.getCellRef().getRefId().serializeText());
+                        executeScript(info->mResultScript, mActor);
+                    }
                 }
                 else
                 {
@@ -644,7 +657,11 @@ namespace MWDialogue
                 Interpreter::fixDefinesDialog(info->mResponse, interpreterContext));
             MWBase::Environment::get().getLuaManager()->onDialogueResponse(mActor, *info, dialogue);
 
-            executeScript(info->mResultScript, mActor);
+            {
+                const WeatherTrace::SourceScope weatherSource("dialogue info=" + info->mId.serializeText()
+                    + " actor=" + mActor.getCellRef().getRefId().serializeText());
+                executeScript(info->mResultScript, mActor);
+            }
             return true;
         }
         return false;
@@ -685,7 +702,11 @@ namespace MWDialogue
             if (!info->mSound.empty())
                 sndMgr->say(actor, Misc::ResourceHelpers::correctSoundPath(VFS::Path::Normalized(info->mSound)));
             if (!info->mResultScript.empty())
+            {
+                const WeatherTrace::SourceScope weatherSource("dialogue info=" + info->mId.serializeText()
+                    + " actor=" + actor.getCellRef().getRefId().serializeText());
                 executeScript(info->mResultScript, actor);
+            }
             MWBase::Environment::get().getLuaManager()->onDialogueResponse(actor, *info, *dial);
         }
         return info != nullptr;
