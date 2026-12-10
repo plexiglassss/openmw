@@ -63,6 +63,9 @@ def run(phase):
         elif d!=a and path not in allowed:
             violations.append(path+": unreviewed additional change")
     check(not violations, "Preservation failed: "+repr(violations[:30]))
+    for path, expected_blob in plan.get("reviewed_water_blobs", {}).items():
+        check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+              "Reviewed water change does not match recorded blob: " + path)
     check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
     for path,(mode,sha) in final.items():
         f=ROOT/path

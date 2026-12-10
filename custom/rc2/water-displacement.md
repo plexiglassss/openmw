@@ -1,0 +1,9 @@
+# Optional visual water displacement — experimental
+
+Base: 7ec19e27419f88be2932c6828cb4d0848a728b8c (RC2 plus isolated water resource pairing). This is not a verified release baseline. The preservation gate previously rejected its four unregistered files; this branch registers those changes and records exact final blob hashes without weakening the gate.
+
+Enable the water shader, then set Video > Water > Geometric Wave Height to 40. Zero (the default) uses the original geometry and shader permutation. [Water] wave geometry quality = 1, 2, or 3 selects 64, 128, or 192 sectors. Rain-dependent wave height scales the visual amplitude between 55% and 100%; it is not MGE XE wind simulation. Wave height describes the upper bound on peak-to-trough motion, not an exact measured wave. The three analytic travelling waves are not a direct reproduction of MGE XE's texture-based displacement.
+
+The mesh is a camera-centred indexed radial disk, with world-anchored phase, analytic slopes, a smooth distance fade, and a near-waterline eye fade. The flat local-map geometry, collision, swimming and water levels are unchanged. When displacement is active, the planar terrain-height cull is suspended. Planar reflection clip planes remain unchanged and shoreline clipping must be checked in game. Interior waves are disabled; the shader remains usable. Adjustments above zero do not rebuild render targets.
+
+Validation required: native mesh tests, GLSL compilation and actual rendering in stock and each Enhanced Water variant; test zero/40/100, shader off, refraction off/on, rain, shore, swimming, interior transitions, reloads, long cell transitions, and FPS/frame time. The optional external pack must declare waterWaveSlope under @waterDisplacement to match normal lighting. No claim of MGE XE parity, in-game correctness, or performance improvement without evidence.

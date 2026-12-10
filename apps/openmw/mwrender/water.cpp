@@ -1,5 +1,6 @@
 #include "water.hpp"
 
+#include <algorithm>
 #include <sstream>
 
 #include <osg/ClipNode>
@@ -373,6 +374,7 @@ namespace MWRender
         mWaterGeom->setNodeMask(Mask_Water);
         mWaterGeom->setDataVariance(osg::Object::STATIC);
         mWaterGeom->setName("Water Geometry");
+        mFlatWaterGeom = mWaterGeom;
 
         mWaterNode = new osg::PositionAttitudeTransform;
         mWaterNode->setName("Water Root");
@@ -398,7 +400,7 @@ namespace MWRender
 
     void Water::setCullCallback(osg::Callback* callback)
     {
-        if (mCullCallback)
+        if (mCullCallback && mWaveMeshQuality == 0)
         {
             mWaterNode->removeCullCallback(mCullCallback);
             if (mReflection)
@@ -407,7 +409,7 @@ namespace MWRender
 
         mCullCallback = callback;
 
-        if (callback)
+        if (callback && mWaveMeshQuality == 0)
         {
             mWaterNode->addCullCallback(callback);
             if (mReflection)
@@ -437,6 +439,32 @@ namespace MWRender
         mWaterNode->setStateSet(nullptr);
         mWaterGeom->setStateSet(nullptr);
         mWaterGeom->setUpdateCallback(nullptr);
+        mWaterNode->setUpdateCallback(nullptr);
+        mRainSettingsUpdater = nullptr;
+
+        const int quality = Settings::water().mShader && Settings::water().mWaveHeight > 0
+            ? static_cast<int>(Settings::water().mWaveGeometryQuality) : 0;
+        if (quality != mWaveMeshQuality)
+        {
+            if (mCullCallback && mWaveMeshQuality == 0)
+                mWaterNode->removeCullCallback(mCullCallback);
+            mWaterNode->removeChild(mWaterGeom);
+            if (quality > 0)
+            {
+                mWaterGeom = SceneUtil::createDisplacedWaterGeometry(Constants::CellSizeInUnits * 110.f, quality);
+                mWaterGeom->setDrawCallback(new DepthClampCallback);
+                mWaterGeom->setNodeMask(Mask_Water);
+                mWaterGeom->setDataVariance(osg::Object::STATIC);
+                mWaterGeom->setName("Displaced Water Geometry");
+            }
+            else
+                mWaterGeom = mFlatWaterGeom;
+            mWaveMeshQuality = quality;
+            mWaterNode->addChild(mWaterGeom);
+            // The terrain's flat-plane height test is not conservative for displaced peaks.
+            if (mCullCallback && mWaveMeshQuality == 0)
+                mWaterNode->addCullCallback(mCullCallback);
+        }
 
         if (Settings::water().mShader)
         {
@@ -445,7 +473,7 @@ namespace MWRender
             mReflection = new Reflection(rttSize, mInterior);
             mReflection->setWaterLevel(mTop);
             mReflection->setScene(mSceneRoot);
-            if (mCullCallback)
+            if (mCullCallback && mWaveMeshQuality == 0)
                 mReflection->addCullCallback(mCullCallback);
             mParent->addChild(mReflection);
 
@@ -558,6 +586,9 @@ namespace MWRender
                 stateset->addUniform(new osg::Uniform("rippleMap", 4));
             }
             stateset->addUniform(new osg::Uniform("nodePosition", osg::Vec3f(mWater->getPosition())));
+            stateset->addUniform(new osg::Uniform("waterWaveHeight", 0.f));
+            stateset->addUniform(new osg::Uniform("waterWaveFadeDistance", 3200.f));
+            stateset->addUniform(new osg::Uniform("waterWaveWeather", false));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
@@ -576,6 +607,9 @@ namespace MWRender
                 stateset->setTextureAttribute(4, mRipples->getColorTexture(), osg::StateAttribute::ON);
             }
             stateset->getUniform("nodePosition")->set(osg::Vec3f(mWater->getPosition()));
+            stateset->getUniform("waterWaveHeight")->set(mWater->getWaveHeight());
+            stateset->getUniform("waterWaveFadeDistance")->set(mWater->getWaveFadeDistance());
+            stateset->getUniform("waterWaveWeather")->set(static_cast<bool>(Settings::water().mWaveWeather));
         }
 
     private:
@@ -600,6 +634,7 @@ namespace MWRender
         defineMap["rippleMapSize"] = std::to_string(RipplesSurface::sRTTSize) + ".0";
         defineMap["sunlightScattering"] = Settings::water().mSunlightScattering ? "1" : "0";
         defineMap["wobblyShores"] = Settings::water().mWobblyShores ? "1" : "0";
+        defineMap["waterDisplacement"] = mWaveMeshQuality > 0 ? "1" : "0";
 
         Stereo::shaderStereoDefines(defineMap);
 
@@ -651,8 +686,27 @@ namespace MWRender
         node->addCullCallback(mShaderWaterStateSetUpdater);
     }
 
+    float Water::getWaveHeight() const
+    {
+        return mInterior || mWaveMeshQuality == 0 ? 0.f : static_cast<float>(Settings::water().mWaveHeight);
+    }
+
+    float Water::getWaveFadeDistance() const
+    {
+        return 1800.f + 1600.f * static_cast<float>(mWaveMeshQuality);
+    }
+
     void Water::processChangedSettings(const Settings::CategorySettingVector& settings)
     {
+        // Slider drags must not recreate reflection/ripple render targets on every tick.
+        const int quality = Settings::water().mShader && Settings::water().mWaveHeight > 0
+            ? static_cast<int>(Settings::water().mWaveGeometryQuality) : 0;
+        if (!settings.empty() && quality == mWaveMeshQuality
+            && std::none_of(settings.begin(), settings.end(), [](const auto& setting) {
+                return setting.first == "Water" && setting.second != "wave height"
+                    && setting.second != "wave weather";
+            }))
+            return;
         updateWaterMaterial();
     }
 

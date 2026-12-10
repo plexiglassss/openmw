@@ -27,7 +27,23 @@
     "components/sceneutil/riggeometry.cpp",
     "components/sceneutil/riggeometry.hpp",
     "apps/components_tests/sceneutil/testgpuskinning.cpp",
-    "apps/openmw_tests/mwgui/testluauilayout.cpp"
+    "apps/openmw_tests/mwgui/testluauilayout.cpp",
+    "components/shader/shadermanager.hpp",
+    "components/shader/shadermanager.cpp",
+    "apps/components_tests/shader/shadermanager.cpp",
+    "apps/openmw/mwrender/water.cpp",
+    "components/sceneutil/waterutil.cpp",
+    "components/sceneutil/waterutil.hpp",
+    "components/settings/categories/water.hpp",
+    "files/settings-default.cfg",
+    "apps/components_tests/CMakeLists.txt",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp",
+    "apps/openmw/mwrender/water.hpp",
+    "files/shaders/compatibility/water.vert",
+    "files/shaders/compatibility/water.frag",
+    "files/data/mygui/openmw_settings_window.layout",
+    "files/data/l10n/OMWEngine/en.yaml",
+    "custom/rc2/water-displacement.md"
   ],
   "reviewed_followup_changes": [
     {
@@ -47,6 +63,57 @@
         "apps/components_tests/sceneutil/testgpuskinning.cpp"
       ],
       "scope": "Recover cleared destination buffers, accept late source tangent generation, reject partial source arrays and retain private CPU VBO ownership."
+    },
+    {
+      "name": "Isolated shader and texture pairing",
+      "origin": "7ec19e27419f88be2932c6828cb4d0848a728b8c",
+      "paths": [
+        "components/shader/shadermanager.hpp",
+        "components/shader/shadermanager.cpp",
+        "apps/components_tests/shader/shadermanager.cpp",
+        "apps/openmw/mwrender/water.cpp"
+      ],
+      "scope": "Retain optional paired custom fragment and atlas with stock fallback; register previously unrecorded files."
+    },
+    {
+      "name": "Optional geometric water displacement",
+      "origin": "7ec19e27419f88be2932c6828cb4d0848a728b8c",
+      "paths": [
+        "components/sceneutil/waterutil.cpp",
+        "components/sceneutil/waterutil.hpp",
+        "components/settings/categories/water.hpp",
+        "files/settings-default.cfg",
+        "apps/components_tests/CMakeLists.txt",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "apps/openmw/mwrender/water.cpp",
+        "files/shaders/compatibility/water.vert",
+        "files/shaders/compatibility/water.frag",
+        "files/data/mygui/openmw_settings_window.layout",
+        "files/data/l10n/OMWEngine/en.yaml",
+        "custom/rc2/verify-source.py",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Opt-in camera-centred radial geometry, world-phase waves, surface slopes, GUI height slider and rain scaling, native topology checks; preserve flat-water permutation and all non-water engine changes."
     }
-  ]
+  ],
+  "reviewed_water_blobs": {
+    "components/shader/shadermanager.hpp": "15d31767d466a5ac1af6fe3ede84f745730151dd",
+    "components/shader/shadermanager.cpp": "5e0e05a9d84128c0e96728ad4ed60db599c0c34c",
+    "apps/components_tests/shader/shadermanager.cpp": "1f2f7b6273838d1f3da0346b3fb875facb412b00",
+    "components/sceneutil/waterutil.cpp": "04c5dfe033a437f3d0b0e6a77db9a72fc9cc7768",
+    "components/sceneutil/waterutil.hpp": "f30fc0e6d0cb10976e7bf4f461bcb3e04e5815e4",
+    "components/settings/categories/water.hpp": "dcd0e30a6a8ff4c7036f7466bc6eb8b8429f0c3b",
+    "files/settings-default.cfg": "436d45b496d40db8bedb1a65e0e6ab395a77db8c",
+    "apps/components_tests/CMakeLists.txt": "f776a3b8aca5a25a16db8dd435e3c67acdaf7f0a",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "b7a4797e3478abf426b8654376378c7d996ae4f2",
+    "apps/openmw/mwrender/water.hpp": "6581b6dbcdc3c246a643513515510f2af19a9312",
+    "apps/openmw/mwrender/water.cpp": "0355d937b5c625c5bc566d4321cc3c37e7a35ce1",
+    "files/shaders/compatibility/water.vert": "cda5b7f6a8d92d2ea01943756736724b1b8bc601",
+    "files/shaders/compatibility/water.frag": "7bb86475709cae06b63bbac530c4dbb364edeef6",
+    "files/data/mygui/openmw_settings_window.layout": "6e2b6270723e0f1afce909a77fc8cfd05d0feafe",
+    "files/data/l10n/OMWEngine/en.yaml": "66e540605433ae55d1d3641dbc5b359cf962f3f9",
+    "custom/rc2/verify-source.py": "e9ea7a32ee4644295715d0185d0a6aa1db8b379d",
+    "custom/rc2/water-displacement.md": "fbef47338a76fa0f430e988f4b6bcac27c2cba33"
+  }
 }
