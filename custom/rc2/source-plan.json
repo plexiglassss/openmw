@@ -43,7 +43,8 @@
     "files/shaders/compatibility/water.frag",
     "files/data/mygui/openmw_settings_window.layout",
     "files/data/l10n/OMWEngine/en.yaml",
-    "custom/rc2/water-displacement.md"
+    "custom/rc2/water-displacement.md",
+    "custom/settings-menu-repair/verify-layout.py"
   ],
   "reviewed_followup_changes": [
     {
@@ -95,6 +96,14 @@
         "custom/rc2/water-displacement.md"
       ],
       "scope": "Opt-in camera-centred radial geometry, world-phase waves, surface slopes, GUI height slider and rain scaling, native topology checks; preserve flat-water permutation and all non-water engine changes."
+    },
+    {
+      "name": "Water settings layout preservation gate",
+      "origin": "e5e79a872bbbc08e249fb49ecf9e793afe3f05c7",
+      "paths": [
+        "custom/settings-menu-repair/verify-layout.py"
+      ],
+      "scope": "Permit only the exact reviewed water widgets inserted after Wobbly Shores in Video; strip the immutable reference insertion to verify all older controls and compare complete candidate subtree against the pinned reference; retain all other stock menu protections."
     }
   ],
   "reviewed_water_blobs": {
@@ -114,6 +123,7 @@
     "files/data/mygui/openmw_settings_window.layout": "6e2b6270723e0f1afce909a77fc8cfd05d0feafe",
     "files/data/l10n/OMWEngine/en.yaml": "66e540605433ae55d1d3641dbc5b359cf962f3f9",
     "custom/rc2/verify-source.py": "e9ea7a32ee4644295715d0185d0a6aa1db8b379d",
-    "custom/rc2/water-displacement.md": "fbef47338a76fa0f430e988f4b6bcac27c2cba33"
+    "custom/rc2/water-displacement.md": "fbef47338a76fa0f430e988f4b6bcac27c2cba33",
+    "custom/settings-menu-repair/verify-layout.py": "7341f799dbf471ef7f318b723e412bfa069a33ac"
   }
 }
