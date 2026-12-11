@@ -22,17 +22,28 @@ uniform float waterWaveHeight;
 uniform float waterWaveFadeDistance;
 uniform bool waterWaveWeather;
 uniform sampler2D waterShoreDepthMap;
+uniform bool waterShoreAvailable;
 uniform vec2 waterShoreOrigin;
 varying vec2 waterWaveSlope;
 
 // The 193x193 field covers three ESM3 cells, with 128-unit LAND spacing.
 float shoreWaveAmplitude(vec2 xy, float amplitude)
 {
+    // If the LAND field is not available, retain the proven analytic waves.
+    if (!waterShoreAvailable)
+        return amplitude;
     vec2 grid = (xy - waterShoreOrigin) / 128.0;
     if (any(lessThan(grid, vec2(0.0))) || any(greaterThan(grid, vec2(192.0))))
-        return 0.0;
-    float clearance = texture2DLod(waterShoreDepthMap, (grid + 0.5) / 193.0, 0.0).r * 256.0;
-    return min(amplitude * smoothstep(8.0, 192.0, clearance), 0.45 * clearance);
+        return amplitude;
+    vec3 sampleValue = texture2DLod(waterShoreDepthMap, (grid + 0.5) / 193.0, 0.0).rgb;
+    // A missing or wrong sampler must not be interpreted as a dry seabed.
+    if (abs(sampleValue.g * 255.0 - 211.0) > 0.5 || abs(sampleValue.b * 255.0 - 93.0) > 0.5)
+        return amplitude;
+    float clearance = max(0.0, (sampleValue.r * 255.0 - 128.0) * 2.0);
+    // Full amplitude as soon as there is enough depth for the wave itself.
+    // At height 40 the full amplitude returns at 50 units, not 192.
+    float fade = smoothstep(0.0, max(12.0, amplitude * 2.5), clearance);
+    return min(amplitude * fade, 0.45 * clearance);
 }
 
 // World-space phase, independent of the current cell and camera origin.

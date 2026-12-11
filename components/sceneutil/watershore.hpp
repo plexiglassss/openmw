@@ -18,8 +18,10 @@ namespace SceneUtil
         static constexpr int CellSamples = 65;
         static constexpr int Cells = 3;
         static constexpr int Size = Cells * (CellSamples - 1) + 1;
-        static constexpr float DepthRange = 256.f;
         static constexpr float DefaultLandHeight = -2048.f;
+        static constexpr int Channels = 4;
+        static constexpr std::uint8_t SignatureG = 211;
+        static constexpr std::uint8_t SignatureB = 93;
         std::vector<float> heights = std::vector<float>(Size * Size, std::numeric_limits<float>::lowest());
 
         void mergeCell(int cellX, int cellY, std::span<const float> samples, float waterLevel)
@@ -30,7 +32,8 @@ namespace SceneUtil
             for (int y = 0; y < CellSamples; ++y)
                 for (int x = 0; x < CellSamples; ++x)
                 {
-                    const float h = valid ? samples[y * CellSamples + x] : DefaultLandHeight;
+                    const float h = valid ? samples[y * CellSamples + x]
+                                          : (samples.empty() ? DefaultLandHeight : waterLevel);
                     float& dst = heights[(cellY * (CellSamples - 1) + y) * Size
                         + cellX * (CellSamples - 1) + x];
                     // At mismatching LAND borders choose the higher surface.
@@ -38,26 +41,22 @@ namespace SceneUtil
                 }
         }
 
+        // Signed clearance is retained across dry/wet boundaries. A two-unit
+        // quantization rounds toward shallower water. No one-ring land dilation:
+        // a steep bank must not flatten the adjoining submerged terrain samples.
         std::vector<std::uint8_t> encode(float waterLevel) const
         {
-            std::vector<std::uint8_t> result(Size * Size);
-            for (int y = 0; y < Size; ++y)
-                for (int x = 0; x < Size; ++x)
-                {
-                    // A conservative envelope over neighbouring terrain
-                    // vertices. Interpolation cannot increase wave height at
-                    // an individual high LAND corner. It also avoids sampling
-                    // a sharp mask seam where adjacent terrain cells differ.
-                    float highest = std::numeric_limits<float>::lowest();
-                    for (int dy = -1; dy <= 1; ++dy)
-                        for (int dx = -1; dx <= 1; ++dx)
-                            highest = std::max(highest, heights[std::clamp(y + dy, 0, Size - 1) * Size
-                                + std::clamp(x + dx, 0, Size - 1)]);
-                    const float depth = highest == std::numeric_limits<float>::lowest() || !std::isfinite(waterLevel)
-                        ? 0.f : std::clamp(waterLevel - highest, 0.f, DepthRange);
-                    // Round down, never grant more clearance than measured.
-                    result[y * Size + x] = static_cast<std::uint8_t>(depth * (255.f / DepthRange));
-                }
+            std::vector<std::uint8_t> result(Size * Size * Channels);
+            for (int i = 0; i < Size * Size; ++i)
+            {
+                const float height = heights[i];
+                const float depth = height == std::numeric_limits<float>::lowest() || !std::isfinite(waterLevel)
+                    ? 0.f : std::clamp(waterLevel - height, -256.f, 254.f);
+                result[i * Channels] = static_cast<std::uint8_t>(std::floor(depth * 0.5f + 128.f));
+                result[i * Channels + 1] = SignatureG;
+                result[i * Channels + 2] = SignatureB;
+                result[i * Channels + 3] = 255;
+            }
             return result;
         }
     };

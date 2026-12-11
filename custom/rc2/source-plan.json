@@ -131,6 +131,19 @@
         "custom/rc2/water-displacement.md"
       ],
       "scope": "Opt-in ESM3 LAND field, displacement/gradient damping, reprojected flat-plane reflection and shoreline contact fade; no changes to existing flat geometry, gameplay water plane or unrelated features; require both named WaterShore cases; no custom-only interface in the separate Enhanced Water shader pack."
+    },
+    {
+      "name": "Restore visible waves with signed local terrain clearance",
+      "origin": "f86814dcd269887719b0ec25f09cf6d19c7ad883",
+      "paths": [
+        "components/sceneutil/watershore.hpp",
+        "files/shaders/compatibility/water.vert",
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Keep master wave height independent of shore map availability, signed RGBA8 LAND samples without one-ring dilation, lower local attenuation threshold, validate texture signature and retain analytic waves on unavailable map, align refresh with camera update, add bounded diagnostics. Retain existing native test identities and shared stock-compatible fragment shader. Isolated C++ and Mesa tests passed; full game behavior unverified."
     }
   ],
   "reviewed_water_blobs": {
@@ -142,18 +155,18 @@
     "components/settings/categories/water.hpp": "dcd0e30a6a8ff4c7036f7466bc6eb8b8429f0c3b",
     "files/settings-default.cfg": "436d45b496d40db8bedb1a65e0e6ab395a77db8c",
     "apps/components_tests/CMakeLists.txt": "f776a3b8aca5a25a16db8dd435e3c67acdaf7f0a",
-    "apps/components_tests/sceneutil/testwatergeometry.cpp": "cc0d3c2bc90e5ef9da6151cfb1607cea6ed6b597",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "92dddc4426550790024acf6a2e0f354c32c103b1",
     "apps/openmw/mwrender/water.hpp": "7a1b7ff79a34f97d28700e5c1f21d4b20ef5ba7e",
-    "apps/openmw/mwrender/water.cpp": "c58df1461e5837e06ffcad84d6ee461a8e61ddf7",
-    "files/shaders/compatibility/water.vert": "295a1c9559892fbd0c5e22d398c13e88a4fa80dd",
+    "apps/openmw/mwrender/water.cpp": "1b41cb255468c620ec7cbdaf2b4394bb8a840190",
+    "files/shaders/compatibility/water.vert": "e890aa534b7610870694f8f4c6e7e7d0ab901e72",
     "files/shaders/compatibility/water.frag": "79cc20fada7cab965c7ba541ca9cb1b98a61a6ab",
     "files/data/mygui/openmw_settings_window.layout": "6e2b6270723e0f1afce909a77fc8cfd05d0feafe",
     "files/data/l10n/OMWEngine/en.yaml": "66e540605433ae55d1d3641dbc5b359cf962f3f9",
     "custom/rc2/verify-source.py": "e9ea7a32ee4644295715d0185d0a6aa1db8b379d",
-    "custom/rc2/water-displacement.md": "1bb14acf390a572186da8bcec232e66fadf44916",
+    "custom/rc2/water-displacement.md": "e3fe0cf487e79594f9827f7686dbdf68773def2a",
     "custom/settings-menu-repair/verify-layout.py": "7341f799dbf471ef7f318b723e412bfa069a33ac",
     "custom/cell-streaming/verify-tests.py": "d94e9516877dc6c941dd764090b3c2649eda2be0",
-    "apps/openmw/mwrender/renderingmanager.cpp": "899e055fa8c1546f0bc07810580fe2fda9db2861",
-    "components/sceneutil/watershore.hpp": "28136ce95c0c1b162de672b9f25f8f0666a6d3f2"
+    "apps/openmw/mwrender/renderingmanager.cpp": "211a09a1f931bb7609dcf91fa09540d567967b50",
+    "components/sceneutil/watershore.hpp": "f0c59b469c61c31bd911d307fcd31251a35f92aa"
   }
 }
