@@ -21,30 +21,7 @@ uniform float rainIntensity;
 uniform float waterWaveHeight;
 uniform float waterWaveFadeDistance;
 uniform bool waterWaveWeather;
-uniform sampler2D waterShoreDepthMap;
-uniform bool waterShoreAvailable;
-uniform vec2 waterShoreOrigin;
 varying vec2 waterWaveSlope;
-
-// The 193x193 field covers three ESM3 cells, with 128-unit LAND spacing.
-float shoreWaveAmplitude(vec2 xy, float amplitude)
-{
-    // If the LAND field is not available, retain the proven analytic waves.
-    if (!waterShoreAvailable)
-        return amplitude;
-    vec2 grid = (xy - waterShoreOrigin) / 128.0;
-    if (any(lessThan(grid, vec2(0.0))) || any(greaterThan(grid, vec2(192.0))))
-        return amplitude;
-    vec3 sampleValue = texture2DLod(waterShoreDepthMap, (grid + 0.5) / 193.0, 0.0).rgb;
-    // A missing or wrong sampler must not be interpreted as a dry seabed.
-    if (abs(sampleValue.g * 255.0 - 211.0) > 0.5 || abs(sampleValue.b * 255.0 - 93.0) > 0.5)
-        return amplitude;
-    float clearance = max(0.0, (sampleValue.r * 255.0 - 128.0) * 2.0);
-    // Full amplitude as soon as there is enough depth for the wave itself.
-    // At height 40 the full amplitude returns at 50 units, not 192.
-    float fade = smoothstep(0.0, max(12.0, amplitude * 2.5), clearance);
-    return min(amplitude * fade, 0.45 * clearance);
-}
 
 // World-space phase, independent of the current cell and camera origin.
 void addWaterWave(vec2 xy, vec2 direction, float wavelength, float speed,
@@ -81,24 +58,8 @@ void main(void)
     addWaterWave(xy, vec2(0.28, -0.96), 1400.0, 0.88, 0.20, h, slope);
     vec2 fadeSlope = r > 0.0 ? gl_Vertex.xy / r
         * (-6.0 * u * (1.0 - u) / (waterWaveFadeDistance - fadeStart)) : vec2(0.0);
-    float shoreAmplitude = 0.0;
-    vec2 shoreGradient = vec2(0.0);
-    if (amplitude > 0.0 && distanceFade > 0.0)
-    {
-        shoreAmplitude = shoreWaveAmplitude(xy, amplitude);
-        // Include the gradient of the depth attenuation, without extra
-        // texture reads in fully deep or completely flat water.
-        if (shoreAmplitude > 0.0 && shoreAmplitude < amplitude)
-        {
-            shoreGradient.x = (shoreWaveAmplitude(xy + vec2(16.0, 0.0), amplitude)
-                - shoreWaveAmplitude(xy - vec2(16.0, 0.0), amplitude)) / 32.0;
-            shoreGradient.y = (shoreWaveAmplitude(xy + vec2(0.0, 16.0), amplitude)
-                - shoreWaveAmplitude(xy - vec2(0.0, 16.0), amplitude)) / 32.0;
-        }
-    }
-    waterWaveSlope = shoreAmplitude * (slope * distanceFade + h * fadeSlope)
-        + h * distanceFade * shoreGradient;
-    position.z += shoreAmplitude * h * distanceFade;
+    waterWaveSlope = amplitude * (slope * distanceFade + h * fadeSlope);
+    position.z += amplitude * h * distanceFade;
     surfaceNormal = normalize(vec3(-waterWaveSlope, 1.0));
 #endif
     gl_Position = modelToClip(position);

@@ -64,7 +64,6 @@ varying vec3 passViewPos;
 varying float linearDepth;
 #if @waterDisplacement
 varying vec2 waterWaveSlope;
-uniform float waterWaveHeight;
 #endif
 
 uniform sampler2D normalMap;
@@ -173,37 +172,6 @@ void main(void)
     float depthSample = linearizeDepth(sampleOpaqueDepthTex(screenCoords).r, near, far);
     float surfaceDepth = linearizeDepth(gl_FragCoord.z, near, far);
     float realWaterDepth = depthSample - surfaceDepth;  // undistorted water depth in view direction, independent of frustum
-    vec2 reflectionBaseCoords = screenCoords;
-#if @waterDisplacement
-    float shoreCoverage = 1.0;
-    if (waterWaveHeight > 0.0 && cameraPos.z >= 0.0)
-    {
-        float rawDepth = sampleOpaqueDepthTex(screenCoords).r;
-#if @reverseZ
-        bool hasBed = rawDepth > 0.0;
-        float bedDepth = near * far / max(near + (far - near) * rawDepth, 0.000001);
-#else
-        bool hasBed = rawDepth < 1.0;
-        float bedDepth = depthSample;
-#endif
-        if (hasBed && bedDepth >= -passViewPos.z - 0.25)
-        {
-            vec4 ray = gl_ProjectionMatrixInverse * vec4(screenCoords * 2.0 - 1.0, 0.0, 1.0);
-            vec3 viewBed = ray.xyz * (bedDepth / max(-ray.z, 0.000001));
-            vec3 bed = (gl_ModelViewMatrixInverse * vec4(viewBed, 1.0)).xyz;
-            shoreCoverage = smoothstep(0.0, 36.0, max(0.0, min(position.z, 0.0) - bed.z));
-        }
-        reflectionCoordsOffset *= shoreCoverage;
-#if !@useOVR_multiview
-        if (abs(position.z) > 0.0001)
-        {
-            vec4 reflectedPoint = gl_ModelViewProjectionMatrix * vec4(position.xy, -position.z, 1.0);
-            if (reflectedPoint.w > 0.0001)
-                reflectionBaseCoords = clamp(0.5 + 0.5 * reflectedPoint.xy / reflectedPoint.w, 0.0, 1.0);
-        }
-#endif
-    }
-#endif
 
 #if @waterRefraction
     refractionCoordsOffset = reflectionCoordsOffset;
@@ -214,7 +182,7 @@ void main(void)
     refractionCoordsOffset *= clamp(realWaterDepth / BUMP_SUPPRESS_DEPTH, 0.0, 1.0);
 #endif
     // reflection
-    vec3 reflection = sampleReflectionMap(reflectionBaseCoords + reflectionCoordsOffset).rgb * fogScale + fogOffset;
+    vec3 reflection = sampleReflectionMap(screenCoords + reflectionCoordsOffset).rgb * fogScale + fogOffset;
 
     vec3 waterColor = WATER_COLOR * sunFade;
 
@@ -292,11 +260,6 @@ void main(void)
     shoreOffset *= fuzzFactor;
     shoreOffset = clamp(mix(shoreOffset, 1.0, clamp(linearDepth / WOBBLY_SHORE_FADE_DISTANCE, 0.0, 1.0)), 0.0, 1.0);
     gl_FragData[0].rgb = mix(rawRefraction, gl_FragData[0].rgb, shoreOffset);
-#endif
-
-#if @waterDisplacement
-    if (shoreCoverage < 1.0)
-        gl_FragData[0].rgb = mix(sampleOpaqueColorTex(screenCoords).rgb, gl_FragData[0].rgb, shoreCoverage);
 #endif
 
 #if !@disableNormals

@@ -1,9 +1,6 @@
 #include "water.hpp"
 
 #include <algorithm>
-#include <cmath>
-#include <limits>
-#include <span>
 #include <sstream>
 
 #include <osg/ClipNode>
@@ -12,11 +9,7 @@
 #include <osg/FrontFace>
 #include <osg/Geometry>
 #include <osg/Group>
-#include <osg/Image>
-#include <osg/Texture2D>
 #include <osg/PositionAttitudeTransform>
-#include <osg/Program>
-#include <osg/Shader>
 #include <osg/ViewportIndexed>
 
 #include <osgUtil/CullVisitor>
@@ -32,7 +25,6 @@
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/shadow.hpp>
-#include <components/sceneutil/watershore.hpp>
 #include <components/sceneutil/waterutil.hpp>
 
 #include <components/misc/constants.hpp>
@@ -43,7 +35,6 @@
 #include <components/shader/shadermanager.hpp>
 
 #include <components/esm3/loadcell.hpp>
-#include <components/esm3/loadland.hpp>
 
 #include <components/fallback/fallback.hpp>
 
@@ -55,7 +46,6 @@
 #include "renderbin.hpp"
 #include "ripples.hpp"
 #include "ripplesimulation.hpp"
-#include "terrainstorage.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
 
@@ -599,11 +589,6 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("waterWaveHeight", 0.f));
             stateset->addUniform(new osg::Uniform("waterWaveFadeDistance", 3200.f));
             stateset->addUniform(new osg::Uniform("waterWaveWeather", false));
-            // Units 0, 1 and 4 belong to the existing local water resources;
-            // shared opaque/sky/shadow resources are allocated at the high end.
-            stateset->addUniform(new osg::Uniform("waterShoreDepthMap", 2));
-            stateset->addUniform(new osg::Uniform("waterShoreAvailable", false));
-            stateset->addUniform(new osg::Uniform("waterShoreOrigin", osg::Vec2f()));
         }
 
         void apply(osg::StateSet* stateset, osg::NodeVisitor* nv) override
@@ -625,11 +610,6 @@ namespace MWRender
             stateset->getUniform("waterWaveHeight")->set(mWater->getWaveHeight());
             stateset->getUniform("waterWaveFadeDistance")->set(mWater->getWaveFadeDistance());
             stateset->getUniform("waterWaveWeather")->set(static_cast<bool>(Settings::water().mWaveWeather));
-            auto* shore = mWater->getShoreDepthMap();
-            stateset->getUniform("waterShoreAvailable")->set(shore != nullptr);
-            if (shore)
-                stateset->setTextureAttributeAndModes(2, shore, osg::StateAttribute::ON);
-            stateset->getUniform("waterShoreOrigin")->set(mWater->getShoreOrigin());
         }
 
     private:
@@ -693,26 +673,6 @@ namespace MWRender
         else
             Log(Debug::Info) << "Using paired custom water material: water_custom.frag + textures/omw/water_custom_nm.png";
 
-        if (mWaveMeshQuality > 0)
-        {
-            bool waveVertex = false;
-            bool shoreVertex = false;
-            if (program)
-                for (unsigned int i = 0; i < program->getNumShaders(); ++i)
-                {
-                    const auto* shader = program->getShader(i);
-                    if (shader && shader->getType() == osg::Shader::VERTEX)
-                    {
-                        const auto& source = shader->getShaderSource();
-                        waveVertex |= source.find("waterWaveHeight") != std::string::npos;
-                        shoreVertex |= source.find("waterShoreAvailable") != std::string::npos;
-                    }
-                }
-            Log(Debug::Info) << "[WaterShore] requestedHeight=" << Settings::water().mWaveHeight
-                             << " geometryQuality=" << mWaveMeshQuality << " waveVertex=" << waveVertex
-                             << " revisedShoreVertex=" << shoreVertex;
-        }
-
         osg::ref_ptr<osg::Texture2D> normalMap(new osg::Texture2D(image));
         normalMap->setWrap(osg::Texture::WRAP_S, osg::Texture::REPEAT);
         normalMap->setWrap(osg::Texture::WRAP_T, osg::Texture::REPEAT);
@@ -728,7 +688,6 @@ namespace MWRender
 
     float Water::getWaveHeight() const
     {
-        // Terrain depth controls local attenuation, never the master wave height.
         return mInterior || mWaveMeshQuality == 0 ? 0.f : static_cast<float>(Settings::water().mWaveHeight);
     }
 
@@ -823,81 +782,6 @@ namespace MWRender
     {
         if (mRainSettingsUpdater)
             mRainSettingsUpdater->setRainIntensity(rainIntensity);
-    }
-
-    void Water::updateShoreTerrain(TerrainStorage& storage, const osg::Vec3d& camera, ESM::RefId worldspace)
-    {
-        // Morrowind LAND uses a 65 by 65 height grid. Do not guess an
-        // equivalent depth field for other formats or for interiors.
-        if (mWaveMeshQuality == 0 || !isVisible() || mInterior
-            || worldspace != ESM::Cell::sDefaultWorldspaceId
-            || !std::isfinite(mTop) || !std::isfinite(camera.x()) || !std::isfinite(camera.y()))
-        {
-            mShoreDepthMap = nullptr;
-            return;
-        }
-        constexpr double cellSize = Constants::CellSizeInUnits;
-        const double cx = std::floor(camera.x() / cellSize);
-        const double cy = std::floor(camera.y() / cellSize);
-        if (cx < std::numeric_limits<int>::lowest() + 2.0 || cx > std::numeric_limits<int>::max() - 2.0
-            || cy < std::numeric_limits<int>::lowest() + 2.0 || cy > std::numeric_limits<int>::max() - 2.0)
-        {
-            mShoreDepthMap = nullptr;
-            return;
-        }
-        const int cellX = static_cast<int>(cx);
-        const int cellY = static_cast<int>(cy);
-        if (mShoreDepthMap && cellX == mShoreCellX && cellY == mShoreCellY && mTop == mShoreWaterLevel)
-            return;
-
-        // Fetch each cached LAND object once, never query per water vertex.
-        // Publish a new immutable texture on cell/level changes; draw threads
-        // may still hold the previous texture through their StateSets.
-        SceneUtil::WaterShoreField field;
-        int landCells = 0;
-        for (int y = 0; y < SceneUtil::WaterShoreField::Cells; ++y)
-            for (int x = 0; x < SceneUtil::WaterShoreField::Cells; ++x)
-            {
-                auto land = storage.getLand(ESM::ExteriorCellLocation(cellX + x - 1, cellY + y - 1, worldspace));
-                const auto* data = land ? land->getData(ESM::Land::DATA_VHGT) : nullptr;
-                if (data)
-                    ++landCells;
-                field.mergeCell(x, y, data ? data->getHeights() : std::span<const float>{}, mTop);
-            }
-        auto pixels = field.encode(mTop);
-        constexpr int size = SceneUtil::WaterShoreField::Size;
-        osg::ref_ptr<osg::Image> image = new osg::Image;
-        image->allocateImage(size, size, 1, GL_RGBA, GL_UNSIGNED_BYTE, 1);
-        std::copy(pixels.begin(), pixels.end(), image->data());
-        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D(image);
-        texture->setInternalFormat(GL_RGBA8);
-        texture->setResizeNonPowerOfTwoHint(false);
-        texture->setFilter(osg::Texture::MIN_FILTER, osg::Texture::LINEAR);
-        texture->setFilter(osg::Texture::MAG_FILTER, osg::Texture::LINEAR);
-        texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-        texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-        mShoreOrigin.set(static_cast<float>((cx - 1.0) * cellSize), static_cast<float>((cy - 1.0) * cellSize));
-        mShoreCellX = cellX;
-        mShoreCellY = cellY;
-        mShoreWaterLevel = mTop;
-        mShoreDepthMap = std::move(texture);
-
-        // One line per field publication, never per frame or per vertex.
-        std::size_t wet = 0;
-        std::size_t full = 0;
-        const float fullClearance = std::max(12.f, static_cast<float>(Settings::water().mWaveHeight) * 1.25f);
-        for (int y = 64; y <= 128; ++y)
-            for (int x = 64; x <= 128; ++x)
-            {
-                const float depth = (static_cast<int>(pixels[(y * size + x) * SceneUtil::WaterShoreField::Channels])
-                    - 128) * 2.f;
-                wet += depth > 0.f;
-                full += depth >= fullClearance;
-            }
-        Log(Debug::Info) << "[WaterShore] cell=(" << cellX << "," << cellY << ") level=" << mTop
-                         << " landCells=" << landCells << "/9 wetSamples=" << wet << "/4225 fullWaveSamples="
-                         << full << "/4225 waveHeight=" << Settings::water().mWaveHeight
-                         << " encoding=RGBA8-signed-depth";
     }
 
     void Water::update(float dt, bool paused)
