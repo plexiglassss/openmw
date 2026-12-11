@@ -4,10 +4,12 @@
 #include <memory>
 #include <vector>
 
+#include <osg/Vec2f>
 #include <osg/Vec3d>
 #include <osg/Vec3f>
 #include <osg/ref_ptr>
 
+#include <components/esm/refid.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -19,6 +21,7 @@ namespace osg
     class Geometry;
     class Node;
     class Callback;
+    class Texture2D;
 }
 
 namespace osgUtil
@@ -49,6 +52,7 @@ namespace MWRender
     class RippleSimulation;
     class RainSettingsUpdater;
     class Ripples;
+    class TerrainStorage;
 
     /// Water rendering
     class Water
@@ -61,6 +65,11 @@ namespace MWRender
         osg::ref_ptr<osg::Geometry> mWaterGeom;
         osg::ref_ptr<osg::Geometry> mFlatWaterGeom;
         int mWaveMeshQuality = 0;
+        osg::ref_ptr<osg::Texture2D> mShoreDepthMap;
+        osg::Vec2f mShoreOrigin;
+        int mShoreCellX = 0;
+        int mShoreCellY = 0;
+        float mShoreWaterLevel = 0.f;
         Resource::ResourceSystem* mResourceSystem;
         osg::ref_ptr<osgUtil::IncrementalCompileOperation> mIncrementalCompileOperation;
 
@@ -117,6 +126,10 @@ namespace MWRender
         void changeCell(const MWWorld::CellStore* store);
         void setHeight(const float height);
         void setRainIntensity(const float rainIntensity);
+
+        void updateShoreTerrain(TerrainStorage& storage, const osg::Vec3d& camera, ESM::RefId worldspace);
+        osg::Texture2D* getShoreDepthMap() const { return mShoreDepthMap.get(); }
+        const osg::Vec2f& getShoreOrigin() const { return mShoreOrigin; }
 
         void update(float dt, bool paused);
 

@@ -3,12 +3,51 @@
 #include <osg/Geometry>
 
 #include <components/sceneutil/waterutil.hpp>
+#include <components/sceneutil/watershore.hpp>
 
 #include <map>
 #include <utility>
 
 namespace
 {
+    TEST(WaterShore, ConservativeDepthPreservesOceanAndProtectsSharedBorders)
+    {
+        using Field = SceneUtil::WaterShoreField;
+        Field field;
+        EXPECT_EQ(field.encode(0.f).front(), 0);
+        std::vector<float> ocean(Field::CellSamples * Field::CellSamples, -512.f);
+        for (int y = 0; y < Field::Cells; ++y)
+            for (int x = 0; x < Field::Cells; ++x)
+                field.mergeCell(x, y, ocean, 0.f);
+        auto deep = field.encode(0.f);
+        EXPECT_TRUE(std::all_of(deep.begin(), deep.end(), [](auto value) { return value == 255; }));
+        ocean[32 * Field::CellSamples + 64] = 32.f;
+        field.mergeCell(1, 1, ocean, 0.f);
+        auto shore = field.encode(0.f);
+        for (int dy = -1; dy <= 1; ++dy)
+            for (int dx = -1; dx <= 1; ++dx)
+                EXPECT_EQ(shore[(96 + dy) * Field::Size + 128 + dx], 0);
+        EXPECT_EQ(shore[96 * Field::Size + 130], 255);
+    }
+
+    TEST(WaterShore, ShallowAndMalformedHeightsRespectTheActualWaterLevel)
+    {
+        using Field = SceneUtil::WaterShoreField;
+        Field field;
+        std::vector<float> heights(Field::CellSamples * Field::CellSamples, -60.f);
+        field.mergeCell(1, 1, heights, 0.f);
+        EXPECT_EQ(field.encode(0.f)[96 * Field::Size + 96], 59);
+        EXPECT_EQ(field.encode(-60.f)[96 * Field::Size + 96], 0);
+        heights[32 * Field::CellSamples + 32] = std::numeric_limits<float>::quiet_NaN();
+        field.mergeCell(1, 1, heights, 0.f);
+        EXPECT_EQ(field.encode(0.f)[96 * Field::Size + 96], 0);
+        Field empty;
+        for (int y = 0; y < Field::Cells; ++y)
+            for (int x = 0; x < Field::Cells; ++x)
+                empty.mergeCell(x, y, {}, 0.f);
+        EXPECT_EQ(empty.encode(0.f).front(), 255);
+    }
+
     TEST(WaterGeometry, OriginalFlatMeshRemainsUnchanged)
     {
         auto geometry = SceneUtil::createWaterGeometry(1228800.f, 40, 900.f);

@@ -850,6 +850,7 @@ namespace MWRender
 
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 
+        mWater->updateShoreTerrain(*mTerrainStorage, mCamera->getPosition(), mTerrain->getWorldspace());
         mWater->update(dt, paused);
         if (!paused)
         {
