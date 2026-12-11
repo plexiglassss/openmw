@@ -7285,6 +7285,17 @@
       },
       "purpose": "Unified mod controls, semantic removal notices, exclusive barter confirmation and visible saving feedback; tests and integration. Reviewed 17 November controls/save/barter follow-up. Retained or adapted to the official RC1 source/API."
     },
+    "apps/openmw/mwlua/animationbindings.cpp": {
+      "upstream": {
+        "mode": "100644",
+        "blob": "6740204aad7044d996617caa28eabe608e1780bd"
+      },
+      "ported": {
+        "mode": "100644",
+        "blob": "c849f716e239f2b8918eba8888e476516f1cb915"
+      },
+      "purpose": "Guard delayed removeVfx and removeAllVfx cleanup when an actor becomes disabled or is removed before the queued action executes. Preserve strict enabled-actor behavior. Triggered by Visible Morrowind finery traceback on 2026-12-11."
+    },
     "apps/openmw/mwlua/bartersalefilterbindings.cpp": {
       "upstream": null,
       "ported": {

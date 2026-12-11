@@ -31,6 +31,14 @@ namespace MWLua
             return ptr;
         }
 
+        // VFX removal is a deferred action. The actor can be disabled or removed
+        // after Lua schedules cleanup but before the action executes.
+        bool canRunDeferredVfxRemoval(const Object& object)
+        {
+            const MWWorld::Ptr& ptr = object.ptrOrEmpty();
+            return !ptr.isEmpty() && ptr.getRefData().isEnabled();
+        }
+
         MWRender::Animation* getMutableAnimationOrThrow(const Object& object)
         {
             const MWWorld::Ptr& ptr = getMutablePtrOrThrow(object);
@@ -291,6 +299,9 @@ namespace MWLua
         api["removeVfx"] = [context](const SelfObject& object, std::string_view effectId) {
             context.mLuaManager->addAction(
                 [object = Object(object), effectId = std::string(effectId)] {
+                    // The actor's scene VFX has already disappeared if it was disabled.
+                    if (!canRunDeferredVfxRemoval(object))
+                        return;
                     MWRender::Animation* anim = getMutableAnimationOrThrow(object);
                     anim->removeEffect(effectId);
                 },
@@ -300,6 +311,8 @@ namespace MWLua
         api["removeAllVfx"] = [context](const SelfObject& object) {
             context.mLuaManager->addAction(
                 [object = Object(object)] {
+                    if (!canRunDeferredVfxRemoval(object))
+                        return;
                     MWRender::Animation* anim = getMutableAnimationOrThrow(object);
                     anim->removeEffects();
                 },
