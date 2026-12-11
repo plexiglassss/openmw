@@ -35,6 +35,9 @@ namespace Shader
 
         void setShaderPath(const std::filesystem::path& path);
 
+        /// Check for an optional shader template in the active shader directory without loading it.
+        bool hasShaderTemplate(const std::string& templateName);
+
         typedef std::map<std::string, std::string> DefineMap;
 
         /// Create or retrieve a shader instance.

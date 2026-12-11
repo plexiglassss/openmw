@@ -27,6 +27,9 @@ namespace Settings
             makeMaxStrictSanitizerFloat(0) };
         SettingValue<bool> mSunlightScattering{ mIndex, "Water", "sunlight scattering" };
         SettingValue<bool> mWobblyShores{ mIndex, "Water", "wobbly shores" };
+        SettingValue<int> mWaveHeight{ mIndex, "Water", "wave height", makeClampSanitizerInt(0, 100) };
+        SettingValue<int> mWaveGeometryQuality{ mIndex, "Water", "wave geometry quality", makeClampSanitizerInt(1, 3) };
+        SettingValue<bool> mWaveWeather{ mIndex, "Water", "wave weather" };
     };
 }
 

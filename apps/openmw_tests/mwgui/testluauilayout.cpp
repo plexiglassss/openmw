@@ -1398,6 +1398,7 @@ namespace LuaUi
 
         TEST_F(LuaUiLayoutTest, Rc1CursorsAndLegacyPointersPreservePrecedenceAndInheritance)
         {
+            // RC2 namespaces Lua UI cursor resources in MyGUI; preserve pointer precedence and inheritance.
             mLua.new_usertype<CursorResource>("CursorResource", sol::no_constructor);
             auto cursor = mResources.registerCursor({ VFS::Path::Normalized("textures/cursor.dds"),
                 { 16, 16 }, {}, 0, {}, false });
@@ -1412,21 +1413,21 @@ namespace LuaUi
             )");
             const auto root = mLua["root"].get<std::shared_ptr<Element>>();
             const auto pointer = [&](std::string_view name) { return require(root, name)->widget()->getPointer(); };
-            EXPECT_EQ(pointer("inherited"), "ibeam");
-            EXPECT_EQ(pointer("explicit"), "hand");
-            EXPECT_EQ(pointer("modern"), cursor->mName);
+            EXPECT_EQ(pointer("inherited"), "lua_game_cursor_ibeam");
+            EXPECT_EQ(pointer("explicit"), "lua_game_cursor_hand");
+            EXPECT_EQ(pointer("modern"), std::string("lua_game_cursor_") + cursor->mName);
             snapshot("cursor-inherited-and-explicit");
             run("root.layout.props.pointer='arrow'; refresh(root)");
-            EXPECT_EQ(pointer("inherited"), "arrow");
-            EXPECT_EQ(pointer("explicit"), "hand");
-            EXPECT_EQ(pointer("modern"), cursor->mName);
+            EXPECT_EQ(pointer("inherited"), "lua_game_cursor_arrow");
+            EXPECT_EQ(pointer("explicit"), "lua_game_cursor_hand");
+            EXPECT_EQ(pointer("modern"), std::string("lua_game_cursor_") + cursor->mName);
             snapshot("cursor-parent-updated");
             run("modern.props.cursor=nil; refresh(root)");
-            EXPECT_EQ(pointer("modern"), "hand");
+            EXPECT_EQ(pointer("modern"), "lua_game_cursor_hand");
             snapshot("cursor-resource-removed");
             run("modern.props.pointer=nil; explicit.props.pointer=nil; refresh(root)");
-            EXPECT_EQ(pointer("modern"), "arrow");
-            EXPECT_EQ(pointer("explicit"), "arrow");
+            EXPECT_EQ(pointer("modern"), "lua_game_cursor_arrow");
+            EXPECT_EQ(pointer("explicit"), "lua_game_cursor_arrow");
             snapshot("cursor-pointer-removed");
         }
 
