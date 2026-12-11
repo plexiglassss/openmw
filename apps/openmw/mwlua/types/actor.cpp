@@ -69,6 +69,44 @@ namespace MWLua
         return { it, false };
     }
 
+    // Single-slot action: no full equipment snapshot is needed for a ring drop.
+    // Validate again on the main thread, since the item can disappear before the action runs.
+    static bool equipConstantRing(const MWWorld::Ptr& actor, int slot, const EquipmentItem& item)
+    {
+        using Store = MWWorld::InventoryStore;
+        if (!Store::isExtraRingSlot(slot) || actor.isEmpty()
+            || actor != MWBase::Environment::get().getWorld()->getPlayerPtr())
+            return false;
+
+        Store& store = actor.getClass().getInventoryStore(actor);
+        MWWorld::Ptr itemPtr;
+        if (std::holds_alternative<ObjectId>(item))
+            itemPtr = MWBase::Environment::get().getWorldModel()->getPtr(std::get<ObjectId>(item));
+        else
+            itemPtr = store.search(ESM::RefId::deserializeText(std::get<std::string>(item)));
+        if (itemPtr.isEmpty() || itemPtr.getContainerStore() != &store || itemPtr.getCellRef().getCount() <= 0
+            || !Store::isConstantRing(itemPtr))
+            return false;
+        auto it = std::find(store.begin(), store.end(), itemPtr);
+        if (it == store.end())
+            return false;
+        if (store.getSlot(slot) == it)
+            return true;
+        if (store.isEquipped(itemPtr) || itemPtr.getClass().canBeEquipped(itemPtr, actor).first == 0)
+            return false;
+
+        const ESM::RefId script = itemPtr.getClass().getScript(itemPtr);
+        if (!script.empty())
+        {
+            MWScript::Locals& locals = itemPtr.getRefData().getLocals();
+            locals.setVarByInt(script, "onpcequip", 1);
+            if (locals.getIntVar(script, "pcskipequip") == 1)
+                return false;
+        }
+        store.equip(slot, it);
+        return true;
+    }
+
     static void setEquipment(const MWWorld::Ptr& actor, const Equipment& equipment)
     {
         bool isPlayer = actor == MWBase::Environment::get().getWorld()->getPlayerPtr();
@@ -76,13 +114,17 @@ namespace MWLua
         std::array<bool, MWWorld::InventoryStore::Slots> usedSlots;
         std::fill(usedSlots.begin(), usedSlots.end(), false);
 
-        auto tryEquipToSlot = [&store, &usedSlots, isPlayer](int slot, const EquipmentItem& item) -> bool {
+        auto tryEquipToSlot = [&store, &usedSlots, &actor, isPlayer](int slot, const EquipmentItem& item) -> bool {
+            if (MWWorld::InventoryStore::isExtraRingSlot(slot))
+                return equipConstantRing(actor, slot, item);
             auto [it, alreadyEquipped] = findInInventory(store, item, slot, true);
             if (alreadyEquipped)
                 return true;
             if (it == store.end())
                 return false;
             MWWorld::Ptr itemPtr = *it;
+            if (store.isInExtraRingSlot(itemPtr))
+                return false;
 
             auto [allowedSlots, _] = itemPtr.getClass().getEquipmentSlots(itemPtr);
             bool requestedSlotIsAllowed
@@ -200,7 +242,9 @@ namespace MWLua
                 { "Amulet", MWWorld::InventoryStore::Slot_Amulet }, { "Belt", MWWorld::InventoryStore::Slot_Belt },
                 { "CarriedRight", MWWorld::InventoryStore::Slot_CarriedRight },
                 { "CarriedLeft", MWWorld::InventoryStore::Slot_CarriedLeft },
-                { "Ammunition", MWWorld::InventoryStore::Slot_Ammunition } }));
+                { "Ammunition", MWWorld::InventoryStore::Slot_Ammunition },
+                { "ConstantRingRight1", MWWorld::InventoryStore::Slot_ConstantRingRight1 },
+                { "ConstantRingRight2", MWWorld::InventoryStore::Slot_ConstantRingRight2 } }));
 
         actor["getStance"] = [](const Object& o) {
             const MWWorld::Class& cls = o.ptr().getClass();
@@ -376,6 +420,15 @@ namespace MWLua
             }
             context.mLuaManager->addAction(
                 [obj = Object(ptr), eqp = std::move(eqp)] { setEquipment(obj.ptr(), eqp); }, "SetEquipmentAction");
+        };
+        actor["equipConstantRing"] = [context](const SelfObject& obj, int slot, const Object& item) {
+            if (!MWWorld::InventoryStore::isExtraRingSlot(slot))
+                return;
+            context.mLuaManager->addAction(
+                [actor = Object(obj.ptr()), slot, id = item.id()] {
+                    equipConstantRing(actor.ptr(), slot, EquipmentItem{id});
+                },
+                "EquipConstantRingAction");
         };
         actor["getPathfindingAgentBounds"] = [](sol::this_state thisState, const LObject& o) {
             const DetourNavigator::AgentBounds agentBounds
