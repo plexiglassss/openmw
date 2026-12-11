@@ -873,6 +873,7 @@ namespace MWRender
             updateProjectionMatrix();
         }
         mCamera->update(dt, paused);
+        mWater->updateShoreTerrain(*mTerrainStorage, mCamera->getPosition(), mTerrain->getWorldspace());
 
         float fogStart = mFog->getFogStart(false);
         float fogEnd = mFog->getFogEnd(false);

@@ -23,6 +23,181 @@
     "custom/rc2/verify-source.py",
     "custom/rc2/package-sources.py",
     "custom/combined-performance/prepare-package.py",
-    "custom/cumulative/prepare-upgrade.py"
-  ]
+    "custom/cumulative/prepare-upgrade.py",
+    "components/sceneutil/riggeometry.cpp",
+    "components/sceneutil/riggeometry.hpp",
+    "apps/components_tests/sceneutil/testgpuskinning.cpp",
+    "apps/openmw_tests/mwgui/testluauilayout.cpp",
+    "components/shader/shadermanager.hpp",
+    "components/shader/shadermanager.cpp",
+    "apps/components_tests/shader/shadermanager.cpp",
+    "apps/openmw/mwrender/water.cpp",
+    "components/sceneutil/waterutil.cpp",
+    "components/sceneutil/waterutil.hpp",
+    "components/settings/categories/water.hpp",
+    "files/settings-default.cfg",
+    "apps/components_tests/CMakeLists.txt",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp",
+    "apps/openmw/mwrender/water.hpp",
+    "files/shaders/compatibility/water.vert",
+    "files/shaders/compatibility/water.frag",
+    "files/data/mygui/openmw_settings_window.layout",
+    "files/data/l10n/OMWEngine/en.yaml",
+    "custom/rc2/water-displacement.md",
+    "custom/settings-menu-repair/verify-layout.py",
+    "custom/cell-streaming/verify-tests.py",
+    "apps/openmw/mwrender/renderingmanager.cpp",
+    "components/sceneutil/watershore.hpp"
+  ],
+  "reviewed_followup_changes": [
+    {
+      "name": "RC2 Lua cursor compatibility",
+      "origin": "Native Windows regression failures in 48028875184 and 48028772440",
+      "paths": [
+        "apps/openmw_tests/mwgui/testluauilayout.cpp"
+      ],
+      "scope": "Expect RC2's namespaced Lua UI pointer values; retain existing inheritance and pointer-priority tests, and do not change the production cursor implementation."
+    },
+    {
+      "name": "CPU skinning tangent-array crash protection",
+      "origin": "Cherry-picked exact implementation and focused tests from PR #34 (fix/riggeometry-cpu-tangent-recovery-20261208), without merging its RC1 ancestry",
+      "paths": [
+        "components/sceneutil/riggeometry.cpp",
+        "components/sceneutil/riggeometry.hpp",
+        "apps/components_tests/sceneutil/testgpuskinning.cpp"
+      ],
+      "scope": "Recover cleared destination buffers, accept late source tangent generation, reject partial source arrays and retain private CPU VBO ownership."
+    },
+    {
+      "name": "Isolated shader and texture pairing",
+      "origin": "7ec19e27419f88be2932c6828cb4d0848a728b8c",
+      "paths": [
+        "components/shader/shadermanager.hpp",
+        "components/shader/shadermanager.cpp",
+        "apps/components_tests/shader/shadermanager.cpp",
+        "apps/openmw/mwrender/water.cpp"
+      ],
+      "scope": "Retain optional paired custom fragment and atlas with stock fallback; register previously unrecorded files."
+    },
+    {
+      "name": "Optional geometric water displacement",
+      "origin": "7ec19e27419f88be2932c6828cb4d0848a728b8c",
+      "paths": [
+        "components/sceneutil/waterutil.cpp",
+        "components/sceneutil/waterutil.hpp",
+        "components/settings/categories/water.hpp",
+        "files/settings-default.cfg",
+        "apps/components_tests/CMakeLists.txt",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "apps/openmw/mwrender/water.cpp",
+        "files/shaders/compatibility/water.vert",
+        "files/shaders/compatibility/water.frag",
+        "files/data/mygui/openmw_settings_window.layout",
+        "files/data/l10n/OMWEngine/en.yaml",
+        "custom/rc2/verify-source.py",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Opt-in camera-centred radial geometry, world-phase waves, surface slopes, GUI height slider and rain scaling, native topology checks; preserve flat-water permutation and all non-water engine changes."
+    },
+    {
+      "name": "Water settings layout preservation gate",
+      "origin": "e5e79a872bbbc08e249fb49ecf9e793afe3f05c7",
+      "paths": [
+        "custom/settings-menu-repair/verify-layout.py"
+      ],
+      "scope": "Permit only the exact reviewed water widgets inserted after Wobbly Shores in Video; strip the immutable reference insertion to verify all older controls and compare complete candidate subtree against the pinned reference; retain all other stock menu protections."
+    },
+    {
+      "name": "Required native shader and water test identities",
+      "origin": "e47dff1ef2535fd65c4e44760d46f3f7ccd75dd0",
+      "paths": [
+        "custom/cell-streaming/verify-tests.py"
+      ],
+      "scope": "Require all 13 exact ShaderManagerTest identities and both WaterGeometry tests, with no missing, skipped, duplicate or failed required cases. Preserve other suite counts and named tests. Replayed actual Windows XML from run 48625421436 and exercised six rejection cases."
+    },
+    {
+      "name": "Conservative terrain-aware shore displacement and reflection contact",
+      "origin": "8f05c5d8a585fa5122dc60d3eebbada5d505b526",
+      "paths": [
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "files/shaders/compatibility/water.vert",
+        "files/shaders/compatibility/water.frag",
+        "components/sceneutil/watershore.hpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/cell-streaming/verify-tests.py",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Opt-in ESM3 LAND field, displacement/gradient damping, reprojected flat-plane reflection and shoreline contact fade; no changes to existing flat geometry, gameplay water plane or unrelated features; require both named WaterShore cases; no custom-only interface in the separate Enhanced Water shader pack."
+    },
+    {
+      "name": "Restore visible waves with signed local terrain clearance",
+      "origin": "f86814dcd269887719b0ec25f09cf6d19c7ad883",
+      "paths": [
+        "components/sceneutil/watershore.hpp",
+        "files/shaders/compatibility/water.vert",
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Keep master wave height independent of shore map availability, signed RGBA8 LAND samples without one-ring dilation, lower local attenuation threshold, validate texture signature and retain analytic waves on unavailable map, align refresh with camera update, add bounded diagnostics. Retain existing native test identities and shared stock-compatible fragment shader. Isolated C++ and Mesa tests passed; full game behavior unverified."
+    },
+    {
+      "name": "Restore the original moving geometric waterline",
+      "origin": "8f05c5d8a585fa5122dc60d3eebbada5d505b526",
+      "paths": [
+        "files/shaders/compatibility/water.vert",
+        "files/shaders/compatibility/water.frag",
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/cell-streaming/verify-tests.py",
+        "components/sceneutil/watershore.hpp",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Exact rollback of the two rejected shoreline terrain-depth candidates, including retiring their field and its dedicated tests. All original wave rendering, shaders, test identities, engine features, and native menu protections retained. The separate stock-compatible v2.9.4 fragment addresses the nominal-plane mask; game rendering remains unverified."
+    },
+    {
+      "name": "Gentle shore geometry with guaranteed nonzero local amplitude",
+      "origin": "78816cf431f819a0bde4372b8d3663c1960cc17b",
+      "paths": [
+        "files/shaders/compatibility/water.vert",
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "components/sceneutil/watershore.hpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/cell-streaming/verify-tests.py",
+        "custom/rc2/water-displacement.md"
+      ],
+      "scope": "Restore only the previously compiled signed depth field and named tests. Half-amplitude floor at shore; full offshore amplitude; no global wave enable dependency on terrain texture. Preserve original phase, geometry, settings, native menu checks, and original fragment. Exact helper rendered and compared in isolated Mesa; no claim of game validation."
+    }
+  ],
+  "reviewed_water_blobs": {
+    "components/shader/shadermanager.hpp": "15d31767d466a5ac1af6fe3ede84f745730151dd",
+    "components/shader/shadermanager.cpp": "5e0e05a9d84128c0e96728ad4ed60db599c0c34c",
+    "apps/components_tests/shader/shadermanager.cpp": "1f2f7b6273838d1f3da0346b3fb875facb412b00",
+    "components/sceneutil/waterutil.cpp": "04c5dfe033a437f3d0b0e6a77db9a72fc9cc7768",
+    "components/sceneutil/waterutil.hpp": "f30fc0e6d0cb10976e7bf4f461bcb3e04e5815e4",
+    "components/settings/categories/water.hpp": "dcd0e30a6a8ff4c7036f7466bc6eb8b8429f0c3b",
+    "files/settings-default.cfg": "436d45b496d40db8bedb1a65e0e6ab395a77db8c",
+    "apps/components_tests/CMakeLists.txt": "f776a3b8aca5a25a16db8dd435e3c67acdaf7f0a",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "92dddc4426550790024acf6a2e0f354c32c103b1",
+    "apps/openmw/mwrender/water.hpp": "7a1b7ff79a34f97d28700e5c1f21d4b20ef5ba7e",
+    "apps/openmw/mwrender/water.cpp": "9d94f5f4e1d59966a8d730a4517adcdfa6db05fe",
+    "files/shaders/compatibility/water.vert": "7967440f96400ea3b3478c9fc2cee38cfe619185",
+    "files/shaders/compatibility/water.frag": "7bb86475709cae06b63bbac530c4dbb364edeef6",
+    "files/data/mygui/openmw_settings_window.layout": "6e2b6270723e0f1afce909a77fc8cfd05d0feafe",
+    "files/data/l10n/OMWEngine/en.yaml": "66e540605433ae55d1d3641dbc5b359cf962f3f9",
+    "custom/rc2/verify-source.py": "e9ea7a32ee4644295715d0185d0a6aa1db8b379d",
+    "custom/rc2/water-displacement.md": "d4ab9c2cd61b30106bb7d40219e828678b13b674",
+    "custom/settings-menu-repair/verify-layout.py": "7341f799dbf471ef7f318b723e412bfa069a33ac",
+    "custom/cell-streaming/verify-tests.py": "d94e9516877dc6c941dd764090b3c2649eda2be0",
+    "apps/openmw/mwrender/renderingmanager.cpp": "211a09a1f931bb7609dcf91fa09540d567967b50",
+    "components/sceneutil/watershore.hpp": "f0c59b469c61c31bd911d307fcd31251a35f92aa"
+  }
 }

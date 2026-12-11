@@ -596,6 +596,40 @@
                                 </Widget>
                             </Widget>
 
+                            <Widget type="AutoSizedTextBox" skin="NormalText" name="WaterWaveHeightLabel">
+                                <UserString key="HStretch" value="true"/>
+                                <UserString key="VStretch" value="false"/>
+                                <Property key="Caption" value="#{OMWEngine:WaterWaveHeight}"/>
+                            </Widget>
+                            <Widget type="ScrollBar" skin="MW_HScroll" position="0 0 300 18" align="HStretch Top" name="WaterWaveHeightSlider">
+                                <UserString key="HStretch" value="true"/>
+                                <UserString key="VStretch" value="false"/>
+                                <Property key="Range" value="101"/>
+                                <Property key="Page" value="5"/>
+                                <Property key="WheelPage" value="5"/>
+                                <UserString key="SettingType" value="Slider"/>
+                                <UserString key="SettingCategory" value="Water"/>
+                                <UserString key="SettingName" value="wave height"/>
+                                <UserString key="SettingValueType" value="Integer"/>
+                                <UserString key="SettingMin" value="0"/>
+                                <UserString key="SettingMax" value="100"/>
+                                <UserString key="SettingLabelWidget" value="WaterWaveHeightLabel"/>
+                                <UserString key="SettingLabelCaption" value="WaterWaveHeightValue"/>
+                            </Widget>
+
+                            <Widget type="HBox" align="Stretch">
+                                <UserString key="HStretch" value="true"/>
+                                <UserString key="VStretch" value="false"/>
+                                <Widget type="AutoSizedButton" skin="MW_Button">
+                                    <UserString key="SettingCategory" value="Water"/>
+                                    <UserString key="SettingName" value="wave weather"/>
+                                    <UserString key="SettingType" value="CheckButton"/>
+                                </Widget>
+                                <Widget type="AutoSizedTextBox" skin="SandText">
+                                    <Property key="Caption" value="#{OMWEngine:WaterWaveWeather}"/>
+                                </Widget>
+                            </Widget>
+
                             <Widget type="Widget" position="0 0 0 18" align="Top Left HStretch">
                                 <UserString key="HStretch" value="true"/>
                                 <Widget type="AutoSizedTextBox" skin="NormalText">
