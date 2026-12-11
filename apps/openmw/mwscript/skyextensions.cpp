@@ -1,5 +1,8 @@
 #include "skyextensions.hpp"
 
+#include <components/diagnostics/weathertrace.hpp>
+#include "interpretercontext.hpp"
+
 #include <algorithm>
 
 #include <components/compiler/opcodes.hpp>
@@ -20,6 +23,20 @@ namespace MWScript
 {
     namespace Sky
     {
+        static std::string weatherCommandSource(Interpreter::Runtime& runtime)
+        {
+            const auto& context = runtime.getContext();
+            if (const auto* mw = dynamic_cast<const InterpreterContext*>(&context))
+            {
+                const auto& script = mw->getMessageBoxSourceScriptId();
+                if (!script.empty())
+                    return "mwscript=" + script.serializeText() + " target=" + mw->getTarget().serializeText();
+            }
+            if (!WeatherTrace::activeSource.empty())
+                return std::string(WeatherTrace::activeSource);
+            return "mwscript-anonymous target=" + context.getTarget().serializeText();
+        }
+
         class OpToggleSky : public Interpreter::Opcode0
         {
         public:
@@ -89,7 +106,10 @@ namespace MWScript
 
                 const ESM::Region* reg = MWBase::Environment::get().getESMStore()->get<ESM::Region>().search(region);
                 if (reg)
+                {
+                    const WeatherTrace::SourceScope source(weatherCommandSource(runtime));
                     MWBase::Environment::get().getWorld()->changeWeather(region, ESM::Weather::indexToRefId(id));
+                }
                 else
                     runtime.getContext().report("Warning: Region \"" + region.getRefIdString() + "\" was not found");
             }
@@ -123,6 +143,7 @@ namespace MWScript
                     arg0--;
                 }
 
+                const WeatherTrace::SourceScope source(weatherCommandSource(runtime));
                 MWBase::Environment::get().getWorld()->modRegion(ESM::RefId::stringRefId(region), chances);
             }
         };

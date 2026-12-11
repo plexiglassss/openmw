@@ -10,6 +10,7 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/testasyncpreparation.cpp
     sceneutil/testcompilepriority.cpp
     sceneutil/testgpuskinning.cpp
+    sceneutil/testwatergeometry.cpp
     sceneutil/testinstancepreparation.cpp
     sceneutil/testrigattachment.cpp
     resource/testboundedcache.cpp

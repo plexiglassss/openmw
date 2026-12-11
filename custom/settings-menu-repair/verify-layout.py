@@ -1,4 +1,5 @@
 """Compare native menu XML with its accepted pre-grouping reference."""
+from copy import deepcopy
 from pathlib import Path
 import hashlib
 import json
@@ -9,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[2]
 LAYOUT = "files/data/mygui/openmw_settings_window.layout"
 REFERENCE = "82dcf5a82f442c78affe08f78dac300c8d160f4a"
 STOCK = "4ff261bf7c0d42a6cc06dd1ebc5d451802cff055"
+# Immutable, reviewed insertion of exactly three water widgets into Video.
+WATER_REFERENCE = "e5e79a872bbbc08e249fb49ecf9e793afe3f05c7"
 NATIVE = ("Preferences", "Audio", "Controls", "Video", "Scripts", "Language")
 
 
@@ -44,13 +47,44 @@ def pages(window):
     return result
 
 
+def approved_video(reference, water_video):
+    """Verify that the pinned extension adds only the reviewed water controls."""
+    stripped = deepcopy(water_video)
+    locations = [(parent, i) for parent in stripped.iter()
+                 for i, child in enumerate(parent)
+                 if child.get("name") == "WaterWaveHeightLabel"]
+    if len(locations) != 1:
+        raise ValueError("Approved water label is missing or duplicated")
+    parent, i = locations[0]
+    controls = list(parent)[i:i + 3]
+    if (i == 0 or len(controls) != 3
+            or parent[i - 1].find('./Widget[@name="WobblyShoresButton"]') is None
+            or controls[0].get("type") != "AutoSizedTextBox"
+            or controls[1].get("name") != "WaterWaveHeightSlider"
+            or controls[1].get("type") != "ScrollBar"
+            or controls[1].find('./UserString[@key="SettingName"][@value="wave height"]') is None
+            or controls[2].get("type") != "HBox"
+            or controls[2].find('./Widget/UserString[@key="SettingName"][@value="wave weather"]') is None):
+        raise ValueError("Approved water controls have unexpected placement or bindings")
+    for control in controls:
+        parent.remove(control)
+    if canonical(stripped) != canonical(reference):
+        raise ValueError("Reviewed water extension changes pre-existing Video controls")
+    # Compare candidate against the complete pinned subtree, including exact
+    # control properties, placement and bindings. Nothing is stripped from it.
+    return water_video
+
+
 def main():
     actual_bytes = (ROOT / LAYOUT).read_bytes()
     reference_bytes, stock_bytes = revision_bytes(REFERENCE), revision_bytes(STOCK)
     actual, reference, stock = map(parse, (actual_bytes, reference_bytes, stock_bytes))
     current_pages, reference_pages, stock_pages = map(pages, (actual, reference, stock))
+    water_bytes = revision_bytes(WATER_REFERENCE)
+    expected_video = approved_video(reference_pages["Video"], pages(parse(water_bytes))["Video"])
     for name in NATIVE:
-        if canonical(current_pages[name]) != canonical(reference_pages[name]):
+        expected = expected_video if name == "Video" else reference_pages[name]
+        if canonical(current_pages[name]) != canonical(expected):
             raise ValueError("Native page differs from accepted pre-grouping layout: " + name)
         if current_pages[name].find('./UserString[@key="CustomSettingsPage"]') is not None:
             raise ValueError("Native page opted into custom grouping: " + name)
@@ -73,16 +107,18 @@ def main():
         raise ValueError("Unexpected pre-existing stock extensions: " + repr(differences))
     report = {
         "result": "PASS", "reference": REFERENCE, "upstream_rc1": STOCK,
-        "native_pages_unchanged": list(NATIVE),
+        "native_pages_unchanged": [name for name in NATIVE if name != "Video"],
+        "approved_video_extension": {"reference": WATER_REFERENCE, "controls": ["wave height", "wave weather"]},
         "retained_preexisting_extensions": {"Controls": "Mod Keybindings", "Video": "Location rendering profiles"},
         "custom_layout_pages": markers,
         "sha256": {"candidate": hashlib.sha256(actual_bytes).hexdigest(),
                    "reference": hashlib.sha256(reference_bytes).hexdigest(),
-                   "stock": hashlib.sha256(stock_bytes).hexdigest()},
+                   "stock": hashlib.sha256(stock_bytes).hexdigest(),
+                   "approved_water": hashlib.sha256(water_bytes).hexdigest()},
         "scope": "Source XML comparison only; native runtime tests are required separately.",
     }
     (ROOT / "stock-menu-layout.json").write_text(json.dumps(report, indent=2) + "\n")
-    print("PASS: six native menu subtrees, tab container, outer window and OK control retain the accepted reference layout")
+    print("PASS: native menus, tab container, outer window and OK control preserve the accepted layout plus the exact reviewed water controls")
 
 
 if __name__ == "__main__":

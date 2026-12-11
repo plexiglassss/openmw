@@ -59,6 +59,8 @@ namespace MWRender
         osg::ref_ptr<osg::Group> mSceneRoot;
         osg::ref_ptr<osg::PositionAttitudeTransform> mWaterNode;
         osg::ref_ptr<osg::Geometry> mWaterGeom;
+        osg::ref_ptr<osg::Geometry> mFlatWaterGeom;
+        int mWaveMeshQuality = 0;
         Resource::ResourceSystem* mResourceSystem;
         osg::ref_ptr<osgUtil::IncrementalCompileOperation> mIncrementalCompileOperation;
 
@@ -73,7 +75,7 @@ namespace MWRender
         bool mInterior;
         bool mShowWorld;
 
-        osg::Callback* mCullCallback;
+        osg::ref_ptr<osg::Callback> mCullCallback;
         osg::ref_ptr<osg::Callback> mShaderWaterStateSetUpdater;
 
         osg::Vec3f getSceneNodeCoordinates(int gridX, int gridY);
@@ -121,6 +123,8 @@ namespace MWRender
         osg::Vec3d getPosition() const;
 
         float getHeight() const { return mTop; }
+        float getWaveHeight() const;
+        float getWaveFadeDistance() const;
 
         osg::Drawable* getDrawable() const;
 

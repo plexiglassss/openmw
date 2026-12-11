@@ -62,6 +62,9 @@ varying vec2 rippleMapUV;
 varying vec4 position;
 varying vec3 passViewPos;
 varying float linearDepth;
+#if @waterDisplacement
+varying vec2 waterWaveSlope;
+#endif
 
 uniform sampler2D normalMap;
 
@@ -140,6 +143,9 @@ void main(void)
     vec3 normal = (normal0 * bigWaves.x + normal1 * bigWaves.y + normal2 * midWaves.x +
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
+#if @waterDisplacement
+    normal = normalize(vec3(normal.xy - waterWaveSlope * normal.z, normal.z));
+#endif
 
     vec3 sunWorldDir = normalize((gl_ModelViewMatrixInverse * sun.position).xyz);
     vec3 cameraPos = (gl_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;
@@ -222,6 +228,9 @@ void main(void)
     vec3 scatterNormal = (normal0 * bigWaves.x * 0.5 + normal1 * bigWaves.y * 0.5 + normal2 * midWaves.x * 0.2 +
                           normal3 * midWaves.y * 0.2 + normal4 * smallWaves.x * 0.1 + normal5 * smallWaves.y * 0.1 + rippleAdd);
     scatterNormal = normalize(vec3(-scatterNormal.xy * bump, scatterNormal.z));
+#if @waterDisplacement
+    scatterNormal = normalize(vec3(scatterNormal.xy - waterWaveSlope * scatterNormal.z, scatterNormal.z));
+#endif
     float sunHeight = sunWorldDir.z;
     vec3 scatterColour = mix(SCATTER_COLOUR * vec3(1.0, 0.4, 0.0), SCATTER_COLOUR, max(1.0 - exp(-sunHeight * SUN_EXT), 0.0));
     float scatterLambert = max(dot(sunWorldDir, scatterNormal) * 0.7 + 0.3, 0.0);
