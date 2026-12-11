@@ -34,11 +34,20 @@ namespace MWInput
 
     void KeyboardManager::keyPressed(const SDL_KeyboardEvent& arg)
     {
-        if (MWBase::Environment::get().getInputManager()->captureBinding(0, arg.keysym.scancode, true))
+        auto* input = MWBase::Environment::get().getInputManager();
+        if (input->captureBinding(0, arg.keysym.scancode, true))
             return;
         if (mConsumedActivate == arg.keysym.scancode)
             return;
-        if (!arg.repeat && mBindingsManager->getKeyBinding(A_Activate) == arg.keysym.scancode
+
+        // Keep Escape and the existing console-close binding native. All other
+        // keys starting in an edit field belong to the GUI until key-up.
+        const bool consoleToggle = mBindingsManager->getKeyBinding(A_Console) == arg.keysym.scancode
+            && (arg.keysym.mod & KMOD_SHIFT) == 0 && MWBase::Environment::get().getWindowManager()->isConsoleMode();
+        const bool textOwned = SDL_IsTextInputActive() && !consoleToggle
+            && arg.keysym.scancode != SDL_SCANCODE_ESCAPE;
+        input->textInputKeys().keyDown(arg.keysym.scancode, arg.repeat != 0, textOwned);
+        if (!textOwned && !arg.repeat && mBindingsManager->getKeyBinding(A_Activate) == arg.keysym.scancode
             && !(arg.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI))
             && MWBase::Environment::get().getWindowManager()->onActivateKey())
         {
@@ -49,16 +58,14 @@ namespace MWInput
         // This assumes that SDL_TextInput events always come *after* the key event
         // (which is somewhat reasonable, and hopefully true for all SDL platforms)
         auto kc = SDLUtil::sdlKeyToMyGUI(arg.keysym.sym);
-        if (mBindingsManager->getKeyBinding(A_Console) == arg.keysym.scancode
-            // HACK: allow upper case variant of console keybinding.
-            && (arg.keysym.mod & KMOD_SHIFT) == 0 && MWBase::Environment::get().getWindowManager()->isConsoleMode())
+        if (consoleToggle)
             SDL_StopTextInput();
 
-        bool consumed = SDL_IsTextInputActive() && // Little trick to check if key is printable
+        bool consumed = textOwned || (SDL_IsTextInputActive() && // Little trick to check if key is printable
             (!(SDLK_SCANCODE_MASK & arg.keysym.sym) &&
                 // Don't trust isprint for symbols outside the extended ASCII range
                 ((kc == MyGUI::KeyCode::None && arg.keysym.sym > 0xff)
-                    || (arg.keysym.sym >= 0 && arg.keysym.sym <= 255 && std::isprint(arg.keysym.sym))));
+                    || (arg.keysym.sym >= 0 && arg.keysym.sym <= 255 && std::isprint(arg.keysym.sym)))));
         if (kc != MyGUI::KeyCode::None && !mBindingsManager->isDetectingBindingState())
         {
             if (MWBase::Environment::get().getWindowManager()->injectKeyPress(kc, 0, arg.repeat))
@@ -69,7 +76,6 @@ namespace MWInput
         if (arg.repeat)
             return;
 
-        MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
         if (!input->controlsDisabled() && !consumed)
             mBindingsManager->keyPressed(arg);
 
@@ -84,6 +90,8 @@ namespace MWInput
 
     void KeyboardManager::keyReleased(const SDL_KeyboardEvent& arg)
     {
+        auto* input = MWBase::Environment::get().getInputManager();
+        const bool textOwned = input->textInputKeys().keyUp(arg.keysym.scancode);
         if (mConsumedActivate == arg.keysym.scancode)
         {
             mConsumedActivate = SDL_SCANCODE_UNKNOWN;
@@ -102,7 +110,10 @@ namespace MWInput
         if (!mBindingsManager->isDetectingBindingState())
             mBindingsManager->setPlayerControlsEnabled(!MyGUI::InputManager::getInstance().injectKeyRelease(kc));
         mBindingsManager->keyReleased(arg);
-        MWBase::Environment::get().getLuaManager()->inputEvent(
-            { MWBase::LuaManager::InputEvent::KeyReleased, arg.keysym });
+        // Always clear native and GUI held state above. Do not deliver an
+        // orphan Lua key-up for a key-down that belonged to text entry.
+        if (!textOwned)
+            MWBase::Environment::get().getLuaManager()->inputEvent(
+                { MWBase::LuaManager::InputEvent::KeyReleased, arg.keysym });
     }
 }

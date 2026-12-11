@@ -269,7 +269,7 @@ namespace MWLua
             int maxCode;
             const auto* state = SDL_GetKeyboardState(&maxCode);
             if (code >= 0 && code < maxCode)
-                return state[code] != 0;
+                return input->textInputKeys().poll(code, state[code] != 0, SDL_IsTextInputActive() == SDL_TRUE);
             else
                 return false;
         };
