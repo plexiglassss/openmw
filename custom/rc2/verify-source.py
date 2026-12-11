@@ -66,6 +66,20 @@ def run(phase):
     for path, expected_blob in plan.get("reviewed_water_blobs", {}).items():
         check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
               "Reviewed water change does not match recorded blob: " + path)
+    # Retain all previous gates and pin the exact integration delta.
+    if "reviewed_combined_blobs" in plan:
+        anchor = plan["combined_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_combined_blobs"]) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths,
+              "Unexpected integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_combined_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Combined change does not match reviewed blob: " + path)
     check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
     for path,(mode,sha) in final.items():
         f=ROOT/path
