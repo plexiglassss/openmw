@@ -11,6 +11,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 #include "../mwphysics/raycasting.hpp"
+#include "../mwrender/groundinspection.hpp"
 #include "../mwworld/cell.hpp"
 #include "../mwworld/cellstore.hpp"
 #include "../mwworld/scene.hpp"
@@ -330,6 +331,38 @@ namespace MWLua
                 }
                 return rayCasting->castSphere(from, to, radius, collisionType);
             }
+        };
+        // Optional custom-engine diagnostic API. It has no effect unless a script calls it.
+        api["inspectGround"] = [](const osg::Vec3f& position, sol::this_state state) -> sol::object {
+            const auto insight = MWRender::inspectGround(*MWBase::Environment::get().getWorld(), position);
+            if (!insight)
+                return sol::make_object(state, sol::nil);
+            sol::table result(state, sol::create);
+            result["cellX"] = insight->mCellX;
+            result["cellY"] = insight->mCellY;
+            result["tileX"] = insight->mTileX;
+            result["tileY"] = insight->mTileY;
+            result["vtex"] = insight->mVtex;
+            result["landPlugin"] = insight->mLandPlugin;
+            result["texture"] = insight->mTexture;
+            result["textureProvider"] = insight->mTextureProvider;
+            result["textureResolved"] = insight->mTextureResolved;
+            result["textureExists"] = insight->mTextureExists;
+            result["groundcoverEnabled"] = insight->mGroundcoverEnabled;
+            result["groundcoverDensity"] = insight->mDensity;
+            result["grassAvailable"] = insight->mGrassAvailable;
+            result["grassRadius"] = 128;
+            result["grassCount"] = insight->mGrassCount;
+            if (insight->mGrassAvailable && !insight->mGrassMesh.empty())
+            {
+                result["grassMesh"] = insight->mGrassMesh;
+                result["grassRefId"] = insight->mGrassId;
+                result["grassDistance"] = insight->mGrassDistance;
+                result["grassZ"] = insight->mGrassZ;
+                result["grassMeshExists"] = insight->mGrassMeshExists;
+                result["grassProvider"] = insight->mGrassProvider;
+            }
+            return sol::make_object(state, result);
         };
         // TODO: async raycasting
         /*api["asyncCastRay"] = [luaManager = context.mLuaManager](

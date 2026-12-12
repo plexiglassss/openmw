@@ -61,7 +61,15 @@
     "apps/openmw/mwworld/weather.cpp",
     "apps/openmw/mwworld/weather.hpp",
     "components/diagnostics/weathertrace.hpp",
-    "custom/weather-trace/README.md"
+    "custom/weather-trace/README.md",
+    "apps/openmw/mwworld/groundcoverstore.hpp",
+    "apps/openmw/mwworld/groundcoverstore.cpp",
+    "apps/openmw/mwrender/renderingmanager.hpp",
+    "apps/openmw/mwlua/nearbybindings.cpp",
+    "apps/openmw/mwgui/tooltips.cpp",
+    "apps/openmw/mwgui/tooltips.hpp",
+    "apps/openmw/mwrender/groundinspection.hpp",
+    "custom/ground-insight/README.md"
   ],
   "reviewed_followup_changes": [
     {
@@ -226,6 +234,21 @@
         "custom/rc2/verify-source.py"
       ],
       "scope": "Exact integration delta from successful gentle-shore build; retain every water blob and pin the ring/weather source blobs. Both successful builds retained as merge parents."
+    },
+    {
+      "name": "Opt-in terrain and groundcover source diagnostic",
+      "origin": "c387788b9239ae511c5ca39a4fa87a9f45664499",
+      "paths": [
+        "apps/openmw/mwworld/groundcoverstore.hpp",
+        "apps/openmw/mwworld/groundcoverstore.cpp",
+        "apps/openmw/mwrender/renderingmanager.hpp",
+        "apps/openmw/mwlua/nearbybindings.cpp",
+        "apps/openmw/mwgui/tooltips.cpp",
+        "apps/openmw/mwgui/tooltips.hpp",
+        "apps/openmw/mwrender/groundinspection.hpp",
+        "custom/ground-insight/README.md"
+      ],
+      "scope": "Read-only raw LAND/VTEX lookup and bounded lazy groundcover placement cache; optional native TFH tooltip and Lua position query. No rendering, activation, save, object tooltip, ring or weather changes."
     }
   ],
   "reviewed_water_blobs": {
@@ -244,7 +267,7 @@
     "files/shaders/compatibility/water.frag": "7bb86475709cae06b63bbac530c4dbb364edeef6",
     "files/data/mygui/openmw_settings_window.layout": "6e2b6270723e0f1afce909a77fc8cfd05d0feafe",
     "files/data/l10n/OMWEngine/en.yaml": "66e540605433ae55d1d3641dbc5b359cf962f3f9",
-    "custom/rc2/verify-source.py": "4ebaff4871960826ac14581e3096af87009cf58c",
+    "custom/rc2/verify-source.py": "83e8d1d78e8bd850b9370e8474b70ad814c76238",
     "custom/rc2/water-displacement.md": "d4ab9c2cd61b30106bb7d40219e828678b13b674",
     "custom/settings-menu-repair/verify-layout.py": "7341f799dbf471ef7f318b723e412bfa069a33ac",
     "custom/cell-streaming/verify-tests.py": "d94e9516877dc6c941dd764090b3c2649eda2be0",
@@ -267,5 +290,16 @@
     "apps/openmw/mwworld/weather.hpp": "19ac99f584f36d41a46408378882432e831c37fa",
     "components/diagnostics/weathertrace.hpp": "a25fa5736115d507be4e70aef2539a6ed8c3d37f",
     "custom/weather-trace/README.md": "9fc3a0ef3d0b98f4929397f6b87d14e59d9472a9"
+  },
+  "ground_insight_base": "c387788b9239ae511c5ca39a4fa87a9f45664499",
+  "reviewed_ground_insight_blobs": {
+    "apps/openmw/mwworld/groundcoverstore.hpp": "f3377e9b3bef0b383ddcfc21590d4396540b1041",
+    "apps/openmw/mwworld/groundcoverstore.cpp": "820060a8b39b0586791bb22a2cb6a473a08171f8",
+    "apps/openmw/mwrender/renderingmanager.hpp": "aaffe0f9573f1825f548eb562067f035523c7d73",
+    "apps/openmw/mwlua/nearbybindings.cpp": "1a4eeb34c2a89839295782d93ac0d2fd7a5215bc",
+    "apps/openmw/mwgui/tooltips.cpp": "d6548e23553e03fd92137b2cf9e21cf2aed09149",
+    "apps/openmw/mwgui/tooltips.hpp": "36fb0ecfe4b6b7bb9b9cfc4f8d5bac7bdc14cfdf",
+    "apps/openmw/mwrender/groundinspection.hpp": "85b77e910b6aa765a3c02790e6f8546906fe2680",
+    "custom/ground-insight/README.md": "5576ed4127021804dd68f09649c8bbb23d36a585"
   }
 }

@@ -5,6 +5,8 @@
 #include <components/vfs/pathutil.hpp>
 
 #include <map>
+#include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -40,6 +42,22 @@ namespace MWWorld
     private:
         std::map<ESM::RefId, VFS::Path::Normalized> mMeshCache;
         std::map<std::pair<int, int>, std::vector<ESM::ESM_Context>> mCellContexts;
+
+    public:
+        struct DiagnosticPlacement
+        {
+            float mX, mY, mZ;
+            std::string mMesh;
+            std::string mId;
+        };
+        using DiagnosticPlacements = std::vector<DiagnosticPlacement>;
+
+        // Only populated by diagnostic callers. Normal groundcover rendering is unchanged.
+        std::shared_ptr<const DiagnosticPlacements> getDiagnosticPlacements(int cellX, int cellY) const;
+
+    private:
+        mutable std::mutex mDiagnosticMutex;
+        mutable std::map<std::pair<int, int>, std::shared_ptr<const DiagnosticPlacements>> mDiagnosticCells;
 
     public:
         void init(const Store<ESM::Static>& statics, const Files::Collections& fileCollections,

@@ -71,7 +71,7 @@ def run(phase):
         anchor = plan["combined_integration_base"]
         subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
         previous = tree(anchor)
-        expected_paths = set(plan["reviewed_combined_blobs"]) | {
+        expected_paths = set(plan["reviewed_combined_blobs"]) | set(plan.get("reviewed_ground_insight_blobs", {})) | {
             "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
         }
         actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
@@ -80,6 +80,18 @@ def run(phase):
         for path, expected_blob in plan["reviewed_combined_blobs"].items():
             check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
                   "Combined change does not match reviewed blob: " + path)
+    if "reviewed_ground_insight_blobs" in plan:
+        anchor = plan["ground_insight_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_ground_insight_blobs"]) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths, "Unexpected Ground Insight changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_ground_insight_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Ground Insight change does not match reviewed blob: " + path)
     check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
     for path,(mode,sha) in final.items():
         f=ROOT/path

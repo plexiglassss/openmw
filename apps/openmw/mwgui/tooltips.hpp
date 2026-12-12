@@ -153,6 +153,10 @@ namespace MWGui
 
         bool mFullHelp;
 
+        // Temporary, session-local diagnostic tooltip state.
+        float mGroundInsightDelay = 0.f;
+        std::string mGroundInsightText;
+
         float mFrameDuration;
     };
 }
