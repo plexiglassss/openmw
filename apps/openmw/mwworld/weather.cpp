@@ -1,5 +1,7 @@
 #include "weather.hpp"
 
+#include <components/diagnostics/weathertrace.hpp>
+
 #include <components/esm/stringrefid.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -317,10 +319,14 @@ namespace MWWorld
             if (chance <= sum)
             {
                 mWeather = weather->mId;
+                Log(Debug::Info) << "[WeatherTrace] ROLL draw=" << chance << " cumulative=" << sum
+                                 << " selected=" << mWeather << " source=" << WeatherTrace::source();
                 return;
             }
         }
 
+        Log(Debug::Info) << "[WeatherTrace] ROLL fallback draw=" << chance << " total=" << sum
+                         << " source=" << WeatherTrace::source();
         // if we hit this path then the chances don't add to 100, choose a default weather instead
         if (store.getSize() > 0)
             mWeather = store.at(0)->mId;
@@ -743,6 +749,12 @@ namespace MWWorld
 
     void WeatherManager::changeWeather(ESM::RefId regionID, ESM::RefId weatherID)
     {
+        const auto stamp = MWBase::Environment::get().getWorld()->getTimeStamp();
+        const bool accepted = mWeatherStore->search(weatherID) && mRegions.find(regionID) != mRegions.end();
+        WeatherTrace::request("ChangeWeather", regionID.serializeText(),
+            "requested=" + weatherID.serializeText() + (accepted ? " accepted=yes" : " accepted=no"),
+            stamp.getDay(), stamp.getHour());
+
         // In Morrowind, this seems to have the following behavior, when applied to the current region:
         // - When there is no transition in progress, start transitioning to the new weather.
         // - If there is a transition in progress, queue up the transition and process it when the current one
@@ -765,6 +777,12 @@ namespace MWWorld
 
     void WeatherManager::modRegion(ESM::RefId regionID, const std::map<ESM::RefId, uint8_t>& chances)
     {
+        const auto stamp = MWBase::Environment::get().getWorld()->getTimeStamp();
+        std::string details = mRegions.find(regionID) != mRegions.end() ? "accepted=yes chances=" : "accepted=no chances=";
+        for (const auto& [weather, chance] : chances)
+            details += weather.serializeText() + ":" + std::to_string(static_cast<unsigned>(chance)) + ",";
+        WeatherTrace::request("ModRegion", regionID.serializeText(), details, stamp.getDay(), stamp.getHour());
+
         // Sets the region's probability for various weather patterns. Note that this appears to be saved permanently.
         // In Morrowind, this seems to have the following behavior when applied to the current region:
         // - If the region supports the current weather, no change in current weather occurs.
@@ -776,7 +794,12 @@ namespace MWWorld
         auto it = mRegions.find(regionID);
         if (it != mRegions.end())
         {
+            const auto before = it->second.getAssignedWeather();
             it->second.setChances(chances, *mWeatherStore);
+            if (before != it->second.getAssignedWeather())
+                Log(Debug::Info) << "[WeatherTrace] SELECT reason=probability-change region=" << regionID
+                                 << " previous=" << before << " selected=" << it->second.getAssignedWeather()
+                                 << " source=" << WeatherTrace::source();
             regionalWeatherChanged(it->first, it->second);
         }
     }
@@ -794,8 +817,14 @@ namespace MWWorld
             auto it = mRegions.find(playerRegion);
             if (it != mRegions.end() && playerRegion != mCurrentRegion)
             {
+                const auto previousRegion = mCurrentRegion;
+                const bool cached = !it->second.getAssignedWeather().empty();
                 mCurrentRegion = playerRegion;
-                forceWeather(it->second.getWeather(*mWeatherStore));
+                const auto selected = it->second.getWeather(*mWeatherStore);
+                Log(Debug::Info) << "[WeatherTrace] SELECT reason=teleport previous_region=" << previousRegion
+                                 << " region=" << playerRegion << " cached=" << cached << " selected=" << selected
+                                 << " previous=" << mCurrentWeather << " timer_hours=" << mWeatherUpdateTime;
+                forceWeather(selected);
             }
         }
     }
@@ -823,12 +852,20 @@ namespace MWWorld
         if (!paused || mFastForward)
         {
             // Add new transitions when either the player's current external region changes.
-            if (updateWeatherTime() || updateWeatherRegion(player.getCell()->getCell()->getRegion()))
+            const bool timerExpired = updateWeatherTime();
+            if (timerExpired || updateWeatherRegion(player.getCell()->getCell()->getRegion()))
             {
                 auto it = mRegions.find(mCurrentRegion);
                 if (it != mRegions.end())
                 {
-                    addWeatherTransition(it->second.getWeather(*mWeatherStore));
+                    const bool cached = !it->second.getAssignedWeather().empty();
+                    const auto selected = it->second.getWeather(*mWeatherStore);
+                    Log(Debug::Info) << "[WeatherTrace] SELECT reason="
+                                     << (timerExpired ? "scheduled" : "region-change")
+                                     << " region=" << mCurrentRegion << " cached=" << cached << " selected=" << selected
+                                     << " day=" << time.getDay() << " hour=" << time.getHour()
+                                     << " timer_hours=" << mWeatherUpdateTime;
+                    addWeatherTransition(selected);
                 }
             }
 
@@ -1106,6 +1143,10 @@ namespace MWWorld
             }
             if (!mWeatherStore->search(mCurrentWeather))
                 mWeatherUpdateTime = 0.0f;
+            Log(Debug::Info) << "[WeatherTrace] LOAD region=" << mCurrentRegion << " current=" << mCurrentWeather
+                             << " next=" << mNextWeather << " queued=" << mQueuedWeather
+                             << " timer_hours=" << mWeatherUpdateTime << " transition=" << mTransitionFactor
+                             << " interval_hours=" << mHoursBetweenWeatherChanges;
 
             return true;
         }
@@ -1167,6 +1208,9 @@ namespace MWWorld
                 it->second.setWeather({});
             }
 
+            Log(Debug::Info) << "[WeatherTrace] TIMER expired remaining=" << mWeatherUpdateTime
+                             << " interval=" << mHoursBetweenWeatherChanges
+                             << " region=" << mCurrentRegion;
             mWeatherUpdateTime += mHoursBetweenWeatherChanges;
 
             return true;
@@ -1198,6 +1242,9 @@ namespace MWWorld
             mTransitionFactor -= elapsedRealSeconds * delta;
             if (mTransitionFactor <= 0.0f)
             {
+                Log(Debug::Info) << "[WeatherTrace] TRANSITION complete region=" << mCurrentRegion
+                                 << " previous=" << mCurrentWeather << " selected=" << mNextWeather
+                                 << " queued=" << mQueuedWeather;
                 mCurrentWeather = mNextWeather;
                 mNextWeather = mQueuedWeather;
                 mQueuedWeather = {};
@@ -1219,6 +1266,10 @@ namespace MWWorld
         }
         else
         {
+            if (!mNextWeather.empty() || !mQueuedWeather.empty())
+                Log(Debug::Info) << "[WeatherTrace] TRANSITION fast-forward region=" << mCurrentRegion
+                                 << " previous=" << mCurrentWeather << " next=" << mNextWeather
+                                 << " queued=" << mQueuedWeather << " fast_forward=" << mFastForward;
             if (!mQueuedWeather.empty() && mWeatherStore->search(mQueuedWeather))
             {
                 mCurrentWeather = mQueuedWeather;
@@ -1254,11 +1305,18 @@ namespace MWWorld
 
         if (!inTransition() && (weatherID != mCurrentWeather))
         {
+            Log(Debug::Info) << "[WeatherTrace] TRANSITION start region=" << mCurrentRegion
+                             << " previous=" << mCurrentWeather << " selected=" << weatherID
+                             << " source=" << WeatherTrace::source();
             mNextWeather = weatherID;
             mTransitionFactor = 1.0f;
         }
         else if (inTransition() && (weatherID != mNextWeather))
         {
+            if (mQueuedWeather != weatherID)
+                Log(Debug::Info) << "[WeatherTrace] TRANSITION queue region=" << mCurrentRegion
+                                 << " next=" << mNextWeather << " selected=" << weatherID
+                                 << " source=" << WeatherTrace::source();
             mQueuedWeather = weatherID;
         }
         if (mTransitionFactor > 0.f && !mWeatherStore->search(mCurrentWeather))

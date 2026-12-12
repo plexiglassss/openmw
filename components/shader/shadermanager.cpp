@@ -307,6 +307,13 @@ namespace Shader
         mPath = path;
     }
 
+    bool ShaderManager::hasShaderTemplate(const std::string& templateName)
+    {
+        std::lock_guard lock(mMutex);
+        std::error_code error;
+        return std::filesystem::is_regular_file(mPath / templateName, error);
+    }
+
     bool parseForeachDirective(std::string& source, const std::string& templateName, size_t foundPos)
     {
         constexpr std::string_view directiveStart = "$foreach";
