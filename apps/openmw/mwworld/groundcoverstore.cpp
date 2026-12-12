@@ -23,6 +23,7 @@ namespace MWWorld
         {
             std::lock_guard lock(mDiagnosticMutex);
             mDiagnosticCells.clear();
+            mDiagnosticInitialized = false;
         }
         ::EsmLoader::Query query;
         query.mLoadStatics = true;
@@ -56,6 +57,10 @@ namespace MWWorld
             auto cellIndex = std::make_pair(cell.getGridX(), cell.getGridY());
             mCellContexts[cellIndex] = std::move(cell.mContextList);
         }
+        {
+            std::lock_guard lock(mDiagnosticMutex);
+            mDiagnosticInitialized = true;
+        }
     }
 
     std::shared_ptr<const GroundcoverStore::DiagnosticPlacements> GroundcoverStore::getDiagnosticPlacements(
@@ -63,6 +68,8 @@ namespace MWWorld
     {
         const std::pair key{cellX, cellY};
         std::lock_guard lock(mDiagnosticMutex);
+        if (!mDiagnosticInitialized)
+            return {};
         if (auto it = mDiagnosticCells.find(key); it != mDiagnosticCells.end())
             return it->second;
 

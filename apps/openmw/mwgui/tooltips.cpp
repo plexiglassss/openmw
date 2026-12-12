@@ -380,13 +380,6 @@ namespace MWGui
                 // TFH is an explicit developer opt-in. Normal Object Insight/IER tooltips
                 // and normal ray/activation behavior are untouched.
                 auto& world = *MWBase::Environment::get().getWorld();
-                const auto& focus = world.getFocusRay();
-                if (!focus.mHit || !focus.mHitObject.isEmpty())
-                {
-                    mGroundInsightDelay = 0.f;
-                    mGroundInsightText.clear();
-                    return;
-                }
                 mGroundInsightDelay -= frameDuration;
                 if (mGroundInsightDelay <= 0.f)
                 {
@@ -407,8 +400,8 @@ namespace MWGui
                                 if (!info->mTextureExists)
                                     mGroundInsightText += "\nTexture asset missing";
                                 if (!info->mGroundcoverEnabled)
-                                    mGroundInsightText += "\nGroundcover disabled";
-                                if (!info->mGrassAvailable)
+                                    mGroundInsightText += "\nGroundcover disabled (placement data unavailable)";
+                                else if (!info->mGrassAvailable)
                                     mGroundInsightText += "\nGrass placement inspection unavailable";
                                 else if (info->mGrassCount == 0)
                                     mGroundInsightText += "\nNo authored grass placements within 128 units";
@@ -418,6 +411,8 @@ namespace MWGui
                                         info->mGrassMesh, info->mGrassCount, info->mGrassDistance);
                                     if (!info->mGrassMeshExists)
                                         mGroundInsightText += "\nGrass mesh asset missing";
+                                    else
+                                        mGroundInsightText += std::format("\nGroundcover density: {:.0f}%", info->mDensity * 100.f);
                                 }
                             }
                         }

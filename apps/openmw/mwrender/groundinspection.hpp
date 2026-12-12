@@ -3,7 +3,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <limits>
+#include <exception>
 #include <optional>
 #include <string>
 
@@ -111,6 +111,8 @@ namespace MWRender
 
         result.mGroundcoverEnabled = Settings::groundcover().mEnabled;
         result.mDensity = Settings::groundcover().mDensity;
+        if (!result.mGroundcoverEnabled)
+            return result;
         // Only read the cell(s) intersecting the search circle, including seams.
         // The store caches sorted placement lists; a query visits only the local X interval.
         try
@@ -121,6 +123,8 @@ namespace MWRender
                 for (int y = cellAt(pos.y() - radius); y <= cellAt(pos.y() + radius); ++y)
                 {
                     auto placements = render->getGroundcoverStore().getDiagnosticPlacements(x, y);
+                    if (!placements)
+                        return result;
                     auto it = std::lower_bound(placements->begin(), placements->end(), pos.x() - radius,
                         [](const auto& entry, float minimum) { return entry.mX < minimum; });
                     for (; it != placements->end() && it->mX <= pos.x() + radius; ++it)
@@ -158,20 +162,25 @@ namespace MWRender
         return result;
     }
 
-    // Reuse the existing focus hit. Never changes activation or picking behavior.
+    // Called only by the native opt-in diagnostic at 5 Hz. The separate camera
+    // ray includes terrain irrespective of normal focus settings and never changes
+    // the game's focus/activation state. It also works beyond the normal item reach.
     inline std::optional<osg::Vec3f> groundFocus(MWBase::World& world)
     {
         const auto player = world.getPlayerPtr();
         if (player.isEmpty() || !player.isInCell() || !player.getCell()->isExterior()
             || player.getCell()->getCell()->getWorldSpace() != ESM::Cell::sDefaultWorldspaceId)
             return std::nullopt;
-        const auto& ray = world.getFocusRay();
-        if (!ray.mHit || !ray.mHitObject.isEmpty() || !validGroundPosition(ray.mHitPos))
+        auto* render = world.getRenderingManager();
+        if (!render)
+            return std::nullopt;
+        const auto ray = render->castCameraToViewportRay(0.5f, 0.5f, 2048.f, true, false, false);
+        if (!ray.mHit || !ray.mHitObject.isEmpty() || ray.mHitRefnum.isSet() || !validGroundPosition(ray.mHitPointWorld))
             return std::nullopt;
         // A rendering hit with no reference may also be water or non-reference geometry.
-        // Confirm the point is close to terrain, using the same terrain-only collision mask.
-        const auto terrain = world.getRayCasting()->castRay(ray.mHitPos + osg::Vec3f(0, 0, 16),
-            ray.mHitPos - osg::Vec3f(0, 0, 16), MWPhysics::CollisionType_HeightMap);
+        // Confirm the point is close to terrain, using the terrain-only collision mask.
+        const auto terrain = world.getRayCasting()->castRay(ray.mHitPointWorld + osg::Vec3f(0, 0, 16),
+            ray.mHitPointWorld - osg::Vec3f(0, 0, 16), MWPhysics::CollisionType_HeightMap);
         if (!terrain.mHit)
             return std::nullopt;
         return terrain.mHitPos;

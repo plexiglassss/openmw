@@ -57,6 +57,7 @@ namespace MWWorld
 
     private:
         mutable std::mutex mDiagnosticMutex;
+        bool mDiagnosticInitialized = false;
         mutable std::map<std::pair<int, int>, std::shared_ptr<const DiagnosticPlacements>> mDiagnosticCells;
 
     public:

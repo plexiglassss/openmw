@@ -334,10 +334,19 @@ namespace MWLua
         };
         // Optional custom-engine diagnostic API. It has no effect unless a script calls it.
         api["inspectGround"] = [](const osg::Vec3f& position, sol::this_state state) -> sol::object {
-            const auto insight = MWRender::inspectGround(*MWBase::Environment::get().getWorld(), position);
+            std::optional<MWRender::GroundInsight> insight;
+            try
+            {
+                insight = MWRender::inspectGround(*MWBase::Environment::get().getWorld(), position);
+            }
+            catch (const std::exception&)
+            {
+                return sol::make_object(state, sol::nil);
+            }
             if (!insight)
                 return sol::make_object(state, sol::nil);
-            sol::table result(state, sol::create);
+            sol::state_view lua(state);
+            sol::table result(lua, sol::create);
             result["cellX"] = insight->mCellX;
             result["cellY"] = insight->mCellY;
             result["tileX"] = insight->mTileX;

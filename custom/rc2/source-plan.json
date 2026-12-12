@@ -293,13 +293,13 @@
   },
   "ground_insight_base": "c387788b9239ae511c5ca39a4fa87a9f45664499",
   "reviewed_ground_insight_blobs": {
-    "apps/openmw/mwworld/groundcoverstore.hpp": "f3377e9b3bef0b383ddcfc21590d4396540b1041",
-    "apps/openmw/mwworld/groundcoverstore.cpp": "820060a8b39b0586791bb22a2cb6a473a08171f8",
+    "apps/openmw/mwworld/groundcoverstore.hpp": "c8472f2f3705bc1f0688f827a8811a9d35b05f00",
+    "apps/openmw/mwworld/groundcoverstore.cpp": "3b285ebd893878ffbe8da66b6cb604f6a5a239ce",
     "apps/openmw/mwrender/renderingmanager.hpp": "aaffe0f9573f1825f548eb562067f035523c7d73",
-    "apps/openmw/mwlua/nearbybindings.cpp": "1a4eeb34c2a89839295782d93ac0d2fd7a5215bc",
-    "apps/openmw/mwgui/tooltips.cpp": "d6548e23553e03fd92137b2cf9e21cf2aed09149",
+    "apps/openmw/mwlua/nearbybindings.cpp": "b10e6c7da9d026037c51ddeea06d93f817a18fd3",
+    "apps/openmw/mwgui/tooltips.cpp": "d642abdefce0486fb594e72c05ad39df93c7fee7",
     "apps/openmw/mwgui/tooltips.hpp": "36fb0ecfe4b6b7bb9b9cfc4f8d5bac7bdc14cfdf",
-    "apps/openmw/mwrender/groundinspection.hpp": "85b77e910b6aa765a3c02790e6f8546906fe2680",
-    "custom/ground-insight/README.md": "5576ed4127021804dd68f09649c8bbb23d36a585"
+    "apps/openmw/mwrender/groundinspection.hpp": "a3535b1c4c6764f7c97be687e7cd98cfdf0ec46e",
+    "custom/ground-insight/README.md": "a1f58a1ec187d69eacefbab07df1e45ace66fc15"
   }
 }
