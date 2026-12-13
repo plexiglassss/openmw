@@ -1,0 +1,26 @@
+name: Sunset Test - Obtain MOMW Public Postprocessing Sources
+on:
+  push:
+    branches: [sunset-render-transfer-20261213]
+  workflow_dispatch:
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Download public MOMW post-processing pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --connect-timeout 20 \
+            'https://gitlab.com/modding-openmw/momw-post-processing-pack/-/archive/master/momw-post-processing-pack-master.zip' \
+            --output momw-post-processing-pack.zip
+          unzip -t momw-post-processing-pack.zip | tail -3
+      - name: Upload public shader sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-momw-postprocessing-pack
+          path: momw-post-processing-pack.zip
+          retention-days: 1
+          if-no-files-found: error
