@@ -1,0 +1,30 @@
+name: Sunset Test - Fetch Complete Public MOMW Shader Submodules
+on:
+  push:
+    branches: [sunset-render-transfer-20261213]
+  workflow_dispatch:
+jobs:
+  shaders:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Clone public postprocessing sources including shader submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 https://gitlab.com/modding-openmw/momw-post-processing-pack.git momw-shaders
+          cd momw-shaders
+          git submodule update --init --depth 1 '01 XE-Shaders' '02 OMWFX-Shaders' '03 ZesterersVolumetricClouds' '04 WareyaOpenMWShaders' '07 ZesterersSSAO'
+          find . -iname '*.omwfx' | sort | head -70
+          rm -rf .git
+          find . -name .git -type f -delete
+          cd ..
+          tar -czf momw-full-shader-sources.tar.gz momw-shaders
+      - name: Upload public shader sources
+        uses: actions/upload-artifact@v4
+        with:
+          name: public-momw-complete-shaders
+          path: momw-full-shader-sources.tar.gz
+          retention-days: 1
+          if-no-files-found: error
