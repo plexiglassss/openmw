@@ -1,0 +1,28 @@
+name: Sunset Test - Obtain Official OpenMW Linux RC2
+on:
+  push:
+    branches:
+      - sunset-render-transfer-20261213
+  workflow_dispatch:
+jobs:
+  transfer:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Fetch public official Linux build
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --location --retry 4 --connect-timeout 20 \
+            'https://github.com/OpenMW/openmw/releases/download/openmw-52-rc2/OpenMW-0.52.0-RC2-Linux-x86_64.tar.xz' \
+            --output openmw-linux-rc2.tar.xz
+          sha256sum openmw-linux-rc2.tar.xz
+          tar -tf openmw-linux-rc2.tar.xz | head -20 || true
+      - name: Upload the public executable package
+        uses: actions/upload-artifact@v4
+        with:
+          name: official-openmw-linux-rc2-transfer
+          path: openmw-linux-rc2.tar.xz
+          retention-days: 1
+          if-no-files-found: error
