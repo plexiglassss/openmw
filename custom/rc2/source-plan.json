@@ -69,7 +69,8 @@
     "apps/openmw/mwgui/tooltips.cpp",
     "apps/openmw/mwgui/tooltips.hpp",
     "apps/openmw/mwrender/groundinspection.hpp",
-    "custom/ground-insight/README.md"
+    "custom/ground-insight/README.md",
+    "components/sceneutil/waterwind.hpp"
   ],
   "reviewed_followup_changes": [
     {
@@ -249,6 +250,28 @@
         "custom/ground-insight/README.md"
       ],
       "scope": "Read-only raw LAND/VTEX lookup and bounded lazy groundcover placement cache; optional native TFH tooltip and Lua position query. No rendering, activation, save, object tooltip, ring or weather changes."
+    },
+    {
+      "name": "Optional native wind-dependent water waves",
+      "origin": "e51578cb9f498fadf4a1d09c82e0c782d404b670",
+      "paths": [
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "apps/openmw/mwrender/renderingmanager.cpp",
+        "apps/openmw/mwrender/water.cpp",
+        "apps/openmw/mwrender/water.hpp",
+        "components/sceneutil/waterwind.hpp",
+        "components/settings/categories/water.hpp",
+        "custom/cell-streaming/verify-tests.py",
+        "custom/rc2/verify-source.py",
+        "custom/rc2/water-displacement.md",
+        "custom/settings-menu-repair/verify-layout.py",
+        "files/data/l10n/OMWEngine/en.yaml",
+        "files/data/mygui/openmw_settings_window.layout",
+        "files/settings-default.cfg",
+        "files/shaders/compatibility/water.frag",
+        "files/shaders/compatibility/water.vert"
+      ],
+      "scope": "Exact reviewed wind delta against the compiled Ground Insight tree. Retain all previous source gates and native regression identities. Opt-in wind amplitude, integrated phase clock, surface roughness and isolated settings insertion."
     }
   ],
   "reviewed_water_blobs": {
@@ -301,5 +324,23 @@
     "apps/openmw/mwgui/tooltips.hpp": "36fb0ecfe4b6b7bb9b9cfc4f8d5bac7bdc14cfdf",
     "apps/openmw/mwrender/groundinspection.hpp": "a3535b1c4c6764f7c97be687e7cd98cfdf0ec46e",
     "custom/ground-insight/README.md": "a1f58a1ec187d69eacefbab07df1e45ace66fc15"
+  },
+  "wind_integration_base": "e51578cb9f498fadf4a1d09c82e0c782d404b670",
+  "reviewed_wind_blobs": {
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "489f511b776b1124dd5fa1267d6db4be6c2fccc6",
+    "apps/openmw/mwrender/renderingmanager.cpp": "396eb7ccdbbee71b4668b10a4a2e4b5a5d7d76eb",
+    "apps/openmw/mwrender/water.cpp": "b92effd4c4fde0278ff94d08102cdd4aab7697dc",
+    "apps/openmw/mwrender/water.hpp": "bc9537b937a7903a3a712d9c8fe5e24d396e26e5",
+    "components/sceneutil/waterwind.hpp": "f7bffc7f815e2da487c2afd56fce8a6195b90a88",
+    "components/settings/categories/water.hpp": "600dbd5faa95731848eea83dda3e130221ed6a9f",
+    "custom/cell-streaming/verify-tests.py": "577fe61a19b40221279ed1a67fbc3c7f9ae35c3d",
+    "custom/rc2/verify-source.py": "cafa732a38cbd75d25d3435f8895befe82215ad7",
+    "custom/rc2/water-displacement.md": "fc71701e3501fd449df1c016ed8444f53ce12ef9",
+    "custom/settings-menu-repair/verify-layout.py": "82b4d216074c2223e38f3b5f476e758ebb542925",
+    "files/data/l10n/OMWEngine/en.yaml": "fc9a6bc5b18e35dd11733262662687f6247749dc",
+    "files/data/mygui/openmw_settings_window.layout": "5e134e6db8de9b25007431b6911e658841fefb27",
+    "files/settings-default.cfg": "99f55cae736ef0b6e2f53c612d1ccedf36f61ff6",
+    "files/shaders/compatibility/water.frag": "d433e21bffa973cf92c6277f436af7b93dbdad69",
+    "files/shaders/compatibility/water.vert": "f719198eeca43bcb721bb34c0969b06c1b2eb456"
   }
 }
