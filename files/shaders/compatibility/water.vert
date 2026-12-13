@@ -21,6 +21,9 @@ uniform float rainIntensity;
 uniform float waterWaveHeight;
 uniform float waterWaveFadeDistance;
 uniform bool waterWaveWeather;
+uniform bool waterWindEnabled;
+uniform float waterWindStrength;
+uniform float waterWindTime;
 uniform sampler2D waterShoreDepthMap;
 uniform bool waterShoreAvailable;
 uniform vec2 waterShoreOrigin;
@@ -50,7 +53,8 @@ void addWaterWave(vec2 xy, vec2 direction, float wavelength, float speed,
     float weight, inout float height, inout vec2 slope)
 {
     vec2 k = direction * (6.28318530718 / wavelength);
-    float phase = dot(xy, k) + mod(osg_SimulationTime * speed, 6.28318530718);
+    float waveTime = waterWindEnabled ? waterWindTime : osg_SimulationTime;
+    float phase = dot(xy, k) + mod(waveTime * speed, 6.28318530718);
     height += weight * sin(phase);
     slope += weight * cos(phase) * k;
 }
@@ -71,7 +75,8 @@ void main(void)
     float amplitude = waterWaveHeight * 0.5;
     // Keep the logical plane and the rendered surface coherent near the eye.
     float eyeFade = smoothstep(amplitude + 4.0, amplitude + 64.0, abs(cameraLocal.z));
-    float weather = waterWaveWeather ? mix(0.55, 1.0, clamp(rainIntensity, 0.0, 1.0)) : 1.0;
+    float weather = waterWindEnabled ? mix(0.20, 1.0, clamp(waterWindStrength, 0.0, 1.0))
+        : (waterWaveWeather ? mix(0.55, 1.0, clamp(rainIntensity, 0.0, 1.0)) : 1.0);
     amplitude *= eyeFade * weather;
     float h = 0.0;
     vec2 slope = vec2(0.0);

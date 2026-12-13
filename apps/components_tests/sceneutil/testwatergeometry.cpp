@@ -4,12 +4,71 @@
 
 #include <components/sceneutil/waterutil.hpp>
 #include <components/sceneutil/watershore.hpp>
+#include <components/sceneutil/waterwind.hpp>
+
+#include <limits>
 
 #include <map>
 #include <utility>
 
 namespace
 {
+    TEST(WaterWind, CalmStormAndInvalidInputs)
+    {
+        SceneUtil::WaterWindState calm, storm, invalid, high;
+        calm.update(0.f, 1.f, false);
+        storm.update(0.9f, 1.f, false);
+        invalid.update(std::numeric_limits<float>::infinity(), 1.f, false);
+        high.update(3.f, 1.f, false);
+        EXPECT_NEAR(calm.getStrength(), 0.f, 1e-6f);
+        EXPECT_NEAR(calm.getTime(), 0.5f, 1e-6f);
+        EXPECT_NEAR(storm.getStrength(), 1.f, 1e-6f);
+        EXPECT_NEAR(storm.getTime(), 1.3f, 1e-6f);
+        EXPECT_FLOAT_EQ(invalid.getStrength(), 0.f);
+        EXPECT_FLOAT_EQ(high.getStrength(), 1.f);
+        invalid.update(-1.f, 10.f, false);
+        EXPECT_FLOAT_EQ(invalid.getStrength(), 0.f);
+    }
+
+    TEST(WaterWind, FrameSubdivisionPreservesTimeAndStrength)
+    {
+        SceneUtil::WaterWindState a, b;
+        a.update(0.f, 1.f, false);
+        b.update(0.f, 1.f, false);
+        a.update(0.9f, 2.f, false);
+        for (int i = 0; i < 200; ++i)
+            b.update(0.9f, 0.01f, false);
+        EXPECT_NEAR(a.getStrength(), b.getStrength(), 1e-5f);
+        EXPECT_NEAR(a.getTime(), b.getTime(), 1e-5f);
+        EXPECT_GT(a.getStrength(), 0.6f);
+        EXPECT_LT(a.getStrength(), 0.7f);
+    }
+
+    TEST(WaterWind, PausedAndInvalidDtLeaveStateUnchanged)
+    {
+        SceneUtil::WaterWindState state;
+        state.update(0.2f, 1.f, false);
+        const float time = state.getTime(), strength = state.getStrength();
+        state.update(0.9f, 30.f, true);
+        state.update(0.9f, -1.f, false);
+        state.update(0.9f, std::numeric_limits<float>::quiet_NaN(), false);
+        EXPECT_EQ(state.getTime(), time);
+        EXPECT_EQ(state.getStrength(), strength);
+    }
+
+    TEST(WaterWind, ChangingWindNeverReversesClock)
+    {
+        SceneUtil::WaterWindState state;
+        for (int i = 0; i < 2000; ++i)
+        {
+            const float before = state.getTime();
+            state.update(i % 2 ? 0.f : 2.f, 0.005f, false);
+            EXPECT_GE(state.getTime(), before);
+            EXPECT_GE(state.getStrength(), 0.f);
+            EXPECT_LE(state.getStrength(), 1.f);
+        }
+    }
+
     TEST(WaterShore, ConservativeDepthPreservesOceanAndProtectsSharedBorders)
     {
         using Field = SceneUtil::WaterShoreField;

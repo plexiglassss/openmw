@@ -10,6 +10,7 @@
 #include <osg/ref_ptr>
 
 #include <components/esm/refid.hpp>
+#include <components/sceneutil/waterwind.hpp>
 #include <components/settings/settings.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -65,6 +66,7 @@ namespace MWRender
         osg::ref_ptr<osg::Geometry> mWaterGeom;
         osg::ref_ptr<osg::Geometry> mFlatWaterGeom;
         int mWaveMeshQuality = 0;
+        SceneUtil::WaterWindState mWindState;
         osg::ref_ptr<osg::Texture2D> mShoreDepthMap;
         osg::Vec2f mShoreOrigin;
         int mShoreCellX = 0;
@@ -126,6 +128,10 @@ namespace MWRender
         void changeCell(const MWWorld::CellStore* store);
         void setHeight(const float height);
         void setRainIntensity(const float rainIntensity);
+        void updateWind(float baseWind, float dt, bool paused) { mWindState.update(baseWind, dt, paused); }
+        bool isWindEnabled() const;
+        float getWindStrength() const { return mWindState.getStrength(); }
+        float getWindTime() const { return mWindState.getTime(); }
 
         void updateShoreTerrain(TerrainStorage& storage, const osg::Vec3d& camera, ESM::RefId worldspace);
         osg::Texture2D* getShoreDepthMap() const { return mShoreDepthMap.get(); }

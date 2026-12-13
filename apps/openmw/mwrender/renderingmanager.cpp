@@ -850,6 +850,7 @@ namespace MWRender
 
         mWater->setRainIntensity(mSky->getRainRipplesEnabled() ? mSky->getPrecipitationAlpha() : 0.f);
 
+        mWater->updateWind(mSky->getBaseWindSpeed(), dt, paused);
         mWater->update(dt, paused);
         if (!paused)
         {

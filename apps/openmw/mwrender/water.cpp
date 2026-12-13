@@ -599,6 +599,9 @@ namespace MWRender
             stateset->addUniform(new osg::Uniform("waterWaveHeight", 0.f));
             stateset->addUniform(new osg::Uniform("waterWaveFadeDistance", 3200.f));
             stateset->addUniform(new osg::Uniform("waterWaveWeather", false));
+            stateset->addUniform(new osg::Uniform("waterWindEnabled", false));
+            stateset->addUniform(new osg::Uniform("waterWindStrength", 0.f));
+            stateset->addUniform(new osg::Uniform("waterWindTime", 0.f));
             // Units 0, 1 and 4 belong to the existing local water resources;
             // shared opaque/sky/shadow resources are allocated at the high end.
             stateset->addUniform(new osg::Uniform("waterShoreDepthMap", 2));
@@ -625,6 +628,9 @@ namespace MWRender
             stateset->getUniform("waterWaveHeight")->set(mWater->getWaveHeight());
             stateset->getUniform("waterWaveFadeDistance")->set(mWater->getWaveFadeDistance());
             stateset->getUniform("waterWaveWeather")->set(static_cast<bool>(Settings::water().mWaveWeather));
+            stateset->getUniform("waterWindEnabled")->set(mWater->isWindEnabled());
+            stateset->getUniform("waterWindStrength")->set(mWater->getWindStrength());
+            stateset->getUniform("waterWindTime")->set(mWater->getWindTime());
             auto* shore = mWater->getShoreDepthMap();
             stateset->getUniform("waterShoreAvailable")->set(shore != nullptr);
             if (shore)
@@ -726,6 +732,11 @@ namespace MWRender
         node->addCullCallback(mShaderWaterStateSetUpdater);
     }
 
+    bool Water::isWindEnabled() const
+    {
+        return !mInterior && static_cast<bool>(Settings::water().mWaveWind);
+    }
+
     float Water::getWaveHeight() const
     {
         // Terrain depth controls local attenuation, never the master wave height.
@@ -745,7 +756,7 @@ namespace MWRender
         if (!settings.empty() && quality == mWaveMeshQuality
             && std::none_of(settings.begin(), settings.end(), [](const auto& setting) {
                 return setting.first == "Water" && setting.second != "wave height"
-                    && setting.second != "wave weather";
+                    && setting.second != "wave weather" && setting.second != "wave wind";
             }))
             return;
         updateWaterMaterial();

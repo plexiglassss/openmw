@@ -40,6 +40,14 @@ def run(phase):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
     allowed = set(plan["permitted_migration_paths"])
+    # Check every historical gate against the exact compiled Ground Insight tree.
+    # Then require the candidate to contain precisely the pinned wind delta.
+    candidate = final
+    wind = plan.get("reviewed_wind_blobs")
+    if wind is not None:
+        anchor = plan["wind_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
     overlaps = set()
     custom_ok = upstream_ok = 0
     violations = []
@@ -93,6 +101,14 @@ def run(phase):
             check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
                   "Ground Insight change does not match reviewed blob: " + path)
     check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
+    if wind is not None:
+        expected_paths = set(wind) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(candidate) if final.get(p) != candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected wind integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in wind.items():
+            check(path in allowed and candidate.get(path, (None, None))[1] == expected_blob,
+                  "Wind change does not match reviewed blob: " + path)
+        final = candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

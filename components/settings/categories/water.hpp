@@ -30,6 +30,7 @@ namespace Settings
         SettingValue<int> mWaveHeight{ mIndex, "Water", "wave height", makeClampSanitizerInt(0, 100) };
         SettingValue<int> mWaveGeometryQuality{ mIndex, "Water", "wave geometry quality", makeClampSanitizerInt(1, 3) };
         SettingValue<bool> mWaveWeather{ mIndex, "Water", "wave weather" };
+        SettingValue<bool> mWaveWind{ mIndex, "Water", "wave wind" };
     };
 }
 

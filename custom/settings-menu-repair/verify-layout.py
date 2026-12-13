@@ -75,6 +75,28 @@ def approved_video(reference, water_video):
     return water_video
 
 
+def approved_wind_video(expected_video, candidate_video):
+    """Accept only the exact wind checkbox immediately after the old rain control."""
+    stripped = deepcopy(candidate_video)
+    matches = [(parent, i) for parent in stripped.iter()
+               for i, child in enumerate(parent)
+               if child.find('./Widget/UserString[@key="SettingName"][@value="wave wind"]') is not None]
+    if len(matches) != 1:
+        raise ValueError("Wind control is missing or duplicated")
+    parent, i = matches[0]
+    if i == 0 or parent[i - 1].find('./Widget/UserString[@key="SettingName"][@value="wave weather"]') is None:
+        raise ValueError("Wind control is not after the rain control")
+    expected = deepcopy(parent[i - 1])
+    expected.find('./Widget/UserString[@key="SettingName"]').set("value", "wave wind")
+    expected.find('./Widget/Property[@key="Caption"]').set("value", "#{OMWEngine:WaterWaveWind}")
+    if canonical(parent[i]) != canonical(expected):
+        raise ValueError("Unexpected wind control properties")
+    parent.remove(parent[i])
+    if canonical(stripped) != canonical(expected_video):
+        raise ValueError("Wind extension changes existing Video controls")
+    return candidate_video
+
+
 def main():
     actual_bytes = (ROOT / LAYOUT).read_bytes()
     reference_bytes, stock_bytes = revision_bytes(REFERENCE), revision_bytes(STOCK)
@@ -82,6 +104,7 @@ def main():
     current_pages, reference_pages, stock_pages = map(pages, (actual, reference, stock))
     water_bytes = revision_bytes(WATER_REFERENCE)
     expected_video = approved_video(reference_pages["Video"], pages(parse(water_bytes))["Video"])
+    expected_video = approved_wind_video(expected_video, current_pages["Video"])
     for name in NATIVE:
         expected = expected_video if name == "Video" else reference_pages[name]
         if canonical(current_pages[name]) != canonical(expected):
@@ -108,7 +131,7 @@ def main():
     report = {
         "result": "PASS", "reference": REFERENCE, "upstream_rc1": STOCK,
         "native_pages_unchanged": [name for name in NATIVE if name != "Video"],
-        "approved_video_extension": {"reference": WATER_REFERENCE, "controls": ["wave height", "wave weather"]},
+        "approved_video_extension": {"reference": WATER_REFERENCE, "controls": ["wave height", "wave weather", "wave wind"]},
         "retained_preexisting_extensions": {"Controls": "Mod Keybindings", "Video": "Location rendering profiles"},
         "custom_layout_pages": markers,
         "sha256": {"candidate": hashlib.sha256(actual_bytes).hexdigest(),
