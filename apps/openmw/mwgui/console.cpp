@@ -1,5 +1,7 @@
 #include "console.hpp"
 
+#include <components/diagnostics/weathertrace.hpp>
+
 #include <MyGUI_Button.h>
 #include <MyGUI_EditBox.h>
 #include <MyGUI_InputManager.h>
@@ -253,6 +255,7 @@ namespace MWGui
                 Interpreter::Interpreter interpreter;
                 MWScript::installOpcodes(interpreter, mConsoleOnlyScripts);
                 const Interpreter::Program program = output.getProgram();
+                const WeatherTrace::SourceScope weatherSource("console");
                 interpreter.run(program, interpreterContext);
             }
             catch (const std::exception& error)

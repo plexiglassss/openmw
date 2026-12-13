@@ -1,4 +1,7 @@
 #include "weatherbindings.hpp"
+#include "weathertrace.hpp"
+
+#include <components/diagnostics/weathertrace.hpp>
 
 #include <format>
 #include <type_traits>
@@ -471,9 +474,10 @@ namespace MWLua
         createFloatInterpolator<MWWorld::TimeOfDayInterpolator<float>>(lua, "TimeOfDayInterpolatorFloat");
         createColorInterpolator<MWWorld::TimeOfDayInterpolator<osg::Vec4f>>(lua, "TimeOfDayInterpolatorColor");
 
-        api["changeWeather"] = [](std::string_view regionId, const MWWorld::Weather& weather) {
+        api["changeWeather"] = [](std::string_view regionId, const MWWorld::Weather& weather, sol::this_state state) {
             ESM::RefId region = ESM::RefId::deserializeText(regionId);
             MWBase::Environment::get().getESMStore()->get<ESM::Region>().find(region);
+            const WeatherTrace::SourceScope source(weatherTraceLuaSource(state));
             MWBase::Environment::get().getWorld()->changeWeather(region, weather.mId);
         };
 

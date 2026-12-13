@@ -280,6 +280,7 @@ namespace MWRender
         Debug::DebugDrawer& getDebugDrawer() const { return *mDebugDraw; }
 
         LandManager* getLandManager() const;
+        const MWWorld::GroundcoverStore& getGroundcoverStore() const { return mGroundCoverStore; }
 
         bool toggleBorders();
 
