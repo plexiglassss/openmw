@@ -44,13 +44,21 @@ jobs:
           # Compile exact same-branch text defaults into OpenMW binary-base64 format.
           base64 -w0 files/settings-default.cfg > runtime/defaults.bin
           cp files/openmw.cfg runtime/openmw.cfg
+          sed -i 's#${OPENMW_RESOURCE_FILES}#./resources#g' runtime/openmw.cfg
+          # Plugin ABI must match Ubuntu 24.04 libosg*.so.161, not host libosg*.so.162.
+          plugin_dir="$(dirname "$(find /usr/lib /lib -path '*/osgPlugins-*/osgdb_dds.so' -print -quit)")"
+          test -f "$plugin_dir/osgdb_dds.so"
+          mkdir -p runtime/lib/osgPlugins-3.6.5
+          for f in bmp dae dds freetype jpeg osg png serializers_osg tga; do
+            cp -L "$plugin_dir/osgdb_${f}.so" runtime/lib/osgPlugins-3.6.5/
+          done
           find runtime/resources -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.woff*' \) -delete
           python3 - <<'PY'
           import subprocess, os, shutil, pathlib, re, collections
           binary=pathlib.Path('runtime/openmw')
           out=pathlib.Path('runtime/lib')
           done=set()
-          q=collections.deque([str(binary)])
+          q=collections.deque([str(binary)] + [str(p) for p in out.glob('osgPlugins-3.6.5/*.so')])
           # Package every resolved native dependency except host graphics drivers
           # and glibc family. The executable is unchanged from the recorded commit.
           excluded=('libc.so.','libm.so.','libpthread.so.','libdl.so.',
