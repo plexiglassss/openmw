@@ -24,6 +24,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwworld/cellstore.hpp"
+
 #include "../mwmechanics/actorutil.hpp"
 
 namespace
