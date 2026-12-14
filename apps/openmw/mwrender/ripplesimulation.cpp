@@ -180,11 +180,7 @@ namespace MWRender
             SceneUtil::SwimWake wake;
             if (emitter.mSwimWake.update(dt, osg::Vec2f(currentPos.x(), currentPos.y()),
                     surfaceSwimming, wake))
-            {
-                constexpr float wakeImpulseSize = 22.f;
-                mRipples->emit(osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), 0.f), wakeImpulseSize);
-                mRipples->emit(osg::Vec3f(wake.mRight.x(), wake.mRight.y(), 0.f), wakeImpulseSize);
-            }
+                mRipples->emitWake(wake);
 
             if (!shouldEmit)
             {
@@ -292,11 +288,22 @@ namespace MWRender
 
     void RippleSimulation::setWaterHeight(float height)
     {
+        if (height != mParticleNode->getPosition().z())
+        {
+            for (Emitter& emitter : mEmitters)
+                emitter.mSwimWake.reset();
+            if (mRipples)
+                mRipples->clearWakes();
+        }
         mParticleNode->setPosition(osg::Vec3f(0, 0, height));
     }
 
     void RippleSimulation::clear()
     {
+        for (Emitter& emitter : mEmitters)
+            emitter.mSwimWake.reset();
+        if (mRipples)
+            mRipples->clearWakes();
         for (int i = 0; i < mParticleSystem->numParticles(); ++i)
             mParticleSystem->destroyParticle(i);
     }

@@ -152,6 +152,41 @@ namespace
         EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(40.f, 0.f), true, wake));
     }
 
+    TEST(SwimWakeQueue, PairCapacityAndStockPriority)
+    {
+        SceneUtil::SwimWakeQueue queue;
+        for (int i = 0; i < 16; ++i)
+            EXPECT_TRUE(queue.push({ osg::Vec2f(static_cast<float>(i), 1.f), osg::Vec2f(static_cast<float>(i), -1.f) }));
+        EXPECT_FALSE(queue.push({ osg::Vec2f(99.f, 1.f), osg::Vec2f(99.f, -1.f) }));
+        int emitted = 0;
+        queue.drain(5, [&](const SceneUtil::SwimWake& wake) {
+            EXPECT_FLOAT_EQ(wake.mLeft.x(), static_cast<float>(emitted));
+            EXPECT_FLOAT_EQ(wake.mRight.x(), static_cast<float>(emitted));
+            ++emitted;
+        });
+        EXPECT_EQ(emitted, 2);
+        queue.drain(100, [&](const SceneUtil::SwimWake&) { ++emitted; });
+        EXPECT_EQ(emitted, 2);
+    }
+
+    TEST(SwimWakeQueue, ClearAndInsufficientSpaceDropPendingPairs)
+    {
+        SceneUtil::SwimWakeQueue queue;
+        const SceneUtil::SwimWake wake{ osg::Vec2f(1.f, 1.f), osg::Vec2f(1.f, -1.f) };
+        int emitted = 0;
+        const auto emit = [&](const SceneUtil::SwimWake&) { ++emitted; };
+        EXPECT_TRUE(queue.push(wake));
+        queue.drain(1, emit);
+        EXPECT_EQ(emitted, 0);
+        EXPECT_TRUE(queue.push(wake));
+        queue.clear();
+        queue.drain(100, emit);
+        EXPECT_EQ(emitted, 0);
+        EXPECT_TRUE(queue.push(wake));
+        queue.drain(2, emit);
+        EXPECT_EQ(emitted, 1);
+    }
+
     TEST(WaterShore, ConservativeDepthPreservesOceanAndProtectsSharedBorders)
     {
         using Field = SceneUtil::WaterShoreField;

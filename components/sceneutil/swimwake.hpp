@@ -1,6 +1,8 @@
 #ifndef OPENMW_COMPONENTS_SCENEUTIL_SWIMWAKE_HPP
 #define OPENMW_COMPONENTS_SCENEUTIL_SWIMWAKE_HPP
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <osg/Vec2f>
 
 namespace SceneUtil
@@ -9,6 +11,33 @@ namespace SceneUtil
     {
         osg::Vec2f mLeft;
         osg::Vec2f mRight;
+    };
+
+    // Keep paired wake commands indivisible and lower priority than ordinary
+    // actor ripples. An odd number of free slots can never split a pair.
+    class SwimWakeQueue
+    {
+        std::array<SwimWake, 16> mWakes;
+        std::size_t mCount = 0;
+
+    public:
+        bool push(const SwimWake& wake)
+        {
+            if (mCount >= mWakes.size())
+                return false;
+            mWakes[mCount++] = wake;
+            return true;
+        }
+
+        void clear() { mCount = 0; }
+
+        template <class EmitPair>
+        void drain(std::size_t availablePositions, EmitPair emitPair)
+        {
+            for (std::size_t i = 0; i < mCount && i < availablePositions / 2; ++i)
+                emitPair(mWakes[i]);
+            clear();
+        }
     };
 
     class SwimWakeTracker

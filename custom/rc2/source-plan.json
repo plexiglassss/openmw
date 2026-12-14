@@ -73,7 +73,12 @@
     "components/sceneutil/waterwind.hpp",
     "apps/openmw/mwrender/ripplesimulation.cpp",
     "apps/openmw/mwrender/ripplesimulation.hpp",
-    "components/sceneutil/swimwake.hpp"
+    "components/sceneutil/swimwake.hpp",
+    "apps/openmw/mwrender/ripples.hpp",
+    "apps/openmw/mwrender/ripples.cpp",
+    "files/shaders/lib/water/ripples.glsl",
+    "files/shaders/compatibility/ripples_blobber.frag",
+    "files/shaders/core/ripples_blobber.comp"
   ],
   "reviewed_followup_changes": [
     {
@@ -288,6 +293,22 @@
         "custom/rc2/verify-source.py"
       ],
       "scope": "Reuse existing ripple texture, add a bounded pair of trail impulses for a moving swimmer at the active water plane; exclude wading/waterwalking/submerged actors, reset at cell changes and emitter replacement. Seven named native tests mandatory; Windows build and in-game appearance unverified. Windows MSVC build failure at CellStore::getWaterLevel corrected by adding explicit cellstore.hpp include; compile and gameplay must be reverified."
+    },
+    {
+      "name": "Directional surface swimmer wake crest/trough",
+      "origin": "537dc4543f59fc6bd38c17bdd2aec43f9338412d",
+      "paths": [
+        "components/sceneutil/swimwake.hpp",
+        "apps/openmw/mwrender/ripples.hpp",
+        "apps/openmw/mwrender/ripples.cpp",
+        "apps/openmw/mwrender/ripplesimulation.cpp",
+        "files/shaders/lib/water/ripples.glsl",
+        "files/shaders/compatibility/ripples_blobber.frag",
+        "files/shaders/core/ripples_blobber.comp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/cell-streaming/verify-tests.py"
+      ],
+      "scope": "Keep all seven swimmer predicates and tracker tests; queue complete pairs after ordinary ripples, at most 16 pairs and the same total 100 GPU positions. Tag paired endpoints with negative radii, render a tapered directional crest/trough on both compute and fragment paths, preserve the stock positive-radius path and existing spring propagation, clear pending wake state on pause and water-plane resets. Two additional named queue regressions required; native compile and gameplay acceptance pending."
     }
   ],
   "reviewed_water_blobs": {
@@ -361,11 +382,16 @@
   },
   "swim_wake_base": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
   "reviewed_swim_wake_blobs": {
-    "apps/components_tests/sceneutil/testwatergeometry.cpp": "46ce37186ec78ae42805fc9ed8d83363597c41d9",
-    "apps/openmw/mwrender/ripplesimulation.cpp": "a525a348d5af19b04d4c43c060b0107ec36aa966",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "24c413bd07b70f357e9f44086c8e9543d03c720b",
+    "apps/openmw/mwrender/ripplesimulation.cpp": "947c676e02be2e746e38a8f83690d32aa6693ed2",
     "apps/openmw/mwrender/ripplesimulation.hpp": "b6fa7252948773a306b0980bb55c8ef8d1960aad",
-    "components/sceneutil/swimwake.hpp": "b85807f52011e5e2e02ad3ea52ec7331ff52e089",
-    "custom/cell-streaming/verify-tests.py": "27dfea3e2f25480ccc165253ea2322d0d5bc3acc",
-    "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480"
+    "components/sceneutil/swimwake.hpp": "8607584fe3fc8921d8a632b461971ceb18f2aadb",
+    "custom/cell-streaming/verify-tests.py": "c464e406eb08ffbfa9248ae1badaf88c2ed02b8c",
+    "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480",
+    "apps/openmw/mwrender/ripples.hpp": "37cda87fc3dea979df64d0cb33c3676c9d1c4237",
+    "apps/openmw/mwrender/ripples.cpp": "92ad24d69f863ee0e6796df21916743cfeca53ba",
+    "files/shaders/lib/water/ripples.glsl": "bb39f192bf65580c1aac9dc05ae30e9435abc6ee",
+    "files/shaders/compatibility/ripples_blobber.frag": "d43b0b6e959f160caadf8e718c4d142a66322b02",
+    "files/shaders/core/ripples_blobber.comp": "856b279d47dc5c4ee29fbf333b49dfa1eeb8fa69"
   }
 }

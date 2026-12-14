@@ -172,6 +172,15 @@ namespace MWRender
         const osg::Vec2f offset = mCurrentPlayerPos - mLastPlayerPos;
         mLastPlayerPos = mCurrentPlayerPos;
 
+        // Pack after all ordinary emitters, keeping the existing 100-position
+        // GPU budget. Negative radii tag adjacent wake endpoints; normal
+        // ripple radii remain positive and retain their original shader path.
+        mSwimWakes.drain(mPositions.size() - mPositionCount, [&](const SceneUtil::SwimWake& wake) {
+            constexpr float taggedRadius = -22.f;
+            mPositions[mPositionCount++] = osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), taggedRadius);
+            mPositions[mPositionCount++] = osg::Vec3f(wake.mRight.x(), wake.mRight.y(), taggedRadius);
+        });
+
         state.mStateset->getUniform("positionCount")->set(static_cast<int>(mPositionCount));
         state.mStateset->getUniform("offset")->set(offset);
 
