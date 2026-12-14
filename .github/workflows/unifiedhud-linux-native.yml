@@ -32,6 +32,7 @@ jobs:
             -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/custom-openmw-stage" \
             -DOPENMW_LOCAL_INSTALL=ON \
             -DOPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF \
+            -DOPENMW_USE_SYSTEM_MYGUI=OFF \
             -DUSE_SYSTEM_TINYXML=ON \
             -DBUILD_OPENMW=ON \
             -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF \
