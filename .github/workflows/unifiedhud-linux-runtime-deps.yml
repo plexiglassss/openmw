@@ -65,8 +65,9 @@ jobs:
           print('Bundled',len(done),'SONAME libraries')
           print('\n'.join(sorted(done)))
           PY
+          chmod +x runtime/openmw
           LD_LIBRARY_PATH="$PWD/runtime/lib" runtime/openmw --version
-          sha256sum -c runtime/SHA256SUMS
+          (cd runtime && sed 's#hud-engine-package/##' SHA256SUMS | sha256sum -c -)
           du -sh runtime
       - uses: actions/upload-artifact@v4
         with:
