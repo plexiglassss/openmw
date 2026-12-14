@@ -361,10 +361,10 @@
   },
   "swim_wake_base": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
   "reviewed_swim_wake_blobs": {
-    "apps/components_tests/sceneutil/testwatergeometry.cpp": "acbb9f094b3786e7b9532da793da09c838e68f14",
-    "apps/openmw/mwrender/ripplesimulation.cpp": "418c724a4af5b42ae2f0f8b4c202262c4f1b9238",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "46ce37186ec78ae42805fc9ed8d83363597c41d9",
+    "apps/openmw/mwrender/ripplesimulation.cpp": "a525a348d5af19b04d4c43c060b0107ec36aa966",
     "apps/openmw/mwrender/ripplesimulation.hpp": "b6fa7252948773a306b0980bb55c8ef8d1960aad",
-    "components/sceneutil/swimwake.hpp": "6318c1bd3ead413e2d1ecea488d53289b88a2c73",
+    "components/sceneutil/swimwake.hpp": "b85807f52011e5e2e02ad3ea52ec7331ff52e089",
     "custom/cell-streaming/verify-tests.py": "27dfea3e2f25480ccc165253ea2322d0d5bc3acc",
     "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480"
   }
