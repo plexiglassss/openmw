@@ -181,7 +181,7 @@ namespace MWRender
             if (emitter.mSwimWake.update(dt, osg::Vec2f(currentPos.x(), currentPos.y()),
                     surfaceSwimming, wake))
             {
-                constexpr float wakeImpulseSize = 19.f;
+                constexpr float wakeImpulseSize = 22.f;
                 mRipples->emit(osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), 0.f), wakeImpulseSize);
                 mRipples->emit(osg::Vec3f(wake.mRight.x(), wake.mRight.y(), 0.f), wakeImpulseSize);
             }
