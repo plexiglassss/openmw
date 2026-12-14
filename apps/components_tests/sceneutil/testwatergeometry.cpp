@@ -76,10 +76,15 @@ namespace
         SceneUtil::SwimWake wake;
         EXPECT_FALSE(tracker.update(0.016f, osg::Vec2f(0.f, 0.f), true, wake));
         EXPECT_TRUE(tracker.update(0.25f, osg::Vec2f(20.f, 0.f), true, wake));
-        EXPECT_NEAR(wake.mLeft.x(), 1.f, 0.001f);
-        EXPECT_NEAR(wake.mLeft.y(), 12.f, 0.001f);
-        EXPECT_NEAR(wake.mRight.x(), 1.f, 0.001f);
-        EXPECT_NEAR(wake.mRight.y(), -12.f, 0.001f);
+        EXPECT_NEAR(wake.mLeft.x(), -28.f, 0.001f);
+        EXPECT_NEAR(wake.mLeft.y(), 28.f, 0.001f);
+        EXPECT_NEAR(wake.mRight.x(), -28.f, 0.001f);
+        EXPECT_NEAR(wake.mRight.y(), -28.f, 0.001f);
+        // The two 22-unit cores must not intersect each other or the
+        // stock 12-unit centre ripple. Their propagated waves may overlap.
+        EXPECT_GT((wake.mLeft - wake.mRight).length(), 44.f);
+        EXPECT_GT((wake.mLeft - osg::Vec2f(20.f, 0.f)).length(), 34.f);
+        EXPECT_GT((wake.mRight - osg::Vec2f(20.f, 0.f)).length(), 34.f);
     }
 
     TEST(SwimWake, StationaryAndBobbingDoNotTrail)
