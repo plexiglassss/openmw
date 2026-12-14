@@ -24,6 +24,8 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/world.hpp"
 
+#include "../mwworld/cellstore.hpp"
+
 #include "../mwmechanics/actorutil.hpp"
 
 namespace
@@ -156,9 +158,29 @@ namespace MWRender
             }
 
             osg::Vec3f currentPos(ptr.getRefData().getPosition().asVec3());
+            const MWWorld::CellStore* const cell = ptr.getCell();
+            if (cell != emitter.mSwimWakeCell)
+            {
+                // A cell transition may reuse the same emitter, including for the player.
+                emitter.mSwimWake.reset();
+                emitter.mSwimWakeCell = cell;
+            }
 
-            bool shouldEmit = (world->isUnderwater(ptr.getCell(), currentPos) && !world->isSubmerged(ptr))
-                || world->isWalkingOnWater(ptr);
+            // Keep the old ripple-emission predicate unchanged.
+            const bool atSurface = world->isUnderwater(cell, currentPos) && !world->isSubmerged(ptr);
+            const bool waterWalking = world->isWalkingOnWater(ptr);
+            const bool shouldEmit = atSurface || waterWalking;
+
+            // Never emit trailing wakes at the wrong active water plane, or while wading,
+            // water-walking or completely submerged. The existing centre ripple is unaffected.
+            const bool surfaceSwimming = mRipples && atSurface && !waterWalking
+                && world->isSwimming(ptr)
+                && SceneUtil::SwimWakeTracker::matchesWaterLevel(
+                    cell->getWaterLevel(), mParticleNode->getPosition().z());
+            SceneUtil::SwimWake wake;
+            if (emitter.mSwimWake.update(dt, osg::Vec2f(currentPos.x(), currentPos.y()),
+                    surfaceSwimming, wake))
+                mRipples->emitWake(wake);
 
             if (!shouldEmit)
             {
@@ -213,6 +235,8 @@ namespace MWRender
             if (it->mPtr == old)
             {
                 it->mPtr = ptr;
+                it->mSwimWake.reset();
+                it->mSwimWakeCell = nullptr;
                 return;
             }
         }
@@ -264,11 +288,22 @@ namespace MWRender
 
     void RippleSimulation::setWaterHeight(float height)
     {
+        if (height != mParticleNode->getPosition().z())
+        {
+            for (Emitter& emitter : mEmitters)
+                emitter.mSwimWake.reset();
+            if (mRipples)
+                mRipples->clearWakes();
+        }
         mParticleNode->setPosition(osg::Vec3f(0, 0, height));
     }
 
     void RippleSimulation::clear()
     {
+        for (Emitter& emitter : mEmitters)
+            emitter.mSwimWake.reset();
+        if (mRipples)
+            mRipples->clearWakes();
         for (int i = 0; i < mParticleSystem->numParticles(); ++i)
             mParticleSystem->destroyParticle(i);
     }

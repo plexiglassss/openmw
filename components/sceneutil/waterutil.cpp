@@ -1,5 +1,8 @@
 #include "waterutil.hpp"
 
+#include <algorithm>
+#include <cmath>
+
 #include <osg/Depth>
 #include <osg/Geometry>
 #include <osg/StateSet>
@@ -64,6 +67,64 @@ namespace SceneUtil
         waterGeom->setComputeBoundingBoxCallback(new WaterBoundCallback);
         waterGeom->setCullingActive(false);
         return waterGeom;
+    }
+
+    osg::ref_ptr<osg::Geometry> createDisplacedWaterGeometry(float radius, int quality)
+    {
+        quality = std::clamp(quality, 1, 3);
+        const unsigned int sectors = 64u * static_cast<unsigned int>(quality);
+        const float nearStep = 96.f / static_cast<float>(quality);
+
+        osg::ref_ptr<osg::Vec3Array> vertices(new osg::Vec3Array);
+        osg::ref_ptr<osg::DrawElementsUInt> indices(new osg::DrawElementsUInt(osg::PrimitiveSet::TRIANGLES));
+        vertices->push_back(osg::Vec3f(0.f, 0.f, 0.f));
+
+        // Shared ring vertices and seam; progressively coarser towards the horizon.
+        float r = 0.f;
+        unsigned int previous = 0;
+        while (r < radius)
+        {
+            const float step = r < 8000.f ? std::max(nearStep, r * 0.025f) : r * 0.18f;
+            r = std::min(radius, r + step);
+            const unsigned int first = static_cast<unsigned int>(vertices->size());
+            for (unsigned int i = 0; i < sectors; ++i)
+            {
+                const float angle = 6.283185307179586f * static_cast<float>(i) / static_cast<float>(sectors);
+                vertices->push_back(osg::Vec3f(r * std::cos(angle), r * std::sin(angle), 0.f));
+            }
+            for (unsigned int i = 0; i < sectors; ++i)
+            {
+                const unsigned int next = (i + 1u) % sectors;
+                if (previous == 0)
+                {
+                    indices->push_back(0);
+                    indices->push_back(first + i);
+                    indices->push_back(first + next);
+                }
+                else
+                {
+                    indices->push_back(previous + i);
+                    indices->push_back(first + i);
+                    indices->push_back(first + next);
+                    indices->push_back(previous + i);
+                    indices->push_back(first + next);
+                    indices->push_back(previous + next);
+                }
+            }
+            previous = first;
+        }
+
+        osg::ref_ptr<osg::Geometry> geometry(new osg::Geometry);
+        geometry->setVertexArray(vertices);
+        osg::ref_ptr<osg::Vec3Array> normal(new osg::Vec3Array);
+        normal->push_back(osg::Vec3f(0.f, 0.f, 1.f));
+        geometry->setNormalArray(normal, osg::Array::BIND_OVERALL);
+        geometry->addPrimitiveSet(indices);
+        geometry->setUseDisplayList(false);
+        geometry->setUseVertexBufferObjects(true);
+        geometry->setComputeBoundingBoxCallback(new WaterBoundCallback);
+        geometry->setCullingActive(false);
+        return geometry;
     }
 
     osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, int renderBin)
