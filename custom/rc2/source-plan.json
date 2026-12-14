@@ -70,7 +70,10 @@
     "apps/openmw/mwgui/tooltips.hpp",
     "apps/openmw/mwrender/groundinspection.hpp",
     "custom/ground-insight/README.md",
-    "components/sceneutil/waterwind.hpp"
+    "components/sceneutil/waterwind.hpp",
+    "apps/openmw/mwrender/ripplesimulation.cpp",
+    "apps/openmw/mwrender/ripplesimulation.hpp",
+    "components/sceneutil/swimwake.hpp"
   ],
   "reviewed_followup_changes": [
     {
@@ -272,6 +275,19 @@
         "files/shaders/compatibility/water.vert"
       ],
       "scope": "Exact reviewed wind delta against the compiled Ground Insight tree. Retain all previous source gates and native regression identities. Opt-in wind amplitude, integrated phase clock, surface roughness and isolated settings insertion."
+    },
+    {
+      "name": "Surface swimmer trailing ripple impulses",
+      "origin": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
+      "paths": [
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "apps/openmw/mwrender/ripplesimulation.cpp",
+        "apps/openmw/mwrender/ripplesimulation.hpp",
+        "components/sceneutil/swimwake.hpp",
+        "custom/cell-streaming/verify-tests.py",
+        "custom/rc2/verify-source.py"
+      ],
+      "scope": "Reuse existing shader ripple simulation. Emit two offset impulses behind moving surface swimmers, limit rate and reject teleport discontinuities; no added draw passes, water height changes or swimming gameplay changes. Four exact native unit tests mandatory; runtime verification pending."
     }
   ],
   "reviewed_water_blobs": {
@@ -342,5 +358,14 @@
     "files/settings-default.cfg": "99f55cae736ef0b6e2f53c612d1ccedf36f61ff6",
     "files/shaders/compatibility/water.frag": "d433e21bffa973cf92c6277f436af7b93dbdad69",
     "files/shaders/compatibility/water.vert": "f719198eeca43bcb721bb34c0969b06c1b2eb456"
+  },
+  "swim_wake_base": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
+  "reviewed_swim_wake_blobs": {
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "7f78f7b954d293558ba665193f70c968b0dba22c",
+    "apps/openmw/mwrender/ripplesimulation.cpp": "ca1cdfb2853b392a412a4c324caa88cd84baa331",
+    "apps/openmw/mwrender/ripplesimulation.hpp": "ec043e1031b13bbca377b32e10d83d2dd7b24488",
+    "components/sceneutil/swimwake.hpp": "e76b12c624713e3524347f5c267cbf07121016c3",
+    "custom/cell-streaming/verify-tests.py": "bf01d671ea86922182cf0cd94511264973980f3b",
+    "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480"
   }
 }
