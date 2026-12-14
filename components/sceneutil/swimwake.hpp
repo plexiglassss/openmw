@@ -67,9 +67,11 @@ namespace SceneUtil
                 return false;
             const osg::Vec2f direction = movement / distance;
             const osg::Vec2f side(-direction.y(), direction.x());
-            const osg::Vec2f behind = position - direction * 19.f;
-            output.mLeft = behind + side * 12.f;
-            output.mRight = behind - side * 12.f;
+            // Separate the two wake cores from the continuous 12-unit actor ripple.
+            // The old 19/12 offsets made the three disturbances overlap.
+            const osg::Vec2f behind = position - direction * 48.f;
+            output.mLeft = behind + side * 28.f;
+            output.mRight = behind - side * 28.f;
             mLast = position;
             mCooldown = 0.14f;
             return true;
