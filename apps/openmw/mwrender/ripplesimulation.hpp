@@ -6,6 +6,7 @@
 #include "../mwworld/ptr.hpp"
 
 #include "ripples.hpp"
+#include <components/sceneutil/swimwake.hpp>
 
 namespace osg
 {
@@ -38,6 +39,7 @@ namespace MWRender
         float mScale;
         float mForce;
         float mTimer;
+        SceneUtil::SwimWakeTracker mSwimWake;
     };
 
     class RippleSimulation

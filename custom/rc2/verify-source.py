@@ -42,6 +42,12 @@ def run(phase):
     allowed = set(plan["permitted_migration_paths"])
     # Check every historical gate against the exact compiled Ground Insight tree.
     # Then require the candidate to contain precisely the pinned wind delta.
+    swim_candidate = final
+    swim = plan.get("reviewed_swim_wake_blobs")
+    if swim is not None:
+        anchor = plan["swim_wake_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
     candidate = final
     wind = plan.get("reviewed_wind_blobs")
     if wind is not None:
@@ -109,6 +115,14 @@ def run(phase):
             check(path in allowed and candidate.get(path, (None, None))[1] == expected_blob,
                   "Wind change does not match reviewed blob: " + path)
         final = candidate
+    if swim is not None:
+        expected_paths = set(swim) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(swim_candidate) if final.get(p) != swim_candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected swim wake changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in swim.items():
+            check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
+                  "Swim wake change does not match reviewed blob: " + path)
+        final = swim_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

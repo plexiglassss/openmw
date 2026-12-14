@@ -4,6 +4,7 @@
 
 #include <components/sceneutil/waterutil.hpp>
 #include <components/sceneutil/watershore.hpp>
+#include <components/sceneutil/swimwake.hpp>
 #include <components/sceneutil/waterwind.hpp>
 
 #include <limits>
@@ -67,6 +68,50 @@ namespace
             EXPECT_GE(state.getStrength(), 0.f);
             EXPECT_LE(state.getStrength(), 1.f);
         }
+    }
+
+    TEST(SwimWake, SwimmingProducesTwoTrailingImpulses)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.016f, osg::Vec2f(0.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.25f, osg::Vec2f(20.f, 0.f), true, wake));
+        EXPECT_NEAR(wake.mLeft.x(), 1.f, 0.001f);
+        EXPECT_NEAR(wake.mLeft.y(), 12.f, 0.001f);
+        EXPECT_NEAR(wake.mRight.x(), 1.f, 0.001f);
+        EXPECT_NEAR(wake.mRight.y(), -12.f, 0.001f);
+    }
+
+    TEST(SwimWake, StationaryAndBobbingDoNotTrail)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+        for (int i = 0; i < 50; ++i)
+            EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+    }
+
+    TEST(SwimWake, SubmergedAndTeleportResetTrail)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.2f, osg::Vec2f(1000.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(1030.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.2f, osg::Vec2f(1040.f, 0.f), false, wake));
+        EXPECT_FALSE(tracker.update(0.2f, osg::Vec2f(1070.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(1090.f, 0.f), true, wake));
+    }
+
+    TEST(SwimWake, CooldownAndNonfiniteInputsAreSafe)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(20.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.01f, osg::Vec2f(40.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(std::numeric_limits<float>::infinity(), 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(40.f, 0.f), true, wake));
     }
 
     TEST(WaterShore, ConservativeDepthPreservesOceanAndProtectsSharedBorders)

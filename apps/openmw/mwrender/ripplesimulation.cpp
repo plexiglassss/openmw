@@ -156,6 +156,17 @@ namespace MWRender
             }
 
             osg::Vec3f currentPos(ptr.getRefData().getPosition().asVec3());
+            const bool surfaceSwimming = world->isSwimming(ptr) && !world->isSubmerged(ptr)
+                && !world->isWalkingOnWater(ptr);
+            SceneUtil::SwimWake wake;
+            if (emitter.mSwimWake.update(dt, osg::Vec2f(currentPos.x(), currentPos.y()),
+                    mRipples != nullptr && surfaceSwimming, wake))
+            {
+                // Existing ripple simulation: two bounded lateral impulses behind the swimmer.
+                constexpr float wakeImpulseSize = 19.f;
+                mRipples->emit(osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), 0.f), wakeImpulseSize);
+                mRipples->emit(osg::Vec3f(wake.mRight.x(), wake.mRight.y(), 0.f), wakeImpulseSize);
+            }
 
             bool shouldEmit = (world->isUnderwater(ptr.getCell(), currentPos) && !world->isSubmerged(ptr))
                 || world->isWalkingOnWater(ptr);
