@@ -309,6 +309,17 @@
         "custom/cell-streaming/verify-tests.py"
       ],
       "scope": "Keep all seven swimmer predicates and tracker tests; queue complete pairs after ordinary ripples, at most 16 pairs and the same total 100 GPU positions. Tag paired endpoints with negative radii, render a tapered directional crest/trough on both compute and fragment paths, preserve the stock positive-radius path and existing spring propagation, clear pending wake state on pause and water-plane resets. Two additional named queue regressions required; native compile and gameplay acceptance pending."
+    },
+    {
+      "name": "Surface swimmer wake steering and elapsed-time persistence",
+      "origin": "47ddd95959cf58b20a16cc9ab1a5c9232c2c26ee",
+      "paths": [
+        "components/sceneutil/swimwake.hpp",
+        "apps/openmw/mwrender/ripples.cpp",
+        "apps/components_tests/sceneutil/testwatergeometry.cpp",
+        "custom/cell-streaming/verify-tests.py"
+      ],
+      "scope": "Retain surface/wading/diving/waterwalking predicates and atomic pair queue. Track observed motion independently, suppress late stationary emissions and discontinuities, shorten emission offset, bound heading lag and cadence. Supply elapsed wake simulation time for the optional v4 resources; legacy bundled shaders ignore the uniform. Keep all original seven wake and two queue test identities and require five new motion regression identities. Native compile and gameplay validation pending."
     }
   ],
   "reviewed_water_blobs": {
@@ -382,14 +393,14 @@
   },
   "swim_wake_base": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
   "reviewed_swim_wake_blobs": {
-    "apps/components_tests/sceneutil/testwatergeometry.cpp": "24c413bd07b70f357e9f44086c8e9543d03c720b",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "0bd0e95fb9ab31fb72ed1762545fd24b70c8b6d9",
     "apps/openmw/mwrender/ripplesimulation.cpp": "947c676e02be2e746e38a8f83690d32aa6693ed2",
     "apps/openmw/mwrender/ripplesimulation.hpp": "b6fa7252948773a306b0980bb55c8ef8d1960aad",
-    "components/sceneutil/swimwake.hpp": "8607584fe3fc8921d8a632b461971ceb18f2aadb",
-    "custom/cell-streaming/verify-tests.py": "c464e406eb08ffbfa9248ae1badaf88c2ed02b8c",
+    "components/sceneutil/swimwake.hpp": "4c5dc366a63525cb4f92707ad5ca11a06953df9a",
+    "custom/cell-streaming/verify-tests.py": "9658cf72f4d340bef05f8d133002b318c7c2b9f4",
     "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480",
     "apps/openmw/mwrender/ripples.hpp": "37cda87fc3dea979df64d0cb33c3676c9d1c4237",
-    "apps/openmw/mwrender/ripples.cpp": "92ad24d69f863ee0e6796df21916743cfeca53ba",
+    "apps/openmw/mwrender/ripples.cpp": "16e9e4545950c88251be87d0514635336edba3e4",
     "files/shaders/lib/water/ripples.glsl": "bb39f192bf65580c1aac9dc05ae30e9435abc6ee",
     "files/shaders/compatibility/ripples_blobber.frag": "d43b0b6e959f160caadf8e718c4d142a66322b02",
     "files/shaders/core/ripples_blobber.comp": "856b279d47dc5c4ee29fbf333b49dfa1eeb8fa69"

@@ -1,5 +1,6 @@
 #ifndef OPENMW_COMPONENTS_SCENEUTIL_SWIMWAKE_HPP
 #define OPENMW_COMPONENTS_SCENEUTIL_SWIMWAKE_HPP
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
@@ -43,8 +44,25 @@ namespace SceneUtil
     class SwimWakeTracker
     {
         osg::Vec2f mLast;
+        osg::Vec2f mObserved;
+        osg::Vec2f mHeading;
         float mCooldown = 0.f;
+        float mElapsed = 0.f;
+        float mStillTime = 0.f;
         bool mActive = false;
+        bool mHeadingValid = false;
+
+        static float dot(const osg::Vec2f& a, const osg::Vec2f& b)
+        {
+            return a.x()*b.x() + a.y()*b.y();
+        }
+
+        void startAt(const osg::Vec2f& position)
+        {
+            reset();
+            mLast = mObserved = position;
+            mActive = true;
+        }
 
     public:
         // The renderer can move an emitter between cells without removing it.
@@ -52,7 +70,8 @@ namespace SceneUtil
         void reset()
         {
             mActive = false;
-            mCooldown = 0.f;
+            mHeadingValid = false;
+            mCooldown = mElapsed = mStillTime = 0.f;
         }
 
         static bool matchesWaterLevel(float actorLevel, float activeLevel)
@@ -75,34 +94,68 @@ namespace SceneUtil
                 reset();
                 return false;
             }
-            if (!mActive)
+            if (!mActive || dt > 0.5f)
             {
-                mLast = position;
-                mActive = true;
-                mCooldown = 0.f;
+                startAt(position);
+                return false;
+            }
+
+            const float step = (position - mObserved).length();
+            const osg::Vec2f movement = position - mLast;
+            const float distance = movement.length();
+            mObserved = position;
+            // Check each observed displacement even while emission is cooling down.
+            if (!std::isfinite(step) || !std::isfinite(distance) || step > 300.f || distance > 300.f)
+            {
+                startAt(position);
                 return false;
             }
 
             mCooldown -= dt;
-            const osg::Vec2f movement = position - mLast;
-            const float distance = movement.length();
-            if (distance > 300.f)
+            mElapsed = std::min(mElapsed + dt, 0.25f);
+            if (step <= 2.f * dt)
             {
-                mLast = position;
-                mCooldown = 0.f;
+                // No delayed deposit after stopping. Reacquire heading after rest.
+                mStillTime += dt;
+                if (mStillTime >= 0.18f)
+                {
+                    mLast = position;
+                    mHeadingValid = false;
+                    mElapsed = 0.f;
+                }
                 return false;
             }
-            if (mCooldown > 0.f || distance < 14.f)
+            mStillTime = 0.f;
+            if (mCooldown > 0.f || distance < 9.f)
                 return false;
-            const osg::Vec2f direction = movement / distance;
+
+            const osg::Vec2f travel = movement / distance;
+            osg::Vec2f direction = travel;
+            // Smooth modest steering changes, but never stamp across a reversal.
+            // Previously deposited world-space patches retain their own heading.
+            if (mHeadingValid && dot(mHeading, travel) >= 0.f)
+            {
+                const float blend = 1.f - std::exp(-mElapsed / 0.16f);
+                const osg::Vec2f mixed = mHeading * (1.f - blend) + travel * blend;
+                const float length = mixed.length();
+                if (length > 0.0001f)
+                {
+                    const osg::Vec2f candidate = mixed / length;
+                    if (dot(candidate, travel) >= 0.7071067f)
+                        direction = candidate;
+                }
+            }
+            mHeading = direction;
+            mHeadingValid = true;
             const osg::Vec2f side(-direction.y(), direction.x());
-            // Separate the two wake cores from the continuous 12-unit actor ripple.
-            // The old 19/12 offsets made the three disturbances overlap.
-            const osg::Vec2f behind = position - direction * 48.f;
+            // Shorter, more frequent packets; centre behind actual travel, not
+            // the smoothed heading. Keep the established pair encoding/width.
+            const osg::Vec2f behind = position - travel * 30.f;
             output.mLeft = behind + side * 28.f;
             output.mRight = behind - side * 28.f;
             mLast = position;
-            mCooldown = 0.14f;
+            mElapsed = 0.f;
+            mCooldown = 0.085f;
             return true;
         }
     };

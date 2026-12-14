@@ -58,6 +58,7 @@ namespace MWRender
 
             stateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
             stateset->addUniform(new osg::Uniform("positionCount", 0));
+            stateset->addUniform(new osg::Uniform("wakeStepTime", 1.f / 60.f));
             stateset->addUniform(new osg::Uniform(osg::Uniform::Type::FLOAT_VEC3, "positions", 100));
             stateset->setAttributeAndModes(new osg::Viewport(0, 0, RipplesSurface::sRTTSize, RipplesSurface::sRTTSize));
             mState[i].mStateset = stateset;
@@ -183,6 +184,8 @@ namespace MWRender
 
         state.mStateset->getUniform("positionCount")->set(static_cast<int>(mPositionCount));
         state.mStateset->getUniform("offset")->set(offset);
+        // The v4 wake field uses elapsed time for decay; legacy shaders ignore this uniform.
+        state.mStateset->getUniform("wakeStepTime")->set(static_cast<float>(ticks * updatePeriod));
 
         osg::Uniform* const positions = state.mStateset->getUniform("positions");
 
