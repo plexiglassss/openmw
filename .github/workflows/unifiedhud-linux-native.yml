@@ -23,7 +23,7 @@ jobs:
             libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
             libsdl2-dev libopenal-dev libunshield-dev libtinyxml-dev libbullet-dev \
             liblz4-dev libpng-dev libjpeg-dev libluajit-5.1-dev librecast-dev \
-            libsqlite3-dev libicu-dev libyaml-cpp-dev libmygui-dev \
+            libsqlite3-dev libicu-dev libyaml-cpp-dev libfreetype6-dev libmygui-dev \
             libopenscenegraph-dev libcollada-dom-dev libgl-dev
       - name: Configure custom native Linux engine
         run: |
