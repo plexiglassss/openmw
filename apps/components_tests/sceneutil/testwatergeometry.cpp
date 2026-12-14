@@ -114,6 +114,39 @@ namespace
         EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(40.f, 0.f), true, wake));
     }
 
+    TEST(SwimWake, ExplicitCellTransitionReset)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(25.f, 0.f), true, wake));
+        tracker.reset();
+        // Crossing into another cell must not generate a wake in the first frame.
+        EXPECT_FALSE(tracker.update(0.2f, osg::Vec2f(40.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(60.f, 0.f), true, wake));
+    }
+
+    TEST(SwimWake, WaterLevelGuardRejectsDifferentPlanes)
+    {
+        using Tracker = SceneUtil::SwimWakeTracker;
+        EXPECT_TRUE(Tracker::matchesWaterLevel(0.f, 0.f));
+        EXPECT_TRUE(Tracker::matchesWaterLevel(19.f, 0.f));
+        EXPECT_FALSE(Tracker::matchesWaterLevel(20.f, 0.f));
+        EXPECT_FALSE(Tracker::matchesWaterLevel(-400.f, 0.f));
+        EXPECT_FALSE(Tracker::matchesWaterLevel(std::numeric_limits<float>::quiet_NaN(), 0.f));
+        EXPECT_FALSE(Tracker::matchesWaterLevel(0.f, std::numeric_limits<float>::infinity()));
+    }
+
+    TEST(SwimWake, ZeroDurationCannotGenerateWake)
+    {
+        SceneUtil::SwimWakeTracker tracker;
+        SceneUtil::SwimWake wake;
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(0.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.f, osg::Vec2f(20.f, 0.f), true, wake));
+        EXPECT_FALSE(tracker.update(0.1f, osg::Vec2f(20.f, 0.f), true, wake));
+        EXPECT_TRUE(tracker.update(0.2f, osg::Vec2f(40.f, 0.f), true, wake));
+    }
+
     TEST(WaterShore, ConservativeDepthPreservesOceanAndProtectsSharedBorders)
     {
         using Field = SceneUtil::WaterShoreField;

@@ -156,20 +156,33 @@ namespace MWRender
             }
 
             osg::Vec3f currentPos(ptr.getRefData().getPosition().asVec3());
-            const bool surfaceSwimming = world->isSwimming(ptr) && !world->isSubmerged(ptr)
-                && !world->isWalkingOnWater(ptr);
+            const MWWorld::CellStore* const cell = ptr.getCell();
+            if (cell != emitter.mSwimWakeCell)
+            {
+                // A cell transition may reuse the same emitter, including for the player.
+                emitter.mSwimWake.reset();
+                emitter.mSwimWakeCell = cell;
+            }
+
+            // Keep the old ripple-emission predicate unchanged.
+            const bool atSurface = world->isUnderwater(cell, currentPos) && !world->isSubmerged(ptr);
+            const bool waterWalking = world->isWalkingOnWater(ptr);
+            const bool shouldEmit = atSurface || waterWalking;
+
+            // Never emit trailing wakes at the wrong active water plane, or while wading,
+            // water-walking or completely submerged. The existing centre ripple is unaffected.
+            const bool surfaceSwimming = mRipples && atSurface && !waterWalking
+                && world->isSwimming(ptr)
+                && SceneUtil::SwimWakeTracker::matchesWaterLevel(
+                    cell->getWaterLevel(), mParticleNode->getPosition().z());
             SceneUtil::SwimWake wake;
             if (emitter.mSwimWake.update(dt, osg::Vec2f(currentPos.x(), currentPos.y()),
-                    mRipples != nullptr && surfaceSwimming, wake))
+                    surfaceSwimming, wake))
             {
-                // Existing ripple simulation: two bounded lateral impulses behind the swimmer.
                 constexpr float wakeImpulseSize = 19.f;
                 mRipples->emit(osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), 0.f), wakeImpulseSize);
                 mRipples->emit(osg::Vec3f(wake.mRight.x(), wake.mRight.y(), 0.f), wakeImpulseSize);
             }
-
-            bool shouldEmit = (world->isUnderwater(ptr.getCell(), currentPos) && !world->isSubmerged(ptr))
-                || world->isWalkingOnWater(ptr);
 
             if (!shouldEmit)
             {
@@ -224,6 +237,8 @@ namespace MWRender
             if (it->mPtr == old)
             {
                 it->mPtr = ptr;
+                it->mSwimWake.reset();
+                it->mSwimWakeCell = nullptr;
                 return;
             }
         }

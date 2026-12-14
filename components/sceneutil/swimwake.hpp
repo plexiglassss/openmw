@@ -18,20 +18,32 @@ namespace SceneUtil
         bool mActive = false;
 
     public:
+        // The renderer can move an emitter between cells without removing it.
+        // Never join two unrelated positions with a wake.
+        void reset()
+        {
+            mActive = false;
+            mCooldown = 0.f;
+        }
+
+        static bool matchesWaterLevel(float actorLevel, float activeLevel)
+        {
+            // Match the existing surface-ripple height tolerance.
+            return std::isfinite(actorLevel) && std::isfinite(activeLevel)
+                && std::abs(actorLevel - activeLevel) < 20.f;
+        }
+
         bool update(float dt, const osg::Vec2f& position, bool surfaceSwimming, SwimWake& output)
         {
             if (!std::isfinite(position.x()) || !std::isfinite(position.y())
-                || !std::isfinite(dt) || dt < 0.f)
+                || !std::isfinite(dt) || dt <= 0.f)
             {
-                mActive = false;
-                mCooldown = 0.f;
+                reset();
                 return false;
             }
             if (!surfaceSwimming)
             {
-                mLast = position;
-                mActive = false;
-                mCooldown = 0.f;
+                reset();
                 return false;
             }
             if (!mActive)

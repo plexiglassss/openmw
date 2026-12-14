@@ -40,6 +40,7 @@ namespace MWRender
         float mForce;
         float mTimer;
         SceneUtil::SwimWakeTracker mSwimWake;
+        const MWWorld::CellStore* mSwimWakeCell = nullptr;
     };
 
     class RippleSimulation

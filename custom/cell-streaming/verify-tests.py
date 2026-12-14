@@ -11,7 +11,7 @@ requirements = {
                              'AsyncPreparation': 17, 'LuaScriptCache': 7,
                              'StreamingLookAhead': 4, 'CompileReadiness': 3,
                              'SceneryCoverage': 6, 'NextGridPreparation': 2,
-                             'CompileReadinessCache': 5, 'ShaderManagerTest': 13, 'WaterGeometry': 2, 'WaterShore': 2, 'WaterWind': 4, 'SwimWake': 4,
+                             'CompileReadinessCache': 5, 'ShaderManagerTest': 13, 'WaterGeometry': 2, 'WaterShore': 2, 'WaterWind': 4, 'SwimWake': 7,
                              'CostAwarePreload': 5, 'PreloadAdmissionTest': 5},
     'cell-packages-legacy.xml': {'CellPackagesTest': 4},
     'openmw-tests.xml': {'PreloadDependenciesTest': 19},
@@ -64,6 +64,9 @@ water_regressions = {
     ('SwimWake', 'StationaryAndBobbingDoNotTrail'),
     ('SwimWake', 'SubmergedAndTeleportResetTrail'),
     ('SwimWake', 'CooldownAndNonfiniteInputsAreSafe'),
+    ('SwimWake', 'ExplicitCellTransitionReset'),
+    ('SwimWake', 'WaterLevelGuardRejectsDifferentPlanes'),
+    ('SwimWake', 'ZeroDurationCannotGenerateWake'),
 }
 files = {}
 for name, expected in requirements.items():
