@@ -1,0 +1,64 @@
+name: Swimmer wake - RC2 exact source native Linux package
+on:
+  push:
+    branches: [test/swimmer-wake-native-linux-20261214]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 80
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          ref: 5c32abf5582b67bcb2946c3dd3d871ec3123eae7
+      - name: Install native OpenMW build dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build cmake g++ pkg-config \
+            libboost-program-options-dev libboost-system-dev libboost-iostreams-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libsdl2-dev libopenal-dev libunshield-dev libtinyxml-dev libbullet-dev \
+            liblz4-dev libpng-dev libjpeg-dev libluajit-5.1-dev librecast-dev \
+            libsqlite3-dev libicu-dev libyaml-cpp-dev libfreetype6-dev libmygui-dev \
+            libopenscenegraph-dev libcollada-dom-dev libgl-dev
+      - name: Configure custom native Linux engine
+        run: |
+          cmake -S . -B build-hud-linux -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/custom-openmw-stage" \
+            -DOPENMW_LOCAL_INSTALL=ON \
+            -DOPENMW_USE_SYSTEM_RECASTNAVIGATION=OFF \
+            -DOPENMW_USE_SYSTEM_MYGUI=OFF \
+            -DUSE_SYSTEM_TINYXML=ON \
+            -DBUILD_OPENMW=ON \
+            -DBUILD_LAUNCHER=OFF -DBUILD_WIZARD=OFF \
+            -DBUILD_MWINIIMPORTER=OFF -DBUILD_OPENCS=OFF \
+            -DBUILD_ESSIMPORTER=OFF -DBUILD_BSATOOL=OFF \
+            -DBUILD_ESMTOOL=OFF -DBUILD_NIFTEST=OFF \
+            -DBUILD_NAVMESHTOOL=OFF -DBUILD_BULLETOBJECTTOOL=OFF \
+            -DBUILD_OPENMW_TESTS=OFF -DBUILD_COMPONENTS_TESTS=OFF
+      - name: Compile real custom OpenMW executable
+        run: cmake --build build-hud-linux --target openmw --parallel 4
+      - name: Package custom engine and its matching resources
+        run: |
+          mkdir -p hud-engine-package
+          cp build-hud-linux/openmw hud-engine-package/openmw
+          if test -d build-hud-linux/resources; then cp -a build-hud-linux/resources hud-engine-package/; fi
+          if test ! -d hud-engine-package/resources; then cp -a files/data hud-engine-package/resources; fi
+          printf '%s\n' "$(git rev-parse HEAD)" > hud-engine-package/CUSTOM_ENGINE_COMMIT.txt
+          printf '%s\n' 'openmw-0.52-rc2-custom (fork; not official/stock)' > hud-engine-package/CUSTOM_ENGINE_BRANCH.txt
+          sha256sum hud-engine-package/openmw > hud-engine-package/SHA256SUMS
+          file hud-engine-package/openmw
+          ./hud-engine-package/openmw --version
+      - name: Archive native Linux custom engine
+        uses: actions/upload-artifact@v4
+        with:
+          name: swimmer-wake-custom-openmw-rc2-linux-${{ github.sha }}
+          path: hud-engine-package/
+          if-no-files-found: error
+          retention-days: 30
