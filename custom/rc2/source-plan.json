@@ -287,7 +287,7 @@
         "custom/cell-streaming/verify-tests.py",
         "custom/rc2/verify-source.py"
       ],
-      "scope": "Reuse existing shader ripple simulation. Emit two offset impulses behind moving surface swimmers, limit rate and reject teleport discontinuities; no added draw passes, water height changes or swimming gameplay changes. Four exact native unit tests mandatory; runtime verification pending."
+      "scope": "Reuse existing ripple texture, add a bounded pair of trail impulses for a moving swimmer at the active water plane; exclude wading/waterwalking/submerged actors, reset at cell changes and emitter replacement. Seven named native tests mandatory; Windows build and in-game appearance unverified."
     }
   ],
   "reviewed_water_blobs": {
@@ -361,11 +361,11 @@
   },
   "swim_wake_base": "b80b0311585ec45e1e7c91788ab748e5967bf1b6",
   "reviewed_swim_wake_blobs": {
-    "apps/components_tests/sceneutil/testwatergeometry.cpp": "7f78f7b954d293558ba665193f70c968b0dba22c",
-    "apps/openmw/mwrender/ripplesimulation.cpp": "ca1cdfb2853b392a412a4c324caa88cd84baa331",
-    "apps/openmw/mwrender/ripplesimulation.hpp": "ec043e1031b13bbca377b32e10d83d2dd7b24488",
-    "components/sceneutil/swimwake.hpp": "e76b12c624713e3524347f5c267cbf07121016c3",
-    "custom/cell-streaming/verify-tests.py": "bf01d671ea86922182cf0cd94511264973980f3b",
+    "apps/components_tests/sceneutil/testwatergeometry.cpp": "acbb9f094b3786e7b9532da793da09c838e68f14",
+    "apps/openmw/mwrender/ripplesimulation.cpp": "34ef96f6165297ea3342ee8c10b2e2dab9e6bf98",
+    "apps/openmw/mwrender/ripplesimulation.hpp": "b6fa7252948773a306b0980bb55c8ef8d1960aad",
+    "components/sceneutil/swimwake.hpp": "6318c1bd3ead413e2d1ecea488d53289b88a2c73",
+    "custom/cell-streaming/verify-tests.py": "27dfea3e2f25480ccc165253ea2322d0d5bc3acc",
     "custom/rc2/verify-source.py": "c998689bdca678d6946365be8ac6773d0c1cb480"
   }
 }
