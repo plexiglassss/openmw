@@ -1,0 +1,76 @@
+name: Unified HUD - portable RC2 custom Linux runtime
+on:
+  push:
+    branches: [test/unifiedhud-linux-native-20261214]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  portable-linux-runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Retrieve the verified, previously compiled custom engine
+        uses: actions/download-artifact@v4
+        with:
+          name: unifiedhud-custom-openmw-rc2-linux-2caa6ca2534b35887284e56cc4ab3580d1579a75
+          path: engine-source
+          run-id: 49237726178
+          repository: plexiglassss/openmw
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Restore matching native Linux runtime libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ninja-build cmake g++ pkg-config \
+            libboost-program-options-dev libboost-system-dev libboost-iostreams-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswscale-dev libswresample-dev \
+            libsdl2-dev libopenal-dev libunshield-dev libtinyxml-dev libbullet-dev \
+            liblz4-dev libpng-dev libjpeg-dev libluajit-5.1-dev librecast-dev \
+            libsqlite3-dev libicu-dev libyaml-cpp-dev libfreetype6-dev libmygui-dev \
+            libopenscenegraph-dev libcollada-dom-dev libgl-dev
+      - name: Assemble unchanged ELF plus dependency closure
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p runtime/lib
+          cp -a engine-source/openmw runtime/openmw
+          cp -a engine-source/CUSTOM_ENGINE_*.txt engine-source/SHA256SUMS runtime/
+          cp -a engine-source/resources runtime/resources
+          find runtime/resources -type f \( -iname '*.ttf' -o -iname '*.otf' -o -iname '*.woff*' \) -delete
+          python3 - <<'PY'
+          import subprocess, os, shutil, pathlib, re, collections
+          binary=pathlib.Path('runtime/openmw')
+          out=pathlib.Path('runtime/lib')
+          done=set()
+          q=collections.deque([str(binary)])
+          # Package every resolved native dependency except host graphics drivers
+          # and glibc family. The executable is unchanged from the recorded commit.
+          excluded=('libc.so.','libm.so.','libpthread.so.','libdl.so.',
+                    'librt.so.','libresolv.so.','libnss_','ld-linux',
+                    'libGL','libEGL','libGLX','libOpenGL','libdrm',
+                    'libgbm','libvulkan','libX','libxcb','libwayland',
+                    'libudev','libgallium','libLLVM')
+          while q:
+              target=q.popleft()
+              p=subprocess.run(['ldd', target],capture_output=True,text=True,check=False)
+              for line in p.stdout.splitlines():
+                  hit=re.match(r'\s*([^\s]+)\s+=>\s+(/[^\s]+)',line)
+                  if not hit:continue
+                  soname,path=hit.group(1),hit.group(2)
+                  if soname in done or soname.startswith(excluded):continue
+                  done.add(soname)
+                  shutil.copy2(path,out/soname)
+                  q.append(path)
+          print('Bundled',len(done),'SONAME libraries')
+          print('\n'.join(sorted(done)))
+          PY
+          LD_LIBRARY_PATH="$PWD/runtime/lib" runtime/openmw --version
+          sha256sum -c runtime/SHA256SUMS
+          du -sh runtime
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unifiedhud-portable-custom-openmw-linux-2caa6c
+          path: runtime/
+          retention-days: 30
+          if-no-files-found: error
