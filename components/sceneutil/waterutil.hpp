@@ -13,6 +13,9 @@ namespace SceneUtil
 {
     osg::ref_ptr<osg::Geometry> createWaterGeometry(float size, int segments, float textureRepeats);
 
+    // Camera-centred indexed radial geometry for the optional shader displacement.
+    osg::ref_ptr<osg::Geometry> createDisplacedWaterGeometry(float radius, int quality);
+
     osg::ref_ptr<osg::StateSet> createSimpleWaterStateSet(float alpha, int renderBin);
 }
 

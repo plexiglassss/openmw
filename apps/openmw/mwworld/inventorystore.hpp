@@ -50,7 +50,17 @@ namespace MWWorld
         static constexpr int Slot_CarriedLeft = 17;
         static constexpr int Slot_Ammunition = 18;
 
-        static constexpr int Slots = 19;
+        // Appended: preserve every vanilla slot number in saves and scripts.
+        static constexpr int Slot_ConstantRingRight1 = 19;
+        static constexpr int Slot_ConstantRingRight2 = 20;
+        static constexpr int Slots = 21;
+
+        static constexpr bool isExtraRingSlot(int slot)
+        {
+            return slot == Slot_ConstantRingRight1 || slot == Slot_ConstantRingRight2;
+        }
+        static bool isConstantRing(const ConstPtr& item);
+        bool isInExtraRingSlot(const ConstPtr& item);
 
         static constexpr int Slot_NoSlot = -1;
 

@@ -126,6 +126,140 @@ namespace
         EXPECT_NE(posedVertices(*fixture.rig), picked);
     }
 
+    // Models an attached osg::Array with an allocated object but no usable
+    // backing storage, as observed in the 2026-12-08 Windows crash dump.
+    class NullBackingVec4Array : public osg::Vec4Array
+    {
+    public:
+        const GLvoid* getDataPointer() const override { return nullptr; }
+    };
+
+    TEST(GpuSkinning, ReplacesTangentArraysWithUnavailableBackingStorage)
+    {
+        RigFixture fixture;
+        auto first = fixture.frame(1);
+        ASSERT_TRUE(first);
+
+        osg::ref_ptr<NullBackingVec4Array> tangent = new NullBackingVec4Array;
+        tangent->assign(3, osg::Vec4f(1, 0, 0, -1));
+        osg::ref_ptr<NullBackingVec4Array> fallback = new NullBackingVec4Array;
+        fallback->assign(3, osg::Vec4f(0, 1, 0, 1));
+        first->setTexCoordArray(7, tangent, osg::Array::BIND_PER_VERTEX);
+        first->setVertexAttribArray(SceneUtil::FallbackTangentAttribute, fallback, osg::Array::BIND_PER_VERTEX);
+
+        fixture.frame(2);
+        auto repaired = fixture.frame(3);
+        ASSERT_EQ(repaired, first);
+        auto* repairedTangent = dynamic_cast<osg::Vec4Array*>(repaired->getTexCoordArray(7));
+        auto* repairedFallback
+            = dynamic_cast<osg::Vec4Array*>(repaired->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+        ASSERT_NE(repairedTangent, nullptr);
+        ASSERT_NE(repairedFallback, nullptr);
+        EXPECT_NE(repairedTangent, tangent.get());
+        EXPECT_NE(repairedFallback, fallback.get());
+        EXPECT_NE(repairedTangent->getDataPointer(), nullptr);
+        EXPECT_NE(repairedFallback->getDataPointer(), nullptr);
+        EXPECT_EQ(repairedTangent->getVertexBufferObject(), repaired->getVertexArray()->getVertexBufferObject());
+        EXPECT_EQ(repairedFallback->getVertexBufferObject(), repaired->getVertexArray()->getVertexBufferObject());
+        EXPECT_EQ((*repairedTangent)[2], osg::Vec4f(1, 0, 0, -1));
+        EXPECT_EQ((*repairedFallback)[2], osg::Vec4f(0, 1, 0, 1));
+    }
+
+    TEST(GpuSkinning, RejectsSourceTangentsWithoutBackingStorage)
+    {
+        RigFixture fixture;
+        osg::ref_ptr<NullBackingVec4Array> tangent = new NullBackingVec4Array;
+        tangent->assign(3, osg::Vec4f(1, 0, 0, -1));
+        osg::ref_ptr<NullBackingVec4Array> fallback = new NullBackingVec4Array;
+        fallback->assign(3, osg::Vec4f(0, 1, 0, 1));
+        fallback->setUserValue(SceneUtil::FallbackTangentUserValue, true);
+        fixture.source->setTexCoordArray(7, tangent, osg::Array::BIND_PER_VERTEX);
+        fixture.source->setVertexAttribArray(
+            SceneUtil::FallbackTangentAttribute, fallback, osg::Array::BIND_PER_VERTEX);
+        fixture.rig->setSourceGeometry(fixture.source);
+
+        auto rendered = fixture.frame(1);
+        ASSERT_TRUE(rendered);
+        EXPECT_EQ(rendered->getTexCoordArray(7), nullptr);
+        EXPECT_EQ(rendered->getVertexAttribArray(SceneUtil::FallbackTangentAttribute), nullptr);
+        EXPECT_EQ(posedVertices(*rendered).size(), 3u);
+    }
+
+    TEST(GpuSkinning, RecoversClearedCpuTangentBuffers)
+    {
+        RigFixture fixture;
+        auto first = fixture.frame(1);
+        ASSERT_TRUE(first);
+        auto* tangents = dynamic_cast<osg::Vec4Array*>(first->getTexCoordArray(7));
+        auto* fallback
+            = dynamic_cast<osg::Vec4Array*>(first->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+        ASSERT_NE(tangents, nullptr);
+        ASSERT_NE(fallback, nullptr);
+        // Reproduces the crash dump's condition: an allocated osg::Array
+        // whose backing vector has become empty, while influences still
+        // reference the last vertex.
+        tangents->clear();
+        fallback->clear();
+        ASSERT_EQ(tangents->size(), 0u);
+        fixture.frame(2);
+        auto recovered = fixture.frame(3);
+        ASSERT_EQ(recovered, first);
+        ASSERT_EQ(tangents->size(), 3u);
+        ASSERT_EQ(fallback->size(), 3u);
+        EXPECT_EQ((*tangents)[2], osg::Vec4f(1, 0, 0, -1));
+        EXPECT_EQ((*fallback)[2], osg::Vec4f(0, 1, 0, 1));
+        EXPECT_EQ(tangents->getVertexBufferObject(), recovered->getVertexArray()->getVertexBufferObject());
+        EXPECT_EQ(fallback->getVertexBufferObject(), recovered->getVertexArray()->getVertexBufferObject());
+    }
+
+    TEST(GpuSkinning, HandlesLateSourceTangentGenerationAndMalformedLengths)
+    {
+        RigFixture fixture;
+        auto* sourceTangents = dynamic_cast<osg::Vec4Array*>(fixture.source->getTexCoordArray(7));
+        auto* sourceFallback = dynamic_cast<osg::Vec4Array*>(
+            fixture.source->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+        ASSERT_NE(sourceTangents, nullptr);
+        ASSERT_NE(sourceFallback, nullptr);
+        sourceTangents->clear();
+        sourceFallback->clear();
+        fixture.rig->setSourceGeometry(fixture.source);
+
+        auto early = fixture.frame(1);
+        ASSERT_TRUE(early);
+        EXPECT_EQ(early->getTexCoordArray(7), nullptr);
+        EXPECT_EQ(early->getVertexAttribArray(SceneUtil::FallbackTangentAttribute), nullptr);
+
+        // A shader can fill the source after a CPU clone was first created.
+        sourceTangents->assign(3, osg::Vec4f(1, 0, 0, -1));
+        sourceFallback->assign(3, osg::Vec4f(0, 1, 0, 1));
+        auto fresh = fixture.frame(2);
+        auto repaired = fixture.frame(3);
+        for (const auto& geometry : { fresh, repaired })
+        {
+            ASSERT_TRUE(geometry);
+            auto* t = dynamic_cast<osg::Vec4Array*>(geometry->getTexCoordArray(7));
+            auto* f = dynamic_cast<osg::Vec4Array*>(
+                geometry->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+            ASSERT_NE(t, nullptr);
+            ASSERT_NE(f, nullptr);
+            ASSERT_EQ(t->size(), 3u);
+            ASSERT_EQ(f->size(), 3u);
+            EXPECT_EQ((*t)[2], osg::Vec4f(1, 0, 0, -1));
+            EXPECT_EQ((*f)[2], osg::Vec4f(0, 1, 0, 1));
+            EXPECT_EQ(t->getVertexBufferObject(), geometry->getVertexArray()->getVertexBufferObject());
+            EXPECT_EQ(f->getVertexBufferObject(), geometry->getVertexArray()->getVertexBufferObject());
+        }
+
+        // An invalid partial tangent array is not indexed or bound.
+        sourceTangents->resize(1);
+        sourceFallback->resize(1);
+        auto invalid = fixture.frame(4);
+        ASSERT_TRUE(invalid);
+        EXPECT_EQ(invalid->getTexCoordArray(7), nullptr);
+        EXPECT_EQ(invalid->getVertexAttribArray(SceneUtil::FallbackTangentAttribute), nullptr);
+        EXPECT_EQ(posedVertices(*invalid).size(), 3u);
+    }
+
     TEST(GpuSkinning, PreservesEmptyMissingAndNonNormalizedInfluences)
     {
         RigFixture fixture;
