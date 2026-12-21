@@ -404,5 +404,10 @@
     "files/shaders/lib/water/ripples.glsl": "bb39f192bf65580c1aac9dc05ae30e9435abc6ee",
     "files/shaders/compatibility/ripples_blobber.frag": "d43b0b6e959f160caadf8e718c4d142a66322b02",
     "files/shaders/core/ripples_blobber.comp": "856b279d47dc5c4ee29fbf333b49dfa1eeb8fa69"
+  },
+  "vfs_startup_base": "33c2b96dd8b5d1aa88aedc53b322b35d8610eaa0",
+  "reviewed_vfs_startup_blobs": {
+    "components/vfs/registerarchives.cpp": "9585a2656f69446cd46ec245d078788afe57bba8",
+    "custom/rc2/verify-source.py": "1fc835f1fbb0cd9ea8762c843cccaa0364838acb"
   }
 }

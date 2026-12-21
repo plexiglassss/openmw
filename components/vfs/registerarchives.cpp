@@ -1,6 +1,8 @@
 #include "registerarchives.hpp"
 
 #include <filesystem>
+#include <map>
+#include <string_view>
 #include <thread>
 
 #include <components/diagnostics/timing.hpp>
@@ -9,6 +11,8 @@
 #include <stdexcept>
 
 #include <components/debug/debuglog.hpp>
+#include <components/files/conversion.hpp>
+#include <components/misc/strings/algorithm.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
 
 #include <components/vfs/bsaarchive.hpp>
@@ -18,6 +22,45 @@
 namespace VFS
 {
 
+    namespace
+    {
+        // Reuse a single reverse-priority search for this registration only.
+        // As in Collections::getPath, the first case-insensitive match wins.
+        // Stop at each requested archive so opening it and reporting failures
+        // still happen in configuration order, including duplicate entries.
+        template <class Visitor>
+        void visitArchivePaths(const Files::PathContainer& dataDirs, const std::vector<std::string>& archives,
+            Visitor&& visit)
+        {
+            std::map<std::string_view, std::filesystem::path, Misc::StringUtils::CiComp> paths;
+            for (const auto& archive : archives)
+                paths.try_emplace(archive);
+
+            auto nextDir = dataDirs.rbegin();
+            std::filesystem::directory_iterator entry;
+            const std::filesystem::directory_iterator end;
+            for (const auto& archive : archives)
+            {
+                const auto& path = paths.at(archive);
+                while (path.empty())
+                {
+                    if (entry != end)
+                        ++entry;
+                    while (entry == end)
+                    {
+                        if (nextDir == dataDirs.rend())
+                            throw std::runtime_error("Archive '" + archive + "' not found");
+                        entry = std::filesystem::directory_iterator(*nextDir++);
+                    }
+                    const auto match = paths.find(Files::pathToUnicodeString(entry->path().filename()));
+                    if (match != paths.end() && match->second.empty())
+                        match->second = entry->path();
+                }
+                visit(path);
+            }
+        }
+    }
+
     void registerArchives(VFS::Manager* vfs, const Files::Collections& collections,
         const std::vector<std::string>& archives, bool useLooseFiles, const ToUTF8::StatelessUtf8Encoder* encoder,
         Loading::Listener* listener)
@@ -25,22 +68,13 @@ namespace VFS
         Diagnostics::Scope timing("startup", "vfs", "registerArchives");
         const Files::PathContainer& dataDirs = collections.getPaths();
 
-        for (std::vector<std::string>::const_iterator archive = archives.begin(); archive != archives.end(); ++archive)
-        {
-            if (collections.doesExist(*archive))
-            {
-                // Last BSA has the highest priority
-                const auto archivePath = collections.getPath(*archive);
-                Log(Debug::Info) << "Adding BSA archive " << archivePath;
-                vfs->addArchive(makeBsaArchive(archivePath, encoder));
-                if (listener != nullptr)
-                    listener->increaseProgress();
-            }
-            else
-            {
-                throw std::runtime_error("Archive '" + *archive + "' not found");
-            }
-        }
+        visitArchivePaths(dataDirs, archives, [&](const std::filesystem::path& archivePath) {
+            // Last BSA has the highest priority
+            Log(Debug::Info) << "Adding BSA archive " << archivePath;
+            vfs->addArchive(makeBsaArchive(archivePath, encoder));
+            if (listener != nullptr)
+                listener->increaseProgress();
+        });
 
         if (useLooseFiles)
         {

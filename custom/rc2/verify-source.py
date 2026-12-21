@@ -42,6 +42,22 @@ def run(phase):
     allowed = set(plan["permitted_migration_paths"])
     # Check every historical gate against the exact compiled Ground Insight tree.
     # Then require the candidate to contain precisely the pinned wind delta.
+    # Validate the new loader independently, then check the unchanged historical
+    # integrations at their original pinned revisions.
+    vfs_candidate = final
+    vfs_base = plan["vfs_startup_base"]
+    subprocess.run(["git", "merge-base", "--is-ancestor", vfs_base, "HEAD"], cwd=ROOT, check=True)
+    final = tree(vfs_base)
+    vfs = plan["reviewed_vfs_startup_blobs"]
+    check(set(vfs) == {"components/vfs/registerarchives.cpp", "custom/rc2/verify-source.py"},
+          "Unexpected VFS review scope")
+    changed = {p for p in set(final) | set(vfs_candidate) if final.get(p) != vfs_candidate.get(p)}
+    check(changed == set(vfs) | {"custom/rc2/source-plan.json"}, "Unexpected VFS startup changes")
+    for path, expected in vfs.items():
+        check(vfs_candidate.get(path) == (final[path][0], expected), "VFS file mismatch: " + path)
+    previous_plan = json.loads(git("show", vfs_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**previous_plan, "vfs_startup_base": vfs_base, "reviewed_vfs_startup_blobs": vfs},
+          "Historical source plan changed")
     swim_candidate = final
     swim = plan.get("reviewed_swim_wake_blobs")
     if swim is not None:
@@ -123,6 +139,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
+    final = vfs_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
