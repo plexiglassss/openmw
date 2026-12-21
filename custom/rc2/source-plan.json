@@ -409,5 +409,12 @@
   "reviewed_vfs_startup_blobs": {
     "components/vfs/registerarchives.cpp": "9585a2656f69446cd46ec245d078788afe57bba8",
     "custom/rc2/verify-source.py": "1fc835f1fbb0cd9ea8762c843cccaa0364838acb"
+  },
+  "rig_lifetime_base": "fe4b576807335021f017b312b510f63a89f92b77",
+  "reviewed_rig_lifetime_blobs": {
+    "components/sceneutil/riggeometry.cpp": "fa9c9e304acb78657645cc1ff38e22c4c08f99ff",
+    "components/sceneutil/riggeometry.hpp": "0189e44c714257586d3888ec31ec563221192b68",
+    "apps/components_tests/sceneutil/testgpuskinning.cpp": "ad3b2a2ffe96b22edcf13411640be3dcaed1580a",
+    "custom/rc2/verify-source.py": "cbdd667bf7d7e05d3865a95a41f07f83b9e41a18"
   }
 }

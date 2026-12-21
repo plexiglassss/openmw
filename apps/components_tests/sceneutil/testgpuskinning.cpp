@@ -15,7 +15,9 @@
 
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -258,6 +260,144 @@ namespace
         EXPECT_EQ(invalid->getTexCoordArray(7), nullptr);
         EXPECT_EQ(invalid->getVertexAttribArray(SceneUtil::FallbackTangentAttribute), nullptr);
         EXPECT_EQ(posedVertices(*invalid).size(), 3u);
+    }
+
+    TEST(GpuSkinning, PickingBeforeTangentGenerationCannotAliasSourceOnBufferReuse)
+    {
+        RigFixture fixture;
+        auto* primary = static_cast<osg::Vec4Array*>(fixture.source->getTexCoordArray(7));
+        auto* fallback = static_cast<osg::Vec4Array*>(
+            fixture.source->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+        primary->clear();
+        fallback->clear();
+        ASSERT_EQ(posedVertices(*fixture.rig).size(), 3u); // buffer zero, before the first pose
+        const osg::Vec4f p(1, 0, 0, -1);
+        const osg::Vec4f f(0, 1, 0, 1);
+        primary->assign(3, p);
+        fallback->assign(3, f);
+        fixture.bone->setMatrix(osg::Matrix::rotate(1.0, osg::Vec3(0, 0, 1)));
+        auto first = fixture.frame(1);
+        auto second = fixture.frame(2);
+        for (const auto& cpu : { first, second })
+        {
+            ASSERT_TRUE(cpu);
+            auto* t = dynamic_cast<osg::Vec4Array*>(cpu->getTexCoordArray(7));
+            auto* u = dynamic_cast<osg::Vec4Array*>(cpu->getVertexAttribArray(SceneUtil::FallbackTangentAttribute));
+            ASSERT_TRUE(t && u);
+            EXPECT_NE(t, primary);
+            EXPECT_NE(u, fallback);
+            EXPECT_EQ(t->getVertexBufferObject(), cpu->getVertexArray()->getVertexBufferObject());
+            EXPECT_EQ(u->getVertexBufferObject(), cpu->getVertexArray()->getVertexBufferObject());
+            EXPECT_NE((*t)[2], p);
+            EXPECT_NE((*u)[2], f);
+        }
+        EXPECT_EQ((*primary)[2], p);
+        EXPECT_EQ((*fallback)[2], f);
+    }
+
+    // Swap an attachment from a data query. A test-only rescue reference prevents
+    // undefined behavior on a regressed implementation and records the missing owner.
+    class RebindingTangents : public osg::Vec4Array
+    {
+    public:
+        mutable std::function<void()> onQuery;
+
+        const GLvoid* getDataPointer() const override
+        {
+            if (onQuery)
+            {
+                auto invoke = std::exchange(onQuery, {});
+                invoke();
+            }
+            return osg::Vec4Array::getDataPointer();
+        }
+    };
+
+    TEST(GpuSkinning, KeepsBothTangentPairsAliveAcrossAttachmentReplacement)
+    {
+        for (bool fallback : { false, true })
+        {
+            RigFixture fixture;
+            auto cpu = fixture.frame(1);
+            ASSERT_TRUE(cpu);
+            fixture.frame(2);
+            auto attach = [fallback](osg::Geometry& geometry, osg::Vec4Array* array) {
+                if (fallback)
+                {
+                    array->setUserValue(SceneUtil::FallbackTangentUserValue, true);
+                    geometry.setVertexAttribArray(SceneUtil::FallbackTangentAttribute, array, osg::Array::BIND_PER_VERTEX);
+                }
+                else
+                    geometry.setTexCoordArray(7, array, osg::Array::BIND_PER_VERTEX);
+            };
+            auto* src = new osg::Vec4Array(3);
+            auto* dst = new RebindingTangents;
+            dst->assign(3, osg::Vec4f(0, 1, 0, 1));
+            attach(*fixture.source, src);
+            attach(*cpu, dst);
+            osg::ref_ptr<osg::Vec4Array> rescueSrc, rescueDst;
+            osg::ref_ptr<osg::Vec4Array> nextSrc = new osg::Vec4Array(3);
+            osg::ref_ptr<osg::Vec4Array> nextDst = new osg::Vec4Array(3);
+            nextSrc->assign(3, osg::Vec4f(1, 0, 0, -1));
+            bool rebound = false;
+            dst->onQuery = [&] {
+                if (src->referenceCount() == 1)
+                    rescueSrc = src;
+                if (dst->referenceCount() == 1)
+                    rescueDst = dst;
+                attach(*fixture.source, nextSrc);
+                attach(*cpu, nextDst);
+                rebound = true;
+            };
+            ASSERT_EQ(fixture.frame(3), cpu);
+            EXPECT_TRUE(rebound);
+            EXPECT_FALSE(rescueSrc.valid());
+            EXPECT_FALSE(rescueDst.valid());
+            fixture.frame(4);
+            ASSERT_EQ(fixture.frame(5), cpu);
+            EXPECT_EQ(fallback ? cpu->getVertexAttribArray(SceneUtil::FallbackTangentAttribute)
+                               : cpu->getTexCoordArray(7), nextDst.get());
+            EXPECT_EQ((*nextDst)[2], (*nextSrc)[2]);
+        }
+    }
+
+    TEST(GpuSkinning, ConcurrentPickingSeesOnlyCompleteCpuPoses)
+    {
+        RigFixture fixture;
+        const auto initial = posedVertices(*fixture.rig);
+        ASSERT_EQ(initial.size(), 3u);
+        ASSERT_TRUE(fixture.frame(1));
+        std::atomic<bool> stop{ false };
+        std::atomic<unsigned int> picks{ 0 };
+        std::atomic<bool> torn{ false };
+        std::thread picker([&] {
+            do
+            {
+                const auto points = posedVertices(*fixture.rig);
+                if (points.size() != initial.size())
+                    torn = true;
+                else
+                {
+                    const float shift = points[0].z();
+                    for (std::size_t i = 0; i < points.size(); ++i)
+                        if (points[i] != initial[i] + osg::Vec3f(0, 0, shift))
+                            torn = true;
+                }
+                ++picks;
+            } while (!stop.load());
+        });
+        while (!picks.load())
+            std::this_thread::yield();
+        for (unsigned int n = 2; n <= 301; ++n)
+        {
+            fixture.bone->setMatrix(osg::Matrix::translate(0, 0, n));
+            fixture.frame(n);
+        }
+        stop = true;
+        picker.join();
+        EXPECT_FALSE(torn.load());
+        EXPECT_GT(picks.load(), 0u);
+        EXPECT_EQ(posedVertices(*fixture.rig).at(2).z(), 301.f);
     }
 
     TEST(GpuSkinning, PreservesEmptyMissingAndNonNormalizedInfluences)

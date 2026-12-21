@@ -44,7 +44,25 @@ def run(phase):
     # Then require the candidate to contain precisely the pinned wind delta.
     # Validate the new loader independently, then check the unchanged historical
     # integrations at their original pinned revisions.
-    vfs_candidate = final
+    # Verify the lifetime repair against the exact compiled VFS build. Use that
+    # build's original plan and tree for all earlier checks, including its verifier.
+    rig_candidate = final
+    rig_base = plan["rig_lifetime_base"]
+    check(rig_base == "fe4b576807335021f017b312b510f63a89f92b77", "Unexpected rig baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", rig_base, "HEAD"], cwd=ROOT, check=True)
+    vfs_candidate = tree(rig_base)
+    rig = plan["reviewed_rig_lifetime_blobs"]
+    check(set(rig) == {"components/sceneutil/riggeometry.cpp", "components/sceneutil/riggeometry.hpp",
+                       "apps/components_tests/sceneutil/testgpuskinning.cpp", "custom/rc2/verify-source.py"},
+          "Unexpected rig lifetime review scope")
+    changed = {p for p in set(rig_candidate) | set(vfs_candidate) if rig_candidate.get(p) != vfs_candidate.get(p)}
+    check(changed == set(rig) | {"custom/rc2/source-plan.json"}, "Unexpected rig lifetime changes")
+    for path, expected in rig.items():
+        check(rig_candidate.get(path) == (vfs_candidate[path][0], expected), "Rig file mismatch: " + path)
+    prior = json.loads(git("show", rig_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "rig_lifetime_base": rig_base, "reviewed_rig_lifetime_blobs": rig},
+          "Historical VFS source plan changed")
+    plan = prior
     vfs_base = plan["vfs_startup_base"]
     subprocess.run(["git", "merge-base", "--is-ancestor", vfs_base, "HEAD"], cwd=ROOT, check=True)
     final = tree(vfs_base)
@@ -139,7 +157,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = vfs_candidate
+    final = rig_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
