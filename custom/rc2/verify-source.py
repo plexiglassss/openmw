@@ -40,6 +40,36 @@ def run(phase):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
     allowed = set(plan["permitted_migration_paths"])
+    # Check every historical gate against the exact compiled Ground Insight tree.
+    # Then require the candidate to contain precisely the pinned wind delta.
+    # Validate the new loader independently, then check the unchanged historical
+    # integrations at their original pinned revisions.
+    vfs_candidate = final
+    vfs_base = plan["vfs_startup_base"]
+    subprocess.run(["git", "merge-base", "--is-ancestor", vfs_base, "HEAD"], cwd=ROOT, check=True)
+    final = tree(vfs_base)
+    vfs = plan["reviewed_vfs_startup_blobs"]
+    check(set(vfs) == {"components/vfs/registerarchives.cpp", "custom/rc2/verify-source.py"},
+          "Unexpected VFS review scope")
+    changed = {p for p in set(final) | set(vfs_candidate) if final.get(p) != vfs_candidate.get(p)}
+    check(changed == set(vfs) | {"custom/rc2/source-plan.json"}, "Unexpected VFS startup changes")
+    for path, expected in vfs.items():
+        check(vfs_candidate.get(path) == (final[path][0], expected), "VFS file mismatch: " + path)
+    previous_plan = json.loads(git("show", vfs_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**previous_plan, "vfs_startup_base": vfs_base, "reviewed_vfs_startup_blobs": vfs},
+          "Historical source plan changed")
+    swim_candidate = final
+    swim = plan.get("reviewed_swim_wake_blobs")
+    if swim is not None:
+        anchor = plan["swim_wake_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
+    candidate = final
+    wind = plan.get("reviewed_wind_blobs")
+    if wind is not None:
+        anchor = plan["wind_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
     overlaps = set()
     custom_ok = upstream_ok = 0
     violations = []
@@ -63,7 +93,53 @@ def run(phase):
         elif d!=a and path not in allowed:
             violations.append(path+": unreviewed additional change")
     check(not violations, "Preservation failed: "+repr(violations[:30]))
+    for path, expected_blob in plan.get("reviewed_water_blobs", {}).items():
+        check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+              "Reviewed water change does not match recorded blob: " + path)
+    # Retain all previous gates and pin the exact integration delta.
+    if "reviewed_combined_blobs" in plan:
+        anchor = plan["combined_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_combined_blobs"]) | set(plan.get("reviewed_ground_insight_blobs", {})) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths,
+              "Unexpected integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_combined_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Combined change does not match reviewed blob: " + path)
+    if "reviewed_ground_insight_blobs" in plan:
+        anchor = plan["ground_insight_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_ground_insight_blobs"]) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths, "Unexpected Ground Insight changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_ground_insight_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Ground Insight change does not match reviewed blob: " + path)
     check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
+    if wind is not None:
+        expected_paths = set(wind) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(candidate) if final.get(p) != candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected wind integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in wind.items():
+            check(path in allowed and candidate.get(path, (None, None))[1] == expected_blob,
+                  "Wind change does not match reviewed blob: " + path)
+        final = candidate
+    if swim is not None:
+        expected_paths = set(swim) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(swim_candidate) if final.get(p) != swim_candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected swim wake changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in swim.items():
+            check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
+                  "Swim wake change does not match reviewed blob: " + path)
+        final = swim_candidate
+    final = vfs_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

@@ -23,6 +23,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwrender/groundinspection.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/spellutil.hpp"
@@ -125,11 +126,18 @@ namespace MWGui
 
         if (!mEnabled)
         {
+            mGroundInsightDelay = 0.f;
+            mGroundInsightText.clear();
             return;
         }
 
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
         bool guiMode = winMgr->isGuiMode();
+        if (guiMode || !mFullHelp || !mFocusObject.isEmpty())
+        {
+            mGroundInsightDelay = 0.f;
+            mGroundInsightText.clear();
+        }
 
         if (guiMode)
         {
@@ -367,6 +375,64 @@ namespace MWGui
                 mDynamicToolTipBox->setVisible(tooltipSize.width > 0 && tooltipSize.height > 0
                     && !mLuaTooltipBox->getVisible());
             }
+            else if (mFullHelp)
+            {
+                // TFH is an explicit developer opt-in. Normal Object Insight/IER tooltips
+                // and normal ray/activation behavior are untouched.
+                auto& world = *MWBase::Environment::get().getWorld();
+                mGroundInsightDelay -= frameDuration;
+                if (mGroundInsightDelay <= 0.f)
+                {
+                    mGroundInsightDelay = 0.2f;
+                    mGroundInsightText.clear();
+                    try
+                    {
+                        if (const auto hit = MWRender::groundFocus(world))
+                        {
+                            if (const auto info = MWRender::inspectGround(world, *hit))
+                            {
+                                mGroundInsightText = std::format(
+                                    "Ground texture (raw LAND tile):\n{}\nCell: {}, {} | VTEX: {} | Tile: {}, {}\nLAND: {}",
+                                    info->mTexture, info->mCellX, info->mCellY, info->mVtex,
+                                    info->mTileX, info->mTileY, info->mLandPlugin);
+                                if (!info->mTextureResolved)
+                                    mGroundInsightText += "\nTexture palette missing/default fallback";
+                                if (!info->mTextureExists)
+                                    mGroundInsightText += "\nTexture asset missing";
+                                if (!info->mGroundcoverEnabled)
+                                    mGroundInsightText += "\nGroundcover disabled (placement data unavailable)";
+                                else if (!info->mGrassAvailable)
+                                    mGroundInsightText += "\nGrass placement inspection unavailable";
+                                else if (info->mGrassCount == 0)
+                                    mGroundInsightText += "\nNo authored grass placements within 128 units";
+                                else
+                                {
+                                    mGroundInsightText += std::format("\nNearest authored grass mesh:\n{}\n{} placements within 128 units | nearest: {:.0f}",
+                                        info->mGrassMesh, info->mGrassCount, info->mGrassDistance);
+                                    if (!info->mGrassMeshExists)
+                                        mGroundInsightText += "\nGrass mesh asset missing";
+                                    else
+                                        mGroundInsightText += std::format("\nGroundcover density: {:.0f}%", info->mDensity * 100.f);
+                                }
+                            }
+                        }
+                    }
+                    catch (const std::exception&)
+                    {
+                        // Never turn a diagnostic UI into a repeated game-loop exception.
+                        mGroundInsightText.clear();
+                    }
+                }
+                if (!mGroundInsightText.empty())
+                {
+                    ToolTipInfo info;
+                    info.caption = "Ground Insight";
+                    info.text = mGroundInsightText;
+                    const auto size = createToolTip(info);
+                    setCoord(std::max(0, (viewSize.width - size.width) / 2),
+                        std::max(0, viewSize.height / 2 - size.height - 20), size.width, size.height);
+                }
+            }
         }
     }
 
@@ -393,6 +459,8 @@ namespace MWGui
         mTextWidget = nullptr;
         mDynamicToolTipSkin.clear();
         mTravelTooltip->clear();
+        mGroundInsightDelay = 0.f;
+        mGroundInsightText.clear();
         setLuaTooltip({}, nullptr);
         mFocusObject = MWWorld::Ptr();
 

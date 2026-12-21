@@ -4,6 +4,8 @@
 #include <iterator>
 
 #include <components/esm3/inventorystate.hpp>
+#include <components/esm3/loadclot.hpp>
+#include <components/esm3/loadench.hpp>
 
 #include "../mwbase/environment.hpp"
 #include "../mwbase/windowmanager.hpp"
@@ -50,6 +52,27 @@ void MWWorld::InventoryStore::storeEquipmentState(
     }
 }
 
+bool MWWorld::InventoryStore::isConstantRing(const ConstPtr& item)
+{
+    if (item.isEmpty() || item.getType() != ESM::Clothing::sRecordId
+        || item.get<ESM::Clothing>()->mBase->mData.mType != ESM::Clothing::Ring)
+        return false;
+    const ESM::RefId enchantmentId = item.getClass().getEnchantment(item);
+    if (enchantmentId.empty())
+        return false;
+    const ESM::Enchantment* enchantment
+        = MWBase::Environment::get().getESMStore()->get<ESM::Enchantment>().search(enchantmentId);
+    return enchantment != nullptr && enchantment->mData.mType == ESM::Enchantment::ConstantEffect;
+}
+
+bool MWWorld::InventoryStore::isInExtraRingSlot(const ConstPtr& item)
+{
+    for (int slot : { Slot_ConstantRingRight1, Slot_ConstantRingRight2 })
+        if (mSlots[slot] != end() && *mSlots[slot] == item)
+            return true;
+    return false;
+}
+
 void MWWorld::InventoryStore::readEquipmentState(
     const MWWorld::ContainerStoreIterator& iter, size_t index, const ESM::InventoryState& inventory)
 {
@@ -64,10 +87,19 @@ void MWWorld::InventoryStore::readEquipmentState(
         // make sure the item can actually be equipped in this slot
         int32_t slot = found->second;
         std::pair<std::vector<int>, bool> allowedSlots = iter->getClass().getEquipmentSlots(*iter);
-        if (!allowedSlots.first.size())
-            return;
-        if (std::find(allowedSlots.first.begin(), allowedSlots.first.end(), slot) == allowedSlots.first.end())
-            slot = allowedSlots.first.front();
+        if (isExtraRingSlot(slot))
+        {
+            // Never redirect an invalid saved extra ring to a vanilla slot.
+            if (!isConstantRing(*iter) || mSlots[slot] != end())
+                return;
+        }
+        else
+        {
+            if (allowedSlots.first.empty())
+                return;
+            if (std::find(allowedSlots.first.begin(), allowedSlots.first.end(), slot) == allowedSlots.first.end())
+                slot = allowedSlots.first.front();
+        }
 
         // unstack if required
         if (!allowedSlots.second && iter->getCellRef().getCount() > 1)
@@ -174,8 +206,24 @@ void MWWorld::InventoryStore::equip(int slot, const ContainerStoreIterator& iter
 
     slots = iterator->getClass().getEquipmentSlots(*iterator);
 
-    if (std::find(slots.first.begin(), slots.first.end(), slot) == slots.first.end())
-        throw std::runtime_error("invalid slot");
+    if (isExtraRingSlot(slot))
+    {
+        if (getPtr() != MWMechanics::getPlayer() || !isConstantRing(*iterator)
+            || iterator->getCellRef().getCount() <= 0)
+            throw std::runtime_error("invalid extra ring");
+        if (mSlots[slot] == iterator)
+            return;
+        // Do not let one physical instance occupy two slots.
+        if (isEquipped(*iterator))
+            throw std::runtime_error("extra ring is already equipped");
+    }
+    else
+    {
+        if (std::find(slots.first.begin(), slots.first.end(), slot) == slots.first.end())
+            throw std::runtime_error("invalid slot");
+        if (isInExtraRingSlot(*iterator))
+            return;
+    }
 
     if (mSlots[slot] != end())
         unequipSlot(slot);
@@ -411,6 +459,9 @@ void MWWorld::InventoryStore::autoEquipArmor(TSlots& slots)
     for (ContainerStoreIterator iter(begin(equipmentTypes)); iter != end(); ++iter)
     {
         Ptr test = *iter;
+        // Reserve explicit player extra-ring equipment; do not auto-equip it elsewhere.
+        if (isInExtraRingSlot(test))
+            continue;
         const MWWorld::Class& testCls = test.getClass();
         const bool isArmor = iter.getType() == ContainerStore::Type_Armor;
 
@@ -515,6 +566,8 @@ void MWWorld::InventoryStore::autoEquip()
     // Equipping lights is handled in Actors::updateEquippedLight based on environment light.
     autoEquipWeapon(slots);
     autoEquipArmor(slots);
+    slots[Slot_ConstantRingRight1] = mSlots[Slot_ConstantRingRight1];
+    slots[Slot_ConstantRingRight2] = mSlots[Slot_ConstantRingRight2];
 
     bool changed = false;
 

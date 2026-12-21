@@ -283,6 +283,7 @@ namespace MWWorld
         uint8_t getChance(ESM::RefId weather) const;
 
         void setWeather(ESM::RefId weatherID);
+        const ESM::RefId& getAssignedWeather() const { return mWeather; }
 
         ESM::RefId getWeather(const WeatherStore& store);
 

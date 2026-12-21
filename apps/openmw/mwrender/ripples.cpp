@@ -58,6 +58,7 @@ namespace MWRender
 
             stateset->addUniform(new osg::Uniform("offset", osg::Vec2f()));
             stateset->addUniform(new osg::Uniform("positionCount", 0));
+            stateset->addUniform(new osg::Uniform("wakeStepTime", 1.f / 60.f));
             stateset->addUniform(new osg::Uniform(osg::Uniform::Type::FLOAT_VEC3, "positions", 100));
             stateset->setAttributeAndModes(new osg::Viewport(0, 0, RipplesSurface::sRTTSize, RipplesSurface::sRTTSize));
             mState[i].mStateset = stateset;
@@ -172,8 +173,19 @@ namespace MWRender
         const osg::Vec2f offset = mCurrentPlayerPos - mLastPlayerPos;
         mLastPlayerPos = mCurrentPlayerPos;
 
+        // Pack after all ordinary emitters, keeping the existing 100-position
+        // GPU budget. Negative radii tag adjacent wake endpoints; normal
+        // ripple radii remain positive and retain their original shader path.
+        mSwimWakes.drain(mPositions.size() - mPositionCount, [&](const SceneUtil::SwimWake& wake) {
+            constexpr float taggedRadius = -22.f;
+            mPositions[mPositionCount++] = osg::Vec3f(wake.mLeft.x(), wake.mLeft.y(), taggedRadius);
+            mPositions[mPositionCount++] = osg::Vec3f(wake.mRight.x(), wake.mRight.y(), taggedRadius);
+        });
+
         state.mStateset->getUniform("positionCount")->set(static_cast<int>(mPositionCount));
         state.mStateset->getUniform("offset")->set(offset);
+        // The v4 wake field uses elapsed time for decay; legacy shaders ignore this uniform.
+        state.mStateset->getUniform("wakeStepTime")->set(static_cast<float>(ticks * updatePeriod));
 
         osg::Uniform* const positions = state.mStateset->getUniform("positions");
 
