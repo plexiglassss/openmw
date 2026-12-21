@@ -157,7 +157,8 @@ namespace SceneUtil
 
     void RigGeometry::setSourceGeometry(osg::ref_ptr<osg::Geometry> sourceGeometry)
     {
-        setGpuSkinning(false);
+        std::lock_guard lock(mPoseMutex);
+        disableGpuSkinning();
         mPoseGeneration = 0;
         mCpuGeneration[0] = mCpuGeneration[1] = 0;
         mGpuPose = false;
@@ -165,14 +166,6 @@ namespace SceneUtil
             mGeometry[i] = nullptr;
 
         mSourceGeometry = sourceGeometry;
-
-        mSourceTangents = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getTexCoordArray(7));
-        const auto* fallback
-            = dynamic_cast<const osg::Vec4Array*>(sourceGeometry->getVertexAttribArray(FallbackTangentAttribute));
-        bool marked = false;
-        if (fallback)
-            fallback->getUserValue(FallbackTangentUserValue, marked);
-        mSourceFallbackTangents = marked ? fallback : nullptr;
     }
 
     osg::ref_ptr<osg::Geometry> RigGeometry::createCpuGeometry() const
@@ -225,13 +218,22 @@ namespace SceneUtil
             }
         }
 
-        if (const osg::Vec4Array* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7)))
+        // Do not publish a partial tangent attribute in a CPU clone. If
+        // shader generation fills the source later, skinCpu will attach the
+        // completed array to this buffer before drawing.
+        // A pre-pose pick can return this shallow clone without ever calling skinCpu.
+        // Detach incomplete arrays now so late generation cannot make them writable aliases.
+        const auto* tangents = dynamic_cast<const osg::Vec4Array*>(from.getTexCoordArray(7));
+        if (tangents && tangents->size() == from.getVertexArray()->getNumElements()
+            && (!tangents->size() || tangents->getDataPointer()))
         {
             osg::ref_ptr<osg::Array> tangentArray
                 = static_cast<osg::Array*>(tangents->clone(osg::CopyOp::DEEP_COPY_ALL));
             tangentArray->setVertexBufferObject(vbo);
             to.setTexCoordArray(7, tangentArray, osg::Array::BIND_PER_VERTEX);
         }
+        else if (tangents)
+            to.setTexCoordArray(7, nullptr);
 
         bool fallbackTangent = false;
         const auto* fallbackTangents
@@ -240,32 +242,42 @@ namespace SceneUtil
             fallbackTangents->getUserValue(FallbackTangentUserValue, fallbackTangent);
         if (!fallbackTangent)
             fallbackTangents = nullptr;
-        if (fallbackTangents)
+        if (fallbackTangents && fallbackTangents->size() == from.getVertexArray()->getNumElements()
+            && (!fallbackTangents->size() || fallbackTangents->getDataPointer()))
         {
             osg::ref_ptr<osg::Array> tangentArray
                 = static_cast<osg::Array*>(fallbackTangents->clone(osg::CopyOp::DEEP_COPY_ALL));
             tangentArray->setVertexBufferObject(vbo);
             to.setVertexAttribArray(FallbackTangentAttribute, tangentArray, osg::Array::BIND_PER_VERTEX);
         }
+        else if (fallbackTangents)
+            to.setVertexAttribArray(FallbackTangentAttribute, nullptr);
         return result;
     }
 
     osg::ref_ptr<osg::Geometry> RigGeometry::getSourceGeometry() const
     {
+        std::lock_guard lock(mPoseMutex);
         return mSourceGeometry;
+    }
+
+    void RigGeometry::disableGpuSkinning()
+    {
+        for (unsigned int i = 0; i < 2; ++i)
+        {
+            mGpuGeometry[i] = nullptr;
+            mPaletteUniform[i] = nullptr;
+            mTransformUniform[i] = nullptr;
+        }
+        mGpuPose = false;
     }
 
     bool RigGeometry::setGpuSkinning(bool enabled)
     {
+        std::lock_guard lock(mPoseMutex);
         if (!enabled)
         {
-            for (unsigned int i = 0; i < 2; ++i)
-            {
-                mGpuGeometry[i] = nullptr;
-                mPaletteUniform[i] = nullptr;
-                mTransformUniform[i] = nullptr;
-            }
-            mGpuPose = false;
+            disableGpuSkinning();
             return false;
         }
         if (getGpuSkinning())
@@ -398,6 +410,15 @@ namespace SceneUtil
 
     void RigGeometry::cull(osg::NodeVisitor* nv)
     {
+        std::unique_lock lock(mPoseMutex);
+        const auto submit = [&] {
+            // A visitor may query this rig again. Keep the selected child alive independently.
+            osg::ref_ptr<osg::Geometry> geom = getGeometry();
+            lock.unlock();
+            nv->pushOntoNodePath(geom.get());
+            nv->apply(*geom);
+            nv->popFromNodePath();
+        };
         if (!mSkeleton)
         {
             Log(Debug::Error)
@@ -411,10 +432,7 @@ namespace SceneUtil
         if (!mNeedsPoseUpdate && mPoseGeneration != 0
             && (mLastFrameNumber == traversalNumber || !mSkeleton->getActive()))
         {
-            osg::Geometry& geom = *getGeometry();
-            nv->pushOntoNodePath(&geom);
-            nv->apply(geom);
-            nv->popFromNodePath();
+            submit();
             return;
         }
         mLastFrameNumber = traversalNumber;
@@ -454,13 +472,7 @@ namespace SceneUtil
             mTransformUniform[buffer]->set(mPoseTransform);
             static_cast<GpuDrawCallback*>(mGpuGeometry[buffer]->getDrawCallback())->setPose(*this);
         }
-        else
-            getCpuGeometry();
-
-        osg::Geometry& geom = *getGeometry();
-        nv->pushOntoNodePath(&geom);
-        nv->apply(geom);
-        nv->popFromNodePath();
+        submit();
     }
 
     void RigGeometry::skinCpu(osg::Geometry& geom) const
@@ -468,14 +480,85 @@ namespace SceneUtil
         // skinning
         const osg::Vec3Array* positionSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getVertexArray());
         const osg::Vec3Array* normalSrc = static_cast<osg::Vec3Array*>(mSourceGeometry->getNormalArray());
-        const osg::Vec4Array* tangentSrc = mSourceTangents;
+        // ShaderVisitor may populate or replace source tangents after the CPU geometry
+        // was cloned (for example, a picking request can create the clone early).
+        // Read the current source arrays rather than holding their initial pointers.
+        // A valid data pointer only describes storage. Retain the array objects themselves
+        // through synchronization, every vertex and dirty(), even if an attachment changes.
+        const osg::ref_ptr<const osg::Vec4Array> tangentSrc
+            = dynamic_cast<const osg::Vec4Array*>(mSourceGeometry->getTexCoordArray(7));
+        osg::ref_ptr<const osg::Vec4Array> fallbackTangentSrc
+            = dynamic_cast<const osg::Vec4Array*>(mSourceGeometry->getVertexAttribArray(FallbackTangentAttribute));
+        bool fallbackMarked = false;
+        if (fallbackTangentSrc)
+            fallbackTangentSrc->getUserValue(FallbackTangentUserValue, fallbackMarked);
+        if (!fallbackMarked)
+            fallbackTangentSrc = nullptr;
 
         osg::Vec3Array* positionDst = static_cast<osg::Vec3Array*>(geom.getVertexArray());
         osg::Vec3Array* normalDst = static_cast<osg::Vec3Array*>(geom.getNormalArray());
-        osg::Vec4Array* tangentDst = static_cast<osg::Vec4Array*>(geom.getTexCoordArray(7));
-        auto* fallbackTangentDst = mSourceFallbackTangents
-            ? static_cast<osg::Vec4Array*>(geom.getVertexAttribArray(FallbackTangentAttribute))
-            : nullptr;
+
+        // Each CPU buffer has private, dynamically skinned arrays. If its tangent
+        // buffer predates shader tangent generation, it can still be empty while
+        // the source has valid entries. Never index an undersized destination.
+        // Recover it from the source using the CPU geometry's dedicated VBO.
+        const auto syncTangentArray = [&](const osg::Vec4Array* source, osg::ref_ptr<osg::Vec4Array> destination,
+                                          bool fallback) -> osg::ref_ptr<osg::Vec4Array> {
+            if (!source || source->size() != positionSrc->size()
+                || (source->size() && !source->getDataPointer()))
+            {
+                // Do not bind an array without live CPU storage, even if its
+                // reported length matches the vertices.
+                if (destination)
+                {
+                    if (fallback)
+                        geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    else
+                        geom.setTexCoordArray(7, nullptr);
+                }
+                return nullptr;
+            }
+
+            const auto cloneTangentArray = [&]() -> osg::ref_ptr<osg::Vec4Array> {
+                osg::ref_ptr<osg::Array> copy
+                    = static_cast<osg::Array*>(source->clone(osg::CopyOp::DEEP_COPY_ALL));
+                if (!copy || (source->size() && !copy->getDataPointer()))
+                {
+                    if (fallback)
+                        geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    else
+                        geom.setTexCoordArray(7, nullptr);
+                    return nullptr;
+                }
+                copy->setVertexBufferObject(positionDst->getVertexBufferObject());
+                if (fallback)
+                    geom.setVertexAttribArray(FallbackTangentAttribute, copy, osg::Array::BIND_PER_VERTEX);
+                else
+                    geom.setTexCoordArray(7, copy, osg::Array::BIND_PER_VERTEX);
+                return static_cast<osg::Vec4Array*>(copy.get());
+            };
+
+            // An osg::Array can remain attached after its CPU storage is
+            // discarded. Length checks alone did not prevent the crash at
+            // RigGeometry::skinCpu (write through a null backing pointer).
+            if (!destination || destination.get() == source
+                || (destination->size() && !destination->getDataPointer()))
+                return cloneTangentArray();
+
+            // Preserve existing array identity on ordinary empty/short CPU
+            // clones, which can be repaired by assign() without replacement.
+            if (destination->size() != source->size())
+                destination->assign(source->begin(), source->end());
+            if (destination->size() != source->size()
+                || (destination->size() && !destination->getDataPointer()))
+                return cloneTangentArray();
+            return destination;
+        };
+
+        auto tangentDst = syncTangentArray(
+            tangentSrc.get(), dynamic_cast<osg::Vec4Array*>(geom.getTexCoordArray(7)), false);
+        auto fallbackTangentDst = syncTangentArray(fallbackTangentSrc.get(),
+            dynamic_cast<osg::Vec4Array*>(geom.getVertexAttribArray(FallbackTangentAttribute)), true);
 
         for (const auto& [influences, vertices] : mData->mInfluences)
         {
@@ -500,6 +583,15 @@ namespace SceneUtil
                 if (normalDst)
                     (*normalDst)[vertex] = osg::Matrixf::transform3x3((*normalSrc)[vertex], resultMat);
 
+                // A shader/visitor can discard array storage after the
+                // prepass above. Never write through a null backing pointer.
+                if (tangentDst && (!tangentDst->getDataPointer() || !tangentSrc->getDataPointer()
+                                      || vertex >= tangentDst->size() || vertex >= tangentSrc->size()))
+                {
+                    if (geom.getTexCoordArray(7) == tangentDst.get())
+                        geom.setTexCoordArray(7, nullptr);
+                    tangentDst = nullptr;
+                }
                 if (tangentDst)
                 {
                     const osg::Vec4f& srcTangent = (*tangentSrc)[vertex];
@@ -507,9 +599,17 @@ namespace SceneUtil
                         osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
                     (*tangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
                 }
+                if (fallbackTangentDst
+                    && (!fallbackTangentDst->getDataPointer() || !fallbackTangentSrc->getDataPointer()
+                        || vertex >= fallbackTangentDst->size() || vertex >= fallbackTangentSrc->size()))
+                {
+                    if (geom.getVertexAttribArray(FallbackTangentAttribute) == fallbackTangentDst.get())
+                        geom.setVertexAttribArray(FallbackTangentAttribute, nullptr);
+                    fallbackTangentDst = nullptr;
+                }
                 if (fallbackTangentDst)
                 {
-                    const osg::Vec4f& srcTangent = (*mSourceFallbackTangents)[vertex];
+                    const osg::Vec4f& srcTangent = (*fallbackTangentSrc)[vertex];
                     osg::Vec3f transformedTangent = osg::Matrixf::transform3x3(
                         osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
                     (*fallbackTangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
@@ -530,6 +630,7 @@ namespace SceneUtil
 
     void RigGeometry::updateBounds(osg::NodeVisitor* nv)
     {
+        std::lock_guard lock(mPoseMutex);
         if (!mSkeleton)
         {
             if (!initFromParentSkeleton(nv))
@@ -700,6 +801,7 @@ namespace SceneUtil
 
     void RigGeometry::accept(osg::PrimitiveFunctor& func) const
     {
+        std::lock_guard lock(mPoseMutex);
         getCpuGeometry()->accept(func);
     }
 

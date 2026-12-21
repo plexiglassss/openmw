@@ -6,6 +6,7 @@
 #include <osg/Uniform>
 
 #include <memory>
+#include <mutex>
 #include <cstdint>
 #include <string_view>
 
@@ -90,11 +91,15 @@ namespace SceneUtil
     private:
         class GpuDrawCallback;
         class GpuGeometry;
+        void disableGpuSkinning();
         void cull(osg::NodeVisitor* nv);
         void updateBounds(osg::NodeVisitor* nv);
         void skinCpu(osg::Geometry& geometry) const;
         osg::Geometry* getCpuGeometry() const;
 
+        // Picking can lazily fill the same buffer as culling. Serialize pose publication,
+        // CPU buffer creation and consumption per rig, never across the scene traversal.
+        mutable std::mutex mPoseMutex;
         mutable osg::ref_ptr<osg::Geometry> mGeometry[2];
         osg::ref_ptr<osg::Geometry> createCpuGeometry() const;
         osg::ref_ptr<osg::Geometry> mGpuGeometry[2];
@@ -104,8 +109,6 @@ namespace SceneUtil
         unsigned int mCurrentBuffer = 0;
 
         osg::ref_ptr<osg::Geometry> mSourceGeometry;
-        osg::ref_ptr<const osg::Vec4Array> mSourceTangents;
-        osg::ref_ptr<const osg::Vec4Array> mSourceFallbackTangents;
         Skeleton* mSkeleton{ nullptr };
 
         osg::ref_ptr<osg::RefMatrix> mSkinToSkelMatrix;

@@ -44,6 +44,18 @@ namespace
         }
     };
 
+    TEST_F(ShaderManagerTest, optional_shader_template_must_be_a_file_in_the_active_directory)
+    {
+        withShaderFile("void main() {}\n", [&](const std::filesystem::path& path) {
+            const auto name = Files::pathToUnicodeString(path);
+            EXPECT_TRUE(mManager.hasShaderTemplate(name));
+            EXPECT_FALSE(mManager.hasShaderTemplate(name + ".missing"));
+            EXPECT_FALSE(mManager.hasShaderTemplate(Files::pathToUnicodeString(path.parent_path())));
+            mManager.setShaderPath(TestingOpenMW::outputDir() / path.filename());
+            EXPECT_FALSE(mManager.hasShaderTemplate(name));
+        });
+    }
+
     TEST_F(ShaderManagerTest, global_defines_invalidate_existing_compile_readiness)
     {
         ShaderManager::DefineMap defines{ { "value", "1" } };

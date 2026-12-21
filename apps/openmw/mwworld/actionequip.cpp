@@ -21,6 +21,11 @@ namespace MWWorld
         MWWorld::Ptr object = getTarget();
         MWWorld::InventoryStore& invStore = actor.getClass().getInventoryStore(actor);
 
+        // A normally used ring already worn in a dedicated slot must not rotate
+        // the two ordinary ring slots or become equipped a second time.
+        if (invStore.isInExtraRingSlot(object))
+            return;
+
         if (actor != MWMechanics::getPlayer())
         {
             // player logic is handled in InventoryWindow::useItem
