@@ -2879,7 +2879,7 @@ namespace MWWorld
             const Files::MultiDirCollection& col = fileCollections.getCollection(Misc::getFileExtension(file));
             if (col.doesExist(file))
             {
-                const auto path = col.getPath(file);
+                const auto& path = col.getPath(file);
                 const double lookupMs = elapsedMs(lookupStart);
                 const auto loadStart = StartupClock::now();
                 gameContentLoader.load(path, idx, listener);
