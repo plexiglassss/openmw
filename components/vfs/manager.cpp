@@ -1,3 +1,4 @@
+#include <components/diagnostics/startuptiming.hpp>
 #include "manager.hpp"
 
 #include <cassert>
@@ -57,6 +58,13 @@ namespace VFS
     {
         ++mIndexRevision;
         mIndex.clear();
+
+        if (!Diagnostics::StartupTiming::enabled)
+        {
+            for (const auto& archive : mArchives)
+                archive->listResources(mIndex);
+            return;
+        }
 
         for (const auto& archive : mArchives)
         {
