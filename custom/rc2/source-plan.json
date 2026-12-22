@@ -416,5 +416,21 @@
     "components/sceneutil/riggeometry.hpp": "0189e44c714257586d3888ec31ec563221192b68",
     "apps/components_tests/sceneutil/testgpuskinning.cpp": "ad3b2a2ffe96b22edcf13411640be3dcaed1580a",
     "custom/rc2/verify-source.py": "cbdd667bf7d7e05d3865a95a41f07f83b9e41a18"
+  },
+  "startup_timing_base": "81e17f08d886a9cc2cb8e6089c0e281bc7b03cde",
+  "reviewed_startup_timing_blobs": {
+    "components/diagnostics/startuptiming.hpp": "66cc17eab8c2c904b84130c1cebd10d7accff4cc",
+    "components/vfs/registerarchives.cpp": "411cdd6d7e14fa781959301722832c46a8065a9c",
+    "components/vfs/manager.cpp": "e5bacdbd65a1e7cdd4f2f7f2637cb99878907075",
+    "apps/openmw/engine.cpp": "8d428476fafc4f6cc2b99d5261d41d3f52bc21f7",
+    "apps/openmw/options.cpp": "3eba939183aaee48c768050373237ff5de863a37",
+    "components/esmloader/load.cpp": "703ccb3f5f2dfeab7168bfd339140763166e7e22",
+    "apps/openmw/mwworld/worldimp.cpp": "f8a7dffa660077226cffcd8d186d365e3c1b1939",
+    "apps/openmw/main.cpp": "810ee546bea4c18582e6f6e63adfaa2923da5347",
+    ".github/workflows/push.yml": "4b654aa455f94f9ff6f2ab19a7bd526cd6c6dbe9",
+    "custom/rc2/verify-source.py": "5a37022ab387687d7dab7d6b0d70895937d730fa",
+    "custom/cumulative/check-startup.ps1": "794687ef4ad8dfbf1951946bb2f63a79482b26b5",
+    "custom/rc2/verify-startup-package.py": "8ceb8a14fd0bfad78b47cbb7b0a03671534ed221",
+    "custom/rc2/startup-package-baseline.json": "a852930ba9fc3fc4eb11e65de2536882d47c2a2c"
   }
 }
