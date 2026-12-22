@@ -1,3 +1,4 @@
+#include <components/diagnostics/startuptiming.hpp>
 #include <components/diagnostics/timing.hpp>
 #include <components/diagnostics/postload.hpp>
 #include <components/diagnostics/postloadmonitor.hpp>
@@ -1147,11 +1148,12 @@ void OMW::Engine::prepareEngine()
     mVFS = std::make_unique<VFS::Manager>();
 
     if (mStartupScreen) mStartupScreen->setStage(L"Indexing mod files and archives");
-    const auto vfsStart = std::chrono::steady_clock::now();
+    const bool captureStartup = Diagnostics::StartupTiming::enabled;
+    const auto vfsStart = Diagnostics::StartupTiming::now(captureStartup);
     VFS::registerArchives(mVFS.get(), mFileCollections, mArchives, true, &mEncoder.get()->getStatelessEncoder(), nullptr);
-    Log(Debug::Info) << "Startup VFS total: wallMs=" << std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - vfsStart).count();
-    const auto resourcesStart = std::chrono::steady_clock::now();
+    if (captureStartup)
+        Log(Debug::Info) << "Startup VFS total: wallMs=" << Diagnostics::StartupTiming::elapsedMs(vfsStart);
+    const auto resourcesStart = Diagnostics::StartupTiming::now(captureStartup);
 
     if (mStartupScreen) mStartupScreen->setStage(L"Preparing resources and scripting");
     mResourceSystem = std::make_unique<Resource::ResourceSystem>(
@@ -1171,8 +1173,8 @@ void OMW::Engine::prepareEngine()
     mNativeJobPool = std::make_unique<Misc::NativeJobPool>(nativeJobThreads,
         static_cast<std::size_t>(Settings::general().mNativeJobsMinimumItems));
     mEnvironment.setNativeJobPool(*mNativeJobPool);
-    Log(Debug::Info) << "Startup resource and worker setup: wallMs=" << std::chrono::duration<double, std::milli>(
-        std::chrono::steady_clock::now() - resourcesStart).count();
+    if (captureStartup)
+        Log(Debug::Info) << "Startup resource and worker setup: wallMs=" << Diagnostics::StartupTiming::elapsedMs(resourcesStart);
     Log(Debug::Info) << "Native gameplay jobs: " << mNativeJobPool->workerCount()
                      << " workers, minimum " << mNativeJobPool->minimumItemsPerTask() << " items per task";
     mUnrefQueue = std::make_unique<SceneUtil::UnrefQueue>();
