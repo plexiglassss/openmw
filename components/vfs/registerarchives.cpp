@@ -1,5 +1,6 @@
 #include "registerarchives.hpp"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <map>
@@ -151,7 +152,7 @@ namespace VFS
             Log(Debug::Info) << "Startup loose scan: wallMs=" << scanWallMs << " sumWorkerMs=" << sumMs
                              << " maxDirectoryMs=" << maxMs << " slowCount=" << slowCount
                              << " directories=" << uniqueDirs.size()
-                             << " workers=" << (listener ? 1u : std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
+                             << " workerCap=" << (listener ? 1u : std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
         }
 
         Diagnostics::Scope indexTiming("startup", "vfs", "buildIndex");
