@@ -1,0 +1,18 @@
+name: Startup latency diagnostic build
+on:
+  workflow_dispatch:
+  push:
+    branches: [diagnostic-startup-81e17f08]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  Engine:
+    uses: ./.github/workflows/windows.yml
+    with:
+      image: "2022"
+      msvc: "2022"
+      build-type: Release
+      package: false
+      release: false
+      diagnostic-fast: true
