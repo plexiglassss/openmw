@@ -1,3 +1,4 @@
+#include <components/diagnostics/startuptiming.hpp>
 #include <components/diagnostics/loading.hpp>
 #include "worldimp.hpp"
 
@@ -236,13 +237,16 @@ namespace MWWorld
         mContentFiles = contentFiles;
         mESMVersions.resize(mContentFiles.size(), -1);
 
-        using StartupClock = std::chrono::steady_clock;
-        auto stageStart = StartupClock::now();
+        namespace ST = Diagnostics::StartupTiming;
+        const bool capture = ST::enabled;
+        auto stageStart = ST::now(capture);
         const auto reportStage = [&](const char* name) {
-            const auto now = StartupClock::now();
+            if (!capture)
+                return;
+            const auto now = ST::Clock::now();
             Log(Debug::Info) << "Startup " << name << ": wallMs="
                              << std::chrono::duration<double, std::milli>(now - stageStart).count();
-            stageStart = StartupClock::now();
+            stageStart = ST::Clock::now();
         };
         loadContentFiles(fileCollections, contentFiles, encoder, listener);
         reportStage("content files total");
@@ -2868,25 +2872,26 @@ namespace MWWorld
         OMWScriptsLoader omwScriptsLoader(mStore);
         gameContentLoader.addLoader(".omwscripts", omwScriptsLoader);
 
-        using StartupClock = std::chrono::steady_clock;
-        const auto elapsedMs = [](StartupClock::time_point start) {
-            return std::chrono::duration<double, std::milli>(StartupClock::now() - start).count();
-        };
+        namespace ST = Diagnostics::StartupTiming;
+        const bool capture = ST::enabled;
         int idx = 0;
         for (const std::string& file : content)
         {
-            const auto lookupStart = StartupClock::now();
+            const auto lookupStart = ST::now(capture);
             const Files::MultiDirCollection& col = fileCollections.getCollection(Misc::getFileExtension(file));
             if (col.doesExist(file))
             {
                 const auto& path = col.getPath(file);
-                const double lookupMs = elapsedMs(lookupStart);
-                const auto loadStart = StartupClock::now();
+                const double lookupMs = capture ? ST::elapsedMs(lookupStart) : 0.0;
+                const auto loadStart = ST::now(capture);
                 gameContentLoader.load(path, idx, listener);
-                const double loadMs = elapsedMs(loadStart);
-                if (lookupMs + loadMs >= 100.0)
-                    Log(Debug::Info) << "Startup slow content: lookupMs=" << lookupMs << " loadMs=" << loadMs
-                                     << " path=" << path;
+                if (capture)
+                {
+                    const double loadMs = ST::elapsedMs(loadStart);
+                    if (lookupMs + loadMs >= 100.0)
+                        Log(Debug::Info) << "Startup slow content: lookupMs=" << lookupMs << " loadMs=" << loadMs
+                                         << " path=" << path;
+                }
             }
             else
             {
