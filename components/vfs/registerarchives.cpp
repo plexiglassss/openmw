@@ -1,5 +1,6 @@
 #include "registerarchives.hpp"
 
+#include <chrono>
 #include <filesystem>
 #include <map>
 #include <string_view>
@@ -68,13 +69,27 @@ namespace VFS
         Diagnostics::Scope timing("startup", "vfs", "registerArchives");
         const Files::PathContainer& dataDirs = collections.getPaths();
 
+        using StartupClock = std::chrono::steady_clock;
+        const auto elapsedMs = [](StartupClock::time_point start) {
+            return std::chrono::duration<double, std::milli>(StartupClock::now() - start).count();
+        };
+        const auto archiveStart = StartupClock::now();
+        double archiveOpenMs = 0;
         visitArchivePaths(dataDirs, archives, [&](const std::filesystem::path& archivePath) {
             // Last BSA has the highest priority
             Log(Debug::Info) << "Adding BSA archive " << archivePath;
+            const auto openStart = StartupClock::now();
             vfs->addArchive(makeBsaArchive(archivePath, encoder));
+            const double openMs = elapsedMs(openStart);
+            archiveOpenMs += openMs;
+            if (openMs >= 100.0)
+                Log(Debug::Info) << "Startup slow BSA: ms=" << openMs << " path=" << archivePath;
             if (listener != nullptr)
                 listener->increaseProgress();
         });
+
+        Log(Debug::Info) << "Startup BSA registration: wallMs=" << elapsedMs(archiveStart)
+                         << " openMs=" << archiveOpenMs << " count=" << archives.size();
 
         if (useLooseFiles)
         {
@@ -91,11 +106,17 @@ namespace VFS
                 else
                     Log(Debug::Info) << "Ignoring duplicate data directory " << dataDir;
             }
+            std::vector<double> scanMs(uniqueDirs.size());
+            const auto scanStart = StartupClock::now();
             if (listener)
             {
                 // Preserve RC2's per-file progress on the UI thread.
-                for (const auto& dataDir : uniqueDirs)
-                    vfs->addArchive(std::make_unique<FileSystemArchive>(dataDir, listener));
+                for (std::size_t i = 0; i < uniqueDirs.size(); ++i)
+                {
+                    const auto start = StartupClock::now();
+                    vfs->addArchive(std::make_unique<FileSystemArchive>(uniqueDirs[i], listener));
+                    scanMs[i] = elapsedMs(start);
+                }
             }
             else
             {
@@ -103,14 +124,40 @@ namespace VFS
                 std::vector<std::unique_ptr<FileSystemArchive>> scanned(uniqueDirs.size());
                 const auto workers = std::min(4u, std::max(1u, std::thread::hardware_concurrency()));
                 Misc::parallelFor(uniqueDirs.size(), workers,
-                    [&](std::size_t i) { scanned[i] = std::make_unique<FileSystemArchive>(uniqueDirs[i]); });
+                    [&](std::size_t i) {
+                        const auto start = StartupClock::now();
+                        scanned[i] = std::make_unique<FileSystemArchive>(uniqueDirs[i]);
+                        scanMs[i] = elapsedMs(start);
+                    });
                 for (auto& archive : scanned)
                     vfs->addArchive(std::move(archive));
             }
+            const double scanWallMs = elapsedMs(scanStart);
+            double sumMs = 0;
+            double maxMs = 0;
+            std::size_t slowCount = 0;
+            // No log writes from scanner threads. Report only slow directories after joining.
+            for (std::size_t i = 0; i < scanMs.size(); ++i)
+            {
+                const double ms = scanMs[i];
+                sumMs += ms;
+                maxMs = std::max(maxMs, ms);
+                if (ms >= 100.0)
+                {
+                    ++slowCount;
+                    Log(Debug::Info) << "Startup slow directory: ms=" << ms << " path=" << uniqueDirs[i];
+                }
+            }
+            Log(Debug::Info) << "Startup loose scan: wallMs=" << scanWallMs << " sumWorkerMs=" << sumMs
+                             << " maxDirectoryMs=" << maxMs << " slowCount=" << slowCount
+                             << " directories=" << uniqueDirs.size()
+                             << " workers=" << (listener ? 1u : std::min(4u, std::max(1u, std::thread::hardware_concurrency())));
         }
 
         Diagnostics::Scope indexTiming("startup", "vfs", "buildIndex");
+        const auto indexStart = StartupClock::now();
         vfs->buildIndex();
+        Log(Debug::Info) << "Startup VFS merge: wallMs=" << elapsedMs(indexStart);
     }
 
 }
