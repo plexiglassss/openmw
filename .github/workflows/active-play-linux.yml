@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          ref: 5267d16a7c9171500165ae4de7bbd122174092e4
+          ref: 342591ce6b33c01633e5514eb2edf580e504847b
       - name: Install native OpenMW build dependencies
         run: |
           sudo apt-get update -qq
@@ -58,7 +58,7 @@ jobs:
       - name: Archive native Linux custom engine
         uses: actions/upload-artifact@v4
         with:
-          name: active-play-linux-baseline-5267d16a
+          name: active-play-linux-candidate-342591ce
           path: rig-engine-package/
           if-no-files-found: error
           retention-days: 7
