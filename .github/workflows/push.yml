@@ -1,7 +1,7 @@
 name: OpenMW RC2 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -974,7 +974,7 @@ jobs:
           if ('${{ steps.existing_engine.outputs.reused }}' -eq 'true') { $options += '--preserve-existing' }
           python custom/combined-performance/complete-windows-distribution.py build install @options
           if ($LASTEXITCODE) { throw 'Windows tools, public files or dependencies failed verification' }
-          ./custom/cumulative/check-startup.ps1 -PackageRoot install -EvidenceRoot distribution-startup
+          ./custom/cumulative/check-startup.ps1 -PackageRoot install -EvidenceRoot distribution-startup -CheckStartupTiming
           $startupEvidence = 'install/verification/distribution-startup'
           if (Test-Path -LiteralPath $startupEvidence) { Remove-Item -LiteralPath $startupEvidence -Recurse -Force }
           Copy-Item -LiteralPath distribution-startup -Destination $startupEvidence -Recurse
@@ -986,6 +986,8 @@ jobs:
             python custom/combined-performance/complete-windows-distribution.py build install --record-final-preservation
             if ($LASTEXITCODE) { throw 'Final preserved file verification failed' }
           }
+          python custom/rc2/verify-startup-package.py install
+          if ($LASTEXITCODE) { throw 'Existing cumulative package files or stable resources/tools are missing or changed' }
           python custom/dialogue-colours/package-manifest.py install
           if ($LASTEXITCODE) { throw 'Final Windows distribution inventory validation failed' }
       - uses: actions/upload-artifact@v6
