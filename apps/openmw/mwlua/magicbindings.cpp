@@ -3,6 +3,8 @@
 #include <cmath>
 #include <format>
 #include <limits>
+#include <memory>
+#include <string_view>
 #include <tuple>
 #include <variant>
 
@@ -137,42 +139,28 @@ namespace MWLua
 
         bool mGlobal;
         ActiveSpellReadStats* mStats;
-        ESM::RefId mSourceId;
-        ESM::RefId mActiveId;
-        ESM::RefNum mCaster;
-        ESM::RefNum mItem;
-        ESM::ActiveSpells::Flags mFlags;
-        std::variant<Details, Shared> mDetails;
+        Shared mDetails;
 
-        const Details& details() const
-        {
-            if (const auto* shared = std::get_if<Shared>(&mDetails))
-                return **shared;
-            return std::get<Details>(mDetails);
-        }
+        const Details& details() const { return *mDetails; }
 
-        bool hasFlag(ESM::ActiveSpells::Flags flag) const { return (mFlags & flag) == flag; }
+        bool hasFlag(ESM::ActiveSpells::Flags flag) const { return (details().mIdentity.mFlags & flag) == flag; }
 
         ActiveSpell(bool global, const MWMechanics::ActiveSpells& store,
             const MWMechanics::ActiveSpells::ActiveSpellParams& params, bool share,
             ActiveSpellReadStats* stats)
             : mGlobal(global)
             , mStats(stats)
-            , mSourceId(params.getSourceSpellId())
-            , mActiveId(params.getActiveSpellId())
-            , mCaster(params.getCaster())
-            , mItem(params.getItem())
-            , mFlags(params.getFlags())
         {
             bool reused = false;
             if (share)
             {
                 auto read = store.shareReadDetails(params);
                 reused = read.mReused;
-                mDetails.emplace<Shared>(std::move(read.mSnapshot));
+                mDetails = std::move(read.mSnapshot);
             }
             else
-                mDetails.emplace<Details>(params.getDisplayName(), params.getEffects());
+                mDetails = std::make_shared<const Details>(
+                    params.getDisplayName(), params.getEffects(), params.getReadIdentity());
             if (stats)
             {
                 if (reused)
@@ -233,7 +221,7 @@ namespace MWLua
             }
         }
 
-        std::pair<sol::optional<std::string>, sol::optional<ActiveSpell>> operator()()
+        std::pair<sol::optional<std::string_view>, sol::optional<ActiveSpell>> operator()()
         {
             auto* spells = store();
             if (!spells || mNextId.empty())
@@ -259,14 +247,15 @@ namespace MWLua
                     return { sol::nullopt, sol::nullopt };
                 }
             }
-            auto id = mNext->getSourceSpellId().serializeText();
             ActiveSpell value(mGlobal, *spells, *mNext, mShare, mStats);
+            // The second result owns the bytes until sol copies the key into Lua.
+            const std::string_view id = value.details().mSourceText;
             mLastId = mNext->getActiveSpellId();
             ++mNext;
             rememberNext(*spells);
             if (mStats)
                 ++mStats->mYielded;
-            return { std::move(id), std::move(value) };
+            return { id, std::move(value) };
         }
     };
 
@@ -546,16 +535,15 @@ namespace MWLua
 
         auto activeSpellT = state.new_usertype<ActiveSpell>("ActiveSpellParams");
         activeSpellT[sol::meta_function::to_string] = [](const ActiveSpell& activeSpell) {
-            return "ActiveSpellParams[" + activeSpell.mSourceId.serializeText() + "]";
+            return "ActiveSpellParams[" + activeSpell.details().mSourceText + "]";
         };
         activeSpellT["name"] = sol::readonly_property(
             [](const ActiveSpell& activeSpell) -> std::string_view { return activeSpell.details().mDisplayName; });
-        activeSpellT["id"] = sol::readonly_property([](const ActiveSpell& activeSpell) -> std::string {
-            return activeSpell.mSourceId.serializeText();
-        });
+        activeSpellT["id"] = sol::readonly_property(
+            [](const ActiveSpell& activeSpell) -> std::string_view { return activeSpell.details().mSourceText; });
         activeSpellT["item"]
             = sol::readonly_property([lua = state.lua_state()](const ActiveSpell& activeSpell) -> sol::object {
-                  auto item = activeSpell.mItem;
+                  auto item = activeSpell.details().mIdentity.mItem;
                   if (!item.isSet())
                       return sol::nil;
                   auto itemPtr = MWBase::Environment::get().getWorldModel()->getPtr(item);
@@ -568,7 +556,7 @@ namespace MWLua
               });
         activeSpellT["caster"]
             = sol::readonly_property([lua = state.lua_state()](const ActiveSpell& activeSpell) -> sol::object {
-                  auto caster = MWBase::Environment::get().getWorldModel()->getPtr(activeSpell.mCaster);
+                  auto caster = MWBase::Environment::get().getWorldModel()->getPtr(activeSpell.details().mIdentity.mCaster);
                   if (caster.isEmpty())
                       return sol::nil;
                   else
@@ -581,7 +569,8 @@ namespace MWLua
               });
         activeSpellT["effects"]
             = sol::readonly_property([lua = state.lua_state()](const ActiveSpell& activeSpell) -> sol::table {
-                  sol::table res(lua, sol::create);
+                  // Keep a fresh mutable result for each caller, but reserve the dense array once.
+                  sol::table res(lua, sol::new_table(activeSpell.details().mAppliedCount, 0));
                   size_t tableIndex = 0;
                   for (const ESM::ActiveEffect& e : activeSpell.details().mEffects)
                   {
@@ -609,7 +598,7 @@ namespace MWLua
             return activeSpell.hasFlag(ESM::ActiveSpells::Flag_Stackable);
         });
         activeSpellT["activeSpellId"] = sol::readonly_property([](const ActiveSpell& activeSpell) -> std::string {
-            return activeSpell.mActiveId.serializeText();
+            return activeSpell.details().mIdentity.mActiveId.serializeText();
         });
 
         auto activeEffectT = state.new_usertype<ActiveEffect>("ActiveEffect");

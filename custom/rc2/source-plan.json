@@ -432,5 +432,16 @@
     "custom/cumulative/check-startup.ps1": "794687ef4ad8dfbf1951946bb2f63a79482b26b5",
     "custom/rc2/verify-startup-package.py": "8ceb8a14fd0bfad78b47cbb7b0a03671534ed221",
     "custom/rc2/startup-package-baseline.json": "a852930ba9fc3fc4eb11e65de2536882d47c2a2c"
+  },
+  "active_play_base": "5267d16a7c9171500165ae4de7bbd122174092e4",
+  "reviewed_active_play_blobs": {
+    ".github/workflows/push.yml": "6db6d94c9e94f3731ba00ed6c5fe28c8090dea4e",
+    "apps/components_tests/lua/testlua.cpp": "2b2c380625c3165d06a1a309755aae640a0ee8c3",
+    "apps/openmw/mwlua/magicbindings.cpp": "6841f2c9cbf748fac44a26d1cd1d86213e0839c3",
+    "apps/openmw/mwmechanics/activespellreadcache.hpp": "3ab55a97e7b99e54c90900d1cc27c924dc2f1b74",
+    "apps/openmw/mwmechanics/activespells.hpp": "e6b31318a499a8bd7cae8478022f8d624b4ebc2d",
+    "components/lua/luastate.cpp": "394a0534bf62e9a754d0eeed2d03e756690d87f2",
+    "components/lua/scriptscontainer.cpp": "19a1745b6cd9e1602e0a91055c7527e49005956b",
+    "custom/rc2/verify-source.py": "4806f0315758eae12e4e25271c339b23dcf9e36f"
   }
 }

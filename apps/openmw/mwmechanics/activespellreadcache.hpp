@@ -12,11 +12,27 @@
 
 namespace MWMechanics
 {
-    // The fields that require allocation when a caller retains a value from an active-spell read.
+    // Capture the identity at yield time too. Lua retains one small handle to a complete,
+    // immutable value even if the actor is unloaded or the spell is subsequently replaced.
+    struct ActiveSpellReadIdentity
+    {
+        ESM::RefId mSourceId;
+        ESM::RefId mActiveId;
+        ESM::RefNum mCaster;
+        ESM::RefNum mItem;
+        ESM::ActiveSpells::Flags mFlags{};
+
+        bool operator==(const ActiveSpellReadIdentity&) const = default;
+    };
+
     struct ActiveSpellReadDetails
     {
         std::string mDisplayName;
         std::vector<ESM::ActiveEffect> mEffects;
+        ActiveSpellReadIdentity mIdentity{};
+        std::string mSourceText = mIdentity.mSourceId.serializeText();
+        int mAppliedCount = static_cast<int>(std::count_if(mEffects.begin(), mEffects.end(),
+            [](const auto& effect) { return (effect.mFlags & ESM::ActiveEffect::Flag_Applied) != 0; }));
     };
 
     class ActiveSpellReadCache
@@ -40,18 +56,21 @@ namespace MWMechanics
         ActiveSpellReadCache(ActiveSpellReadCache&&) noexcept = default;
         ActiveSpellReadCache& operator=(ActiveSpellReadCache&&) noexcept = default;
 
-        Result read(const std::string& name, const std::vector<ESM::ActiveEffect>& effects, std::uint64_t epoch) const
+        Result read(const std::string& name, const std::vector<ESM::ActiveEffect>& effects, std::uint64_t epoch,
+            const ActiveSpellReadIdentity& identity = {}) const
         {
-            if (mLast && epoch != 0 && mEpoch == epoch)
-                return { mLast, true };
-            if (mLast && mLast->mDisplayName == name && mLast->mEffects.size() == effects.size()
-                && std::equal(effects.begin(), effects.end(), mLast->mEffects.begin(), sameEffect))
+            // The read epoch covers effect data. Check the complete identity separately,
+            // including changes to flags or assigned IDs within one epoch.
+            if (mLast && mLast->mIdentity == identity
+                && ((epoch != 0 && mEpoch == epoch)
+                    || (mLast->mDisplayName == name && mLast->mEffects.size() == effects.size()
+                        && std::equal(effects.begin(), effects.end(), mLast->mEffects.begin(), sameEffect))))
             {
                 mEpoch = epoch;
                 return { mLast, true };
             }
             // Construct before replacing the old version. Lua may keep that version past removal of this spell.
-            mLast = std::make_shared<const ActiveSpellReadDetails>(name, effects);
+            mLast = std::make_shared<const ActiveSpellReadDetails>(name, effects, identity);
             mEpoch = epoch;
             return { mLast, false };
         }

@@ -102,12 +102,14 @@ namespace LuaUtil
         LuaView& view, int scriptId, std::optional<sol::function>& onInit, std::optional<sol::function>& onLoad)
     {
         assert(scriptId >= 0 && scriptId < static_cast<int>(mLua.getConfiguration().size()));
-        if (hasScript(scriptId))
-            return false; // already present
-
+        // An unloaded save can already own the attachment. Loading can also
+        // install it recursively. Keep that order and probe the live map once.
+        if (std::holds_alternative<UnloadedData>(mData) && hasScript(scriptId))
+            return false;
         LoadedData& data = ensureLoaded();
-        if (data.mScripts.count(scriptId) != 0)
-            return false; // bail if the script we're adding was auto started
+        const auto [scriptIt, inserted] = data.mScripts.try_emplace(scriptId);
+        if (!inserted)
+            return false;
 
         const VFS::Path::Normalized& path = scriptPath(scriptId);
         std::string debugName = mNamePrefix;
@@ -115,8 +117,8 @@ namespace LuaUtil
         debugName.append(path);
         debugName.push_back(']');
 
-        Script& script = data.mScripts[scriptId];
-        script.mHiddenData = view.newTable();
+        Script& script = scriptIt->second;
+        script.mHiddenData = sol::table::create(view.sol().lua_state(), 0, 2);
         script.mHiddenData[sScriptIdKey] = ScriptId{ this, scriptId };
         script.mHiddenData[sScriptDebugNameKey] = debugName;
         script.mPath = path;
@@ -173,10 +175,13 @@ namespace LuaUtil
                             Log(Debug::Error) << "Not supported handler '" << handlerName << "' in " << debugName;
                         else
                         {
-                            // onUpdate is called once per script per frame. Root its protected call
-                            // on the main Lua state once, using the engine's traceback handler.
-                            lua_State* prepareOn = it->second == &mUpdateHandlers && Misc::useTownFrameUpdates()
-                                ? mLua.unsafeState() : nullptr;
+                            // A single new cell fans out to many activation callbacks.
+                            // Reuse the same protected-call setup as onUpdate. Dispatch
+                            // order, argument lifetime and the first update stay unchanged.
+                            const bool hot = it->second == &mUpdateHandlers || handlerName == "onObjectActive"
+                                || handlerName == "onActorActive" || handlerName == "onItemActive"
+                                || handlerName == "onActive" || handlerName == "onInactive";
+                            lua_State* prepareOn = hot && Misc::useTownFrameUpdates() ? mLua.unsafeState() : nullptr;
                             insertHandler(it->second->mList, scriptId, std::move(fn), prepareOn);
                         }
                     }

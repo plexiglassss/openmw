@@ -29,6 +29,13 @@ return {
 return {
     -- should work
     sin = function(x) return math.sin(x) end,
+    checkEnv = function()
+        assert(_G._G == _G and getmetatable(_G) == false)
+        assert(not pcall(setmetatable, _G, {}))
+        assert(rawget(_G, 'privateTest') == nil)
+        privateTest = 9
+        return rawget(_G, 'privateTest') == 9
+    end,
     requireMathSin = function(x) return require('math').sin(x) end,
     useCounter = function()
         local counter = require('aaa.counter')
@@ -147,6 +154,20 @@ return {
         EXPECT_EQ(LuaUtil::call(script2["get"]).get<int>(), 43);
 
         EXPECT_EQ(LuaUtil::call(script1["get"]).get<int>(), 45);
+    }
+
+    TEST_F(LuaStateTest, PreparedArrivalKeepsGlobalsAndModulesPrivate)
+    {
+        LuaUtil::LuaState::PreparedPackages packages;
+        const VFS::Path::Normalized path(testsPath);
+        sol::table first = mLua.runInNewSandbox(path, "first", {}, sol::nil, &packages);
+        sol::table second = mLua.runInNewSandbox(path, "second", {}, sol::nil, &packages);
+        EXPECT_EQ(LuaUtil::call(first["useCounter"]).get<int>(), 43);
+        EXPECT_EQ(LuaUtil::call(first["useCounter"]).get<int>(), 44);
+        EXPECT_EQ(LuaUtil::call(second["useCounter"]).get<int>(), 43);
+        EXPECT_EQ(LuaUtil::call(first["useCounter"]).get<int>(), 45);
+        EXPECT_EQ(LuaUtil::call(first["checkEnv"]).get<bool>(), true);
+        EXPECT_EQ(LuaUtil::call(second["checkEnv"]).get<bool>(), true);
     }
 
     TEST_F(LuaStateTest, ToString)

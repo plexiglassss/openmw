@@ -82,6 +82,11 @@ namespace MWMechanics
             const std::string& getDisplayName() const { return mDisplayName; }
 
             ESM::RefNum getItem() const { return mItem; }
+            ActiveSpellReadIdentity getReadIdentity() const
+            {
+                return { mSourceSpellId, mActiveSpellId, mCaster, mItem, mFlags };
+            }
+
             ESM::RefId getEnchantment() const;
 
             const ESM::Spell* getSpell() const;
@@ -109,7 +114,7 @@ namespace MWMechanics
         ActiveSpellReadCache::Result shareReadDetails(const ActiveSpellParams& spell) const
         {
             return spell.mReadCache.read(spell.mDisplayName, spell.mEffects,
-                spell.mMayHaveDeferredEffectArgs ? 0 : getReadEpoch());
+                spell.mMayHaveDeferredEffectArgs ? 0 : getReadEpoch(), spell.getReadIdentity());
         }
 
         std::uint64_t getReadEpoch() const;

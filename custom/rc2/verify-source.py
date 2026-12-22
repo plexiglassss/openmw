@@ -39,7 +39,32 @@ def run(phase):
     for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
-    startup_candidate = final
+    active_candidate = final
+    active_base = plan["active_play_base"]
+    check(active_base == "5267d16a7c9171500165ae4de7bbd122174092e4", "Unexpected cumulative startup baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", active_base, "HEAD"], cwd=ROOT, check=True)
+    startup_candidate = tree(active_base)
+    active = plan["reviewed_active_play_blobs"]
+    check(set(active) == {
+        ".github/workflows/push.yml",
+        "apps/components_tests/lua/testlua.cpp",
+        "apps/openmw/mwlua/magicbindings.cpp",
+        "apps/openmw/mwmechanics/activespellreadcache.hpp",
+        "apps/openmw/mwmechanics/activespells.hpp",
+        "components/lua/luastate.cpp",
+        "components/lua/scriptscontainer.cpp",
+        "custom/rc2/verify-source.py",
+    },
+          "Unexpected active play review scope")
+    changed = {p for p in set(active_candidate) | set(startup_candidate)
+               if active_candidate.get(p) != startup_candidate.get(p)}
+    check(changed == set(active) | {"custom/rc2/source-plan.json"}, "Unexpected active play changes")
+    for path, expected in active.items():
+        check(active_candidate.get(path) == (startup_candidate[path][0], expected), "Active play file mismatch: " + path)
+    prior = json.loads(git("show", active_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "active_play_base": active_base, "reviewed_active_play_blobs": active},
+          "Historical startup source plan changed")
+    plan = prior
     startup_base = plan["startup_timing_base"]
     check(startup_base == "81e17f08d886a9cc2cb8e6089c0e281bc7b03cde", "Unexpected startup timing baseline")
     subprocess.run(["git", "merge-base", "--is-ancestor", startup_base, "HEAD"], cwd=ROOT, check=True)
@@ -179,7 +204,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = startup_candidate
+    final = active_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

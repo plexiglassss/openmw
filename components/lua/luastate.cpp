@@ -260,6 +260,19 @@ namespace LuaUtil
                     end
                 end
 
+                -- Only immutable fallback bindings are shared. Each script gets
+                -- fresh globals, private require results and its own print prefix.
+                local sandboxMeta
+                function makeScriptEnvironment(base, name, loaded, packages)
+                    if not sandboxMeta then
+                        sandboxMeta = { __index = base, __metatable = false }
+                    end
+                    local env = { print = printGen(name), _G = false, require = false }
+                    env._G = env
+                    env.require = requireGen(env, loaded, loadFromVFS, packages)
+                    return setmetatable(env, sandboxMeta)
+                end
+
                 function createStrictIndexFn(tbl)
                     return function(_, key)
                         local res = tbl[key]
@@ -398,11 +411,6 @@ namespace LuaUtil
         // TODO
         sol::protected_function script = loadScriptAndCache(path);
 
-        sol::environment env(mSol, sol::create, mSandboxEnv);
-        env["print"] = mSol["printGen"](envName + ":");
-        env["_G"] = env;
-        env[sol::metatable_key]["__metatable"] = false;
-
         ScriptId scriptId;
         if (hiddenData.is<sol::table>())
             scriptId = hiddenData.as<sol::table>()
@@ -415,10 +423,10 @@ namespace LuaUtil
             else
                 return package;
         };
-        sol::table loaded(mSol, sol::create);
         if (prepared && Misc::useSharedSandboxPackages())
         {
             preparePackages(*prepared, packages);
+            sol::table loaded = sol::table::create(mSol.lua_state(), 0, static_cast<int>(prepared->mLoaders.size()));
             for (const auto& loader : prepared->mLoaders)
             {
                 // Preserve eager factory execution and its order even when a local
@@ -427,17 +435,23 @@ namespace LuaUtil
                 if (loader.mPublish)
                     loaded[loader.mName] = value;
             }
-            env["require"] = mSol["requireGen"](env, loaded, mSol["loadFromVFS"], prepared->mValues);
-        }
-        else
-        {
-            for (const auto& [key, value] : mCommonPackages)
-                loaded[key] = maybeRunLoader(value);
-            for (const auto& [key, value] : packages)
-                loaded[key] = maybeRunLoader(value);
-            env["require"] = mSol["requireGen"](env, loaded, mSol["loadFromVFS"]);
+            sol::environment env = call(mSol["makeScriptEnvironment"], mSandboxEnv, envName + ":", loaded,
+                prepared->mValues).get<sol::environment>();
+            sol::set_environment(env, script);
+            return call(scriptId, script);
         }
 
+        sol::environment env(mSol, sol::create, mSandboxEnv);
+        env["print"] = mSol["printGen"](envName + ":");
+        env["_G"] = env;
+        env[sol::metatable_key]["__metatable"] = false;
+
+        sol::table loaded(mSol, sol::create);
+        for (const auto& [key, value] : mCommonPackages)
+            loaded[key] = maybeRunLoader(value);
+        for (const auto& [key, value] : packages)
+            loaded[key] = maybeRunLoader(value);
+        env["require"] = mSol["requireGen"](env, loaded, mSol["loadFromVFS"]);
         sol::set_environment(env, script);
         return call(scriptId, script);
     }
