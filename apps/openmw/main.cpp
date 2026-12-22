@@ -1,4 +1,5 @@
 #include <components/debug/debugging.hpp>
+#include <components/diagnostics/startuptiming.hpp>
 #include <components/fallback/fallback.hpp>
 #include <components/fallback/validate.hpp>
 #include <components/files/configurationmanager.hpp>
@@ -64,12 +65,16 @@ bool parseOptions(int argc, char** argv, OMW::Engine& engine, Files::Configurati
         return false;
     }
 
+    // Read before merging configuration files: diagnostics must be command-line opt-in.
+    Diagnostics::StartupTiming::enabled = variables["startup-timing"].as<bool>();
     cfgMgr.processPaths(variables, std::filesystem::current_path());
 
     cfgMgr.readConfiguration(variables, desc);
 
     Debug::setupLogging(cfgMgr.getLogPath(), "OpenMW");
     Log(Debug::Info) << Version::getOpenmwVersionDescription();
+    if (Diagnostics::StartupTiming::enabled)
+        Log(Debug::Info) << "Startup timing enabled (--startup-timing)";
 
     Settings::Manager::load(cfgMgr);
 
