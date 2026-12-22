@@ -39,6 +39,28 @@ def run(phase):
     for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
+    startup_candidate = final
+    startup_base = plan["startup_timing_base"]
+    check(startup_base == "81e17f08d886a9cc2cb8e6089c0e281bc7b03cde", "Unexpected startup timing baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", startup_base, "HEAD"], cwd=ROOT, check=True)
+    final = tree(startup_base)
+    startup = plan["reviewed_startup_timing_blobs"]
+    check(set(startup) == {
+        "apps/openmw/engine.cpp", "apps/openmw/main.cpp", "apps/openmw/options.cpp",
+        "apps/openmw/mwworld/worldimp.cpp", "components/diagnostics/startuptiming.hpp",
+        "components/esmloader/load.cpp", "components/vfs/manager.cpp", "components/vfs/registerarchives.cpp",
+        ".github/workflows/push.yml", "custom/rc2/verify-source.py",
+        "custom/cumulative/check-startup.ps1", "custom/rc2/verify-startup-package.py",
+        "custom/rc2/startup-package-baseline.json",
+    }, "Unexpected startup timing review scope")
+    changed = {p for p in set(startup_candidate) | set(final) if startup_candidate.get(p) != final.get(p)}
+    check(changed == set(startup) | {"custom/rc2/source-plan.json"}, "Unexpected startup timing changes")
+    for path, expected in startup.items():
+        check(startup_candidate.get(path, (None, None))[1] == expected, "Startup timing file mismatch: " + path)
+    prior = json.loads(git("show", startup_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "startup_timing_base": startup_base, "reviewed_startup_timing_blobs": startup},
+          "Historical rig lifetime source plan changed")
+    plan = prior
     allowed = set(plan["permitted_migration_paths"])
     # Check every historical gate against the exact compiled Ground Insight tree.
     # Then require the candidate to contain precisely the pinned wind delta.
@@ -157,7 +179,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = rig_candidate
+    final = startup_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
