@@ -4,6 +4,7 @@
 #include <components/diagnostics/mwscript.hpp>
 
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <vector>
 
@@ -235,8 +236,18 @@ namespace MWWorld
         mContentFiles = contentFiles;
         mESMVersions.resize(mContentFiles.size(), -1);
 
+        using StartupClock = std::chrono::steady_clock;
+        auto stageStart = StartupClock::now();
+        const auto reportStage = [&](const char* name) {
+            const auto now = StartupClock::now();
+            Log(Debug::Info) << "Startup " << name << ": wallMs="
+                             << std::chrono::duration<double, std::milli>(now - stageStart).count();
+            stageStart = StartupClock::now();
+        };
         loadContentFiles(fileCollections, contentFiles, encoder, listener);
+        reportStage("content files total");
         loadGroundcoverFiles(fileCollections, groundcoverFiles, encoder, listener);
+        reportStage("groundcover total");
 
         // The load scripts can still write GMSTs, so a translated label can't be shown yet.
         if (listener != nullptr)
@@ -247,12 +258,15 @@ namespace MWWorld
         MWBase::Environment::get().getLuaManager()->contentFilesLoaded();
 
         fillGlobalVariables();
+        reportStage("content-loaded Lua and globals");
 
         if (listener != nullptr)
             listener->setLabel("#{OMWEngine:InitializingData}");
 
         mStore.setUp();
+        reportStage("record store setup");
         mStore.validateRecords(mReaders, listener);
+        reportStage("record validation");
         mStore.movePlayerRecord();
 
         mSwimHeightScale = mStore.get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
@@ -2854,13 +2868,25 @@ namespace MWWorld
         OMWScriptsLoader omwScriptsLoader(mStore);
         gameContentLoader.addLoader(".omwscripts", omwScriptsLoader);
 
+        using StartupClock = std::chrono::steady_clock;
+        const auto elapsedMs = [](StartupClock::time_point start) {
+            return std::chrono::duration<double, std::milli>(StartupClock::now() - start).count();
+        };
         int idx = 0;
         for (const std::string& file : content)
         {
+            const auto lookupStart = StartupClock::now();
             const Files::MultiDirCollection& col = fileCollections.getCollection(Misc::getFileExtension(file));
             if (col.doesExist(file))
             {
-                gameContentLoader.load(col.getPath(file), idx, listener);
+                const auto path = col.getPath(file);
+                const double lookupMs = elapsedMs(lookupStart);
+                const auto loadStart = StartupClock::now();
+                gameContentLoader.load(path, idx, listener);
+                const double loadMs = elapsedMs(loadStart);
+                if (lookupMs + loadMs >= 100.0)
+                    Log(Debug::Info) << "Startup slow content: lookupMs=" << lookupMs << " loadMs=" << loadMs
+                                     << " path=" << path;
             }
             else
             {
