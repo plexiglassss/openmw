@@ -1,6 +1,8 @@
 #include "manager.hpp"
 
 #include <cassert>
+#include <chrono>
+#include <components/debug/debuglog.hpp>
 #include <stdexcept>
 
 #include <components/files/conversion.hpp>
@@ -57,7 +59,14 @@ namespace VFS
         mIndex.clear();
 
         for (const auto& archive : mArchives)
+        {
+            const auto start = std::chrono::steady_clock::now();
             archive->listResources(mIndex);
+            const double ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            if (ms >= 100.0)
+                Log(Debug::Info) << "Startup slow VFS merge source: ms=" << ms << " source=" << archive->getDescription();
+        }
     }
 
     Files::IStreamPtr Manager::find(Path::NormalizedView name) const
