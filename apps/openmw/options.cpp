@@ -20,6 +20,8 @@ namespace OpenMW
         auto addOption = desc.add_options();
         addOption("help", "print help message");
         addOption("version", "print version information and quit");
+        addOption("startup-timing", bpo::value<bool>()->implicit_value(true)->default_value(false),
+            "enable detailed startup timing in openmw.log for this command-line launch only");
 
         addOption("data",
             bpo::value<Files::MaybeQuotedPathContainer>()
