@@ -4,6 +4,7 @@ param(
     [Parameter(Mandatory = $true)][string]$PackageRoot,
     [Parameter(Mandatory = $true)][string]$EvidenceRoot,
     [switch]$NegativeControl,
+    [switch]$CheckStartupTiming,
     [ValidateRange(5, 60)][int]$TimeoutSeconds = 30
 )
 
@@ -57,11 +58,12 @@ $report = [ordered]@{
 }
 New-Item -ItemType Directory -Path $evidence, $copy -Force | Out-Null
 
-function Invoke-Startup([string]$Name, [bool]$ExpectMissingBootstrap) {
+function Invoke-Startup([string]$Name, [bool]$ExpectMissingBootstrap, [string]$TimingArgument = '') {
     $config = Join-Path $temporary "$Name-config"
     $data = Join-Path $temporary "$Name-data"
     New-Item -ItemType Directory -Path $config, $data | Out-Null
     $arguments = @('--replace=config', '--config', $config, '--user-data', $data, '--no-sound', '--no-grab')
+    if ($TimingArgument) { $arguments += $TimingArgument }
     $start = [Diagnostics.ProcessStartInfo]::new()
     $start.FileName = Join-Path $copy 'openmw.exe'
     $start.WorkingDirectory = $copy
@@ -112,6 +114,13 @@ function Invoke-Startup([string]$Name, [bool]$ExpectMissingBootstrap) {
             $log = [IO.File]::ReadAllText($logPath)
         }
         $text = $stdout + "`n" + $stderr + "`n" + $log
+        if ($CheckStartupTiming) {
+            $row['startup_timing_enabled'] = $text.Contains('Startup timing enabled (--startup-timing)')
+            $expectedTiming = $TimingArgument -eq '--startup-timing'
+            if ($row['startup_timing_enabled'] -ne $expectedTiming) {
+                throw "Unexpected startup timing activation: $Name"
+            }
+        }
         $loaded = @($text -split "`r?`n" | ForEach-Object {
             if ($_ -match 'Loading config file:\s*(.+)$') { Normalize-LoggedPath $Matches[1] }
         } | Sort-Object -Unique)
@@ -152,6 +161,10 @@ try {
         }
     }
     Invoke-Startup 'complete-package' $false
+    if ($CheckStartupTiming) {
+        Invoke-Startup 'startup-timing-enabled' $false '--startup-timing'
+        Invoke-Startup 'startup-timing-disabled' $false '--startup-timing=false'
+    }
     if ($NegativeControl) {
         $bootstrap = Join-Path $copy 'openmw.cfg'
         $heldBootstrap = Join-Path $copy 'openmw.cfg.startup-control'
