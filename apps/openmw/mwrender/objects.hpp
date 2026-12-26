@@ -1,13 +1,17 @@
 #ifndef GAME_RENDER_OBJECTS_H
 #define GAME_RENDER_OBJECTS_H
 
+#include <atomic>
 #include <map>
 #include <memory>
 #include <string>
+#include <vector>
 
 #include <components/sceneutil/cellobjectindex.hpp>
 #include <osg/Object>
 #include <osg/ref_ptr>
+
+#include <components/vfs/pathutil.hpp>
 
 #include "../mwworld/ptr.hpp"
 
@@ -15,6 +19,11 @@ namespace osg
 {
     class Group;
     class Stats;
+}
+
+namespace Loading
+{
+    class Listener;
 }
 
 namespace Resource
@@ -25,10 +34,13 @@ namespace Resource
 namespace MWWorld
 {
     class CellStore;
+    class ESMStore;
 }
 
 namespace SceneUtil
 {
+    class OcclusionCuller;
+    class OcclusionPlaneSet;
     class UnrefQueue;
 }
 
@@ -37,6 +49,9 @@ namespace MWRender
 
     class Animation;
     class NegativeLightTracker;
+    class EarlyPlaneCollector;
+
+    using OcclusionPlaneCache = std::map<VFS::Path::Normalized, osg::ref_ptr<SceneUtil::OcclusionPlaneSet>>;
 
     class Objects
     {
@@ -79,7 +94,26 @@ namespace MWRender
 
         void reportStats(unsigned int frameNumber, osg::Stats& stats) const;
 
+        static OcclusionPlaneCache precacheOcclusionPlanes(Resource::ResourceSystem& resources,
+            const MWWorld::ESMStore& store, Loading::Listener& listener, const std::atomic_bool& canceled,
+            bool cacheDirectionalArea, bool cacheSupplementalMeshes);
+        void setOcclusionPlaneCache(OcclusionPlaneCache cache);
+        osg::ref_ptr<SceneUtil::OcclusionPlaneSet> findOcclusionPlanes(
+            const VFS::Path::Normalized& model, const osg::Node& node) const;
+
+        void setOcclusionCuller(SceneUtil::OcclusionCuller* culler, bool enablePlaneOccluders, bool enableEarlyPlanes);
+        void collectEarlyOccluders(const osg::Node& sceneRoot, EarlyPlaneCollector& collector) const;
+
     private:
+        SceneUtil::OcclusionCuller* mOcclusionCuller = nullptr;
+        bool mEnablePlaneOccluders = false;
+        bool mEnableEarlyPlanes = false;
+        OcclusionPlaneCache mOcclusionPlaneCache;
+        std::map<const MWWorld::CellStore*, std::vector<osg::ref_ptr<osg::Node>>> mEarlyPlaneSources;
+
+        void registerEarlyPlaneSource(const MWWorld::Ptr& ptr);
+        void unregisterEarlyPlaneSource(const MWWorld::CellStore* cell, const osg::Node* node);
+
         void operator=(const Objects&);
         Objects(const Objects&);
     };

@@ -11,20 +11,26 @@
 
 #include <components/diagnostics/timing.hpp>
 
+#include <cmath>
 #include <limits>
 #include <map>
 #include <unordered_map>
 #include <vector>
 
+#include <osg/Camera>
+#include <osg/Geode>
+#include <osg/Geometry>
 #include <osg/LOD>
 #include <osg/Geode>
 #include <osg/Geometry>
 #include <osg/MatrixTransform>
+#include <osg/Polytope>
 #include <osg/Sequence>
 #include <osg/Switch>
 #include <osgAnimation/BasicAnimationManager>
 #include <osgParticle/ParticleProcessor>
 #include <osgParticle/ParticleSystemUpdater>
+#include <osgUtil/CullVisitor>
 #include <osgUtil/IncrementalCompileOperation>
 #include <components/sceneutil/compilepriority.hpp>
 
@@ -43,6 +49,7 @@
 #include <components/esm4/loadstat.hpp>
 #include <components/esm4/loadtree.hpp>
 #include <components/misc/boundedcache.hpp>
+#include <components/misc/constants.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/rng.hpp>
@@ -57,6 +64,9 @@
 #include <osg/State>
 #include <components/sceneutil/material.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
+#include <components/sceneutil/nodecallback.hpp>
+#include <components/sceneutil/occlusionculling.hpp>
+#include <components/sceneutil/occlusionplanes.hpp>
 #include <components/sceneutil/optimizer.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/riggeometry.hpp>
@@ -66,6 +76,7 @@
 #include <components/sceneutil/util.hpp>
 #include <components/terrain/rayfootprint.hpp>
 #include <components/settings/values.hpp>
+#include <components/terrain/viewdata.hpp>
 #include <components/vfs/manager.hpp>
 
 #include "apps/openmw/mwbase/environment.hpp"
@@ -73,6 +84,8 @@
 #include "apps/openmw/mwclass/esm4base.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 
+#include "objects.hpp"
+#include "occlusionculling.hpp"
 #include "vismask.hpp"
 
 namespace MWRender
@@ -87,6 +100,284 @@ namespace MWRender
             osg::Vec3f mPosition;
             osg::Vec3f mRotation;
             float mScale;
+        };
+
+        struct PagedPlaneSource
+        {
+            // Unmerged instances keep their transform node. Merged ones have none after optimization
+            // and use mMerged instead.
+            osg::ref_ptr<const SceneUtil::PositionAttitudeTransform> mInstance;
+            osg::ref_ptr<const SceneUtil::OcclusionPlaneSet> mPlanes;
+            MergedPlaneInstance mMerged;
+
+            float radius() const { return mInstance ? mInstance->getBound().radius() : mMerged.mBound.radius(); }
+            // Early-owner identity. Merged instances use the address of mMerged, which is what
+            // EarlyPlaneCollector::addMerged records. Both are stable for the owning callback's life.
+            const void* key() const
+            {
+                return mInstance ? static_cast<const void*>(static_cast<const osg::Node*>(mInstance.get()))
+                                 : static_cast<const void*>(&mMerged);
+            }
+        };
+
+        bool isBoundInCameraView(const osg::BoundingSphere& bound, const osgUtil::CullVisitor& cv);
+
+        bool isInCameraView(const osg::Node& node, const osgUtil::CullVisitor& cv)
+        {
+            const osg::BoundingSphere& bound = node.getBound();
+            if (!bound.valid())
+                return false;
+            if (!node.getCullingActive() || node.getNumChildrenWithCullingDisabled() != 0)
+                return true;
+            return isBoundInCameraView(bound, cv);
+        }
+
+        bool isBoundInCameraView(const osg::BoundingSphere& bound, const osgUtil::CullVisitor& cv)
+        {
+            if (!bound.valid())
+                return false;
+            // CullVisitor::isCulled modifies traversal mask results. Query without touching them.
+            const osg::CullingSet& cullingSet = cv.getCurrentCullingSet();
+            const auto cullingMask = cullingSet.getCullingMask();
+            if ((cullingMask & osg::CullingSet::VIEW_FRUSTUM_CULLING) != 0)
+            {
+                const osg::Polytope& frustum = cullingSet.getFrustum();
+                auto activePlanes = frustum.getCurrentMask();
+                for (const osg::Plane& plane : frustum.getPlaneList())
+                {
+                    if (activePlanes == 0)
+                        break;
+                    if ((activePlanes & 1u) != 0 && plane.intersect(bound) < 0)
+                        return false;
+                    activePlanes >>= 1u;
+                }
+            }
+            return (cullingMask & osg::CullingSet::SMALL_FEATURE_CULLING) == 0
+                || (bound.center() * cullingSet.getPixelSizeVector()) * cullingSet.getSmallFeatureCullingPixelSize()
+                <= bound.radius();
+        }
+
+        // Check the final drawable subtree after merging. Static record type and data variance alone
+        // do not rule out model callbacks or nodes with bounds outside normal culling rules.
+        class PagedChunkBoundsVisitor final : public osg::NodeVisitor
+        {
+        public:
+            PagedChunkBoundsVisitor()
+                : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+            {
+                setNodeMaskOverride(~0u);
+            }
+
+            void apply(osg::Node& node) override
+            {
+                if (!check(node) || (typeid(node) != typeid(osg::Group) && typeid(node) != typeid(osg::Geode)))
+                    mEligible = false;
+                if (mEligible)
+                    traverse(node);
+            }
+
+            void apply(osg::Transform& node) override
+            {
+                if (!check(node) || node.getReferenceFrame() != osg::Transform::RELATIVE_RF
+                    || (typeid(node) != typeid(osg::MatrixTransform)
+                        && typeid(node) != typeid(SceneUtil::PositionAttitudeTransform)))
+                    mEligible = false;
+                if (!mEligible)
+                    return;
+                const auto previous = mLocalToChunk;
+                if (!node.computeLocalToWorldMatrix(mLocalToChunk, this) || mLocalToChunk(0, 3) != 0.
+                    || mLocalToChunk(1, 3) != 0. || mLocalToChunk(2, 3) != 0. || mLocalToChunk(3, 3) != 1.)
+                    mEligible = false;
+                if (mEligible)
+                    traverse(node);
+                mLocalToChunk = previous;
+            }
+
+            void apply(osg::Drawable& drawable) override
+            {
+                if (!check(drawable) || typeid(drawable) != typeid(osg::Geometry) || drawable.getDrawCallback()
+                    || drawable.getComputeBoundingBoxCallback() || !drawable.getBoundingBox().valid())
+                    mEligible = false;
+                if (!mEligible)
+                    return;
+                for (unsigned int i = 0; i < 8; ++i)
+                {
+                    const osg::Vec3d point = osg::Vec3d(drawable.getBoundingBox().corner(i)) * mLocalToChunk;
+                    if (!std::isfinite(point.x()) || !std::isfinite(point.y()) || !std::isfinite(point.z()))
+                    {
+                        mEligible = false;
+                        return;
+                    }
+                    mBounds.expandBy(point);
+                }
+            }
+
+            osg::BoundingBoxd getBounds() const { return mEligible ? mBounds : osg::BoundingBoxd{}; }
+
+        private:
+            bool check(const osg::Node& node) const
+            {
+                return mEligible && node.isCullingActive() && node.getDataVariance() != osg::Object::DYNAMIC
+                    && !node.getCullCallback() && !node.getUpdateCallback()
+                    && node.getNumChildrenRequiringUpdateTraversal() == 0 && !node.getComputeBoundingSphereCallback();
+            }
+
+            bool mEligible = true;
+            osg::Matrixd mLocalToChunk;
+            osg::BoundingBoxd mBounds;
+        };
+
+        osg::BoundingBox translatePagedChunkBounds(const osg::BoundingBoxd& bound, const osg::Matrixd& chunkToWorld)
+        {
+            const osg::Vec3d translation = chunkToWorld.getTrans();
+            if (chunkToWorld != osg::Matrixd::translate(translation))
+                return {};
+
+            constexpr float infinity = std::numeric_limits<float>::infinity();
+            osg::Vec3f min, max;
+            for (unsigned int i = 0; i < 3; ++i)
+            {
+                const double low = bound._min[i] + translation[i];
+                const double high = bound._max[i] + translation[i];
+                if (!(low > -std::numeric_limits<float>::max() && high < std::numeric_limits<float>::max()))
+                    return {};
+                // Preserve the enclosure when converting the bound to the MOC query type.
+                min[i] = std::nextafter(static_cast<float>(low), -infinity);
+                max[i] = std::nextafter(static_cast<float>(high), infinity);
+                if (!std::isfinite(min[i]) || !std::isfinite(max[i]))
+                    return {};
+            }
+            return osg::BoundingBox(min, max);
+        }
+
+        class PagedOcclusionCallback
+            : public SceneUtil::NodeCallback<PagedOcclusionCallback, osg::Group*, osgUtil::CullVisitor*>
+        {
+        public:
+            PagedOcclusionCallback(SceneUtil::OcclusionCuller* culler, std::vector<PagedPlaneSource> sources,
+                bool testChunk, bool activeGrid, const osg::BoundingBoxd& chunkBounds)
+                : mCuller(culler)
+                , mSources(std::move(sources))
+                , mTestChunk(testChunk)
+                , mActiveGrid(activeGrid)
+                , mChunkBounds(chunkBounds)
+            {
+            }
+
+            void operator()(osg::Group* chunk, osgUtil::CullVisitor* cv)
+            {
+                constexpr auto paged = SceneUtil::PlaneOccluderSource::PagedStatic;
+                // Shadow caster tests: OSG calls this after the chunk passed the shadow map's frustum
+                // test. With shadow caster culling on, a chunk the ground rule hides is not visited in this map.
+                SceneUtil::ShadowCasterVerdict shadowVerdict;
+                if (mCuller->shadowPassActive() && mChunkBounds.valid())
+                    shadowVerdict = mCuller->testShadowCaster(chunk,
+                        translatePagedChunkBounds(mChunkBounds, osg::computeLocalToWorld(cv->getNodePath())), true);
+                const osg::Camera* camera = cv->getCurrentCamera();
+                const bool seedPlanes = !mSources.empty() && mCuller->canRasterizePlanes(paged);
+                const bool testChunk = mTestChunk && mCuller->canTestPagedChunk(cv);
+                bool visible = true;
+                if (camera && camera->getName() == Constants::SceneCamera
+                    && cv->getVisitorType() == osg::NodeVisitor::CULL_VISITOR && (seedPlanes || testChunk))
+                {
+                    auto* sample = testChunk ? mCuller->getPagedChunkSample(mActiveGrid) : nullptr;
+                    const auto start = SceneUtil::startOcclusionTimer(sample != nullptr);
+                    const osg::NodePath& path = cv->getNodePath();
+                    const osg::Matrixd chunkToWorld = osg::computeLocalToWorld(path);
+                    const osg::Node* earlyWrapper
+                        = mCuller->isEarlyPlaneFrame(cv) && path.size() >= 2 && path.back() == chunk
+                        ? path[path.size() - 2]
+                        : nullptr;
+                    // Skip only the aggregate whose own source actually seeded this prepared view.
+                    if (testChunk && mChunkBounds.valid())
+                    {
+                        if (earlyWrapper && mCuller->isEarlyPlaneOwner(chunk, nullptr, earlyWrapper))
+                            ++mCuller->getEarlyPlaneStats(paged).mOwnAggregateBypasses;
+                        else
+                        {
+                            visible = mCuller->testVisiblePagedChunk(
+                                translatePagedChunkBounds(mChunkBounds, chunkToWorld), sample);
+                        }
+                    }
+                    if (sample)
+                    {
+                        ++sample->mVisited;
+                        sample->mDecisionNanoseconds += SceneUtil::elapsedNanoseconds(start);
+                    }
+                    if (seedPlanes)
+                    {
+                        for (const auto& source : mSources)
+                        {
+                            if (!mCuller->canRasterizePlanes(paged))
+                                break;
+                            if (earlyWrapper && mCuller->isEarlyPlaneOwner(chunk, source.key(), earlyWrapper))
+                            {
+                                ++mCuller->getEarlyPlaneStats(paged).mDuplicateSkips;
+                                continue;
+                            }
+                            if (!source.mInstance)
+                            {
+                                // Merged geometry is drawn whenever this chunk is, so only the view test applies.
+                                if (!isBoundInCameraView(source.mMerged.mBound, *cv))
+                                    continue;
+                                mCuller->rasterizePlaneOccluders(
+                                    *source.mPlanes, source.mMerged.mLocalToChunk * chunkToWorld, paged, false);
+                                continue;
+                            }
+                            if (!cv->validNodeMask(*source.mInstance) || !isInCameraView(*source.mInstance, *cv))
+                                continue;
+
+                            osg::Matrixd localToWorld = chunkToWorld;
+                            if (source.mInstance->computeLocalToWorldMatrix(localToWorld, cv))
+                                mCuller->rasterizePlaneOccluders(*source.mPlanes, localToWorld, paged, false);
+                        }
+                    }
+                }
+                if (!visible || mCuller->skipShadowCaster(shadowVerdict))
+                    return;
+                if (shadowVerdict.skippable() && mCuller->shadowSampling())
+                {
+                    const auto start = SceneUtil::startOcclusionTimer(true);
+                    traverse(chunk, cv);
+                    mCuller->addShadowSkipTime(shadowVerdict, true, SceneUtil::elapsedNanoseconds(start));
+                }
+                else
+                    traverse(chunk, cv);
+            }
+
+            void collectEarly(const osg::Node& wrapper, const osg::Group& chunk, const osg::Vec3f& offset,
+                EarlyPlaneCollector& collector) const
+            {
+                if (!mActiveGrid || mSources.empty() || !collector.inView(chunk, offset))
+                    return;
+                for (const auto& source : mSources)
+                {
+                    if (!source.mInstance)
+                    {
+                        collector.addMerged(chunk, source.mMerged, *source.mPlanes, &wrapper, offset);
+                        continue;
+                    }
+                    bool visibleChildren = source.mInstance->getNumChildren() != 0;
+                    for (unsigned int i = 0; i < source.mInstance->getNumChildren() && visibleChildren; ++i)
+                    {
+                        const osg::Node& model = *source.mInstance->getChild(i);
+                        const auto* callback = model.getCullCallback();
+                        visibleChildren = collector.validMask(model)
+                            && (!callback
+                                || (dynamic_cast<const SceneUtil::LightListCallback*>(callback)
+                                    && !callback->getNestedCallback()));
+                    }
+                    if (visibleChildren)
+                        collector.add(chunk, *source.mInstance, *source.mPlanes, &wrapper, offset);
+                }
+            }
+
+        private:
+            osg::ref_ptr<SceneUtil::OcclusionCuller> mCuller;
+            const std::vector<PagedPlaneSource> mSources;
+            const bool mTestChunk;
+            const bool mActiveGrid;
+            const osg::BoundingBoxd mChunkBounds;
         };
 
         bool typeFilter(int type, bool far)
@@ -149,6 +440,57 @@ namespace MWRender
         }
     }
 
+    void ObjectPaging::seedEarlyOccluders(SceneUtil::OcclusionCuller& culler, osgUtil::CullVisitor& cv,
+        const Terrain::ViewData& view, EarlyPlaneCollector& collector)
+    {
+        constexpr auto paged = SceneUtil::PlaneOccluderSource::PagedStatic;
+        const osg::Camera* camera = cv.getCurrentCamera();
+        if (!camera || camera->getName() != Constants::SceneCamera || !culler.isEarlyPlaneFrame(&cv)
+            || !culler.canRasterizeEarlyPlanes(paged) || (cv.getTraversalMask() & Mask_Static) == 0
+            || !osg::computeLocalToWorld(cv.getNodePath()).isIdentity())
+            return;
+        if (view.getNumEntries() == 0)
+            return;
+        for (unsigned int i = 0; i < view.getNumEntries(); ++i)
+            if (!view.getEntry(i).mRenderingNode)
+                return;
+
+        culler.recordReadyEarlyPageView();
+        const bool timing = culler.isTimingEnabled();
+        const auto start = SceneUtil::startOcclusionTimer(timing);
+        collector.begin(cv);
+        for (unsigned int i = 0; i < view.getNumEntries(); ++i)
+        {
+            const auto* wrapper
+                = dynamic_cast<const SceneUtil::PositionAttitudeTransform*>(view.getEntry(i).mRenderingNode.get());
+            if (!wrapper || wrapper->getReferenceFrame() != osg::Transform::RELATIVE_RF || wrapper->getCullCallback()
+                || wrapper->getAttitude() != osg::Quat() || wrapper->getScale() != osg::Vec3f(1, 1, 1)
+                || !collector.inView(*wrapper))
+                continue;
+            const osg::Vec3f offset = wrapper->getPosition();
+            for (unsigned int childIndex = 0; childIndex < wrapper->getNumChildren(); ++childIndex)
+            {
+                const auto* chunk = wrapper->getChild(childIndex)->asGroup();
+                if (!chunk || (chunk->getNodeMask() & Mask_Static) == 0)
+                    continue;
+                for (const osg::Callback* callback = chunk->getCullCallback(); callback;
+                    callback = callback->getNestedCallback())
+                {
+                    if (const auto* occlusion = dynamic_cast<const PagedOcclusionCallback*>(callback))
+                    {
+                        occlusion->collectEarly(*wrapper, *chunk, offset, collector);
+                        break;
+                    }
+                    if (!dynamic_cast<const SceneUtil::LightListCallback*>(callback))
+                        break;
+                }
+            }
+        }
+        if (timing)
+            culler.getEarlyPlaneStats(paged).mSelectionNanoseconds += SceneUtil::elapsedNanoseconds(start);
+        collector.seed(culler, paged);
+    }
+
     struct ObjectPaging::Selection
     {
         struct Item
@@ -157,6 +499,7 @@ namespace MWRender
             PagedCellRef mRef;
             VFS::Path::Normalized mModel;
             float mDistanceSquared;
+            int mType;
         };
         std::vector<Item> mItems;
         std::uint64_t mRevision;
@@ -1436,6 +1779,11 @@ namespace MWRender
     {
     }
 
+    void ObjectPaging::setOcclusionPlaneObjects(const Objects& objects)
+    {
+        mOcclusionPlaneObjects = &objects;
+    }
+
     namespace
     {
         PagedCellRef makePagedCellRef(const ESM::CellRef& value)
@@ -1716,7 +2064,7 @@ namespace MWRender
                                 ->second;
             }
 
-            result.mItems.push_back({ refNum, ref, std::move(model), dSqr });
+            result.mItems.push_back({ refNum, ref, std::move(model), dSqr, type });
         }
         return result;
     }
@@ -1728,9 +2076,15 @@ namespace MWRender
         const auto& size = chunk.mSize;
         const auto& center = chunk.mCenter;
         const bool activeGrid = chunk.mActiveGrid;
+        struct Instance
+        {
+            const PagedCellRef* mRef;
+            osg::ref_ptr<const SceneUtil::OcclusionPlaneSet> mPlanes;
+            bool mChunkStatic;
+        };
         struct InstanceList
         {
-            std::vector<const PagedCellRef*> mInstances;
+            std::vector<Instance> mInstances;
             AnalyzeVisitor::Result mAnalyzeResult;
             bool mNeedCompile = false;
         };
@@ -1762,10 +2116,12 @@ namespace MWRender
 
         AnalyzeVisitor analyzeVisitor(copyMask);
         const float minSize = mMinSizeMergeFactor ? mMinSize * mMinSizeMergeFactor : mMinSize;
+        const bool testPagedChunks = mOcclusionCuller && mOcclusionCuller->pagedChunkTestsEnabled()
+            && mWorldspace == ESM::Cell::sDefaultWorldspaceId;
         auto* jobs = MWBase::Environment::get().getNativeJobPoolOrNull();
         const bool prepare = !modelsPrepared && canPreloadBatches();
         const auto consume = [&](const ESM::RefNum& refNum, const PagedCellRef& ref, const VFS::Path::Normalized& model,
-                                 float dSqr) {
+                                 float dSqr, int type) {
             const TemplateInfo& modelInfo = [&]() -> const TemplateInfo& {
                 Diagnostics::Scope modelTiming("terrain", "objects", "getModelTemplate");
                 Diagnostics::Loading::Timer modelLoading(Diagnostics::Loading::Stage::ObjectTemplates);
@@ -1806,6 +2162,16 @@ namespace MWRender
                 return;
             }
 
+            osg::ref_ptr<const SceneUtil::OcclusionPlaneSet> planes;
+            const bool chunkStatic = testPagedChunks && type == ESM::REC_STAT && std::isfinite(ref.mScale)
+                && ref.mScale > 0.f && !cnode->getUpdateCallback() && !cnode->getNumChildrenRequiringUpdateTraversal()
+                && !SceneUtil::hasUserDescription(cnode, Constants::NightDayLabel)
+                && !SceneUtil::hasUserDescription(cnode, Constants::HerbalismLabel);
+            if (mOcclusionPlaneObjects && !bridge && activeGrid && mWorldspace == ESM::Cell::sDefaultWorldspaceId
+                && type == ESM::REC_STAT && std::isfinite(ref.mScale) && ref.mScale > 0.f)
+            {
+                planes = mOcclusionPlaneObjects->findOcclusionPlanes(model, *cnode);
+            }
             const auto emplaced = nodes.emplace(std::move(cnode), InstanceList());
             if (emplaced.second)
             {
@@ -1823,7 +2189,7 @@ namespace MWRender
             }
             else if (!bridge)
                 analyzeVisitor.addInstance(emplaced.first->second.mAnalyzeResult);
-            emplaced.first->second.mInstances.push_back(&ref);
+            emplaced.first->second.mInstances.push_back({ &ref, std::move(planes), chunkStatic });
         };
 
         // First-use order controls scene attachment. Worker completion order and node addresses do not.
@@ -1839,7 +2205,7 @@ namespace MWRender
                 {
                     if (abort && abort->load(std::memory_order_relaxed))
                         return;
-                    consume(entry->mNumber, entry->mRef, entry->mModel, entry->mDistanceSquared);
+                    consume(entry->mNumber, entry->mRef, entry->mModel, entry->mDistanceSquared, entry->mType);
                 }
             };
             if (compile)
@@ -1864,7 +2230,7 @@ namespace MWRender
                     flush();
             }
             else
-                consume(item.mNumber, item.mRef, item.mModel, item.mDistanceSquared);
+                consume(item.mNumber, item.mRef, item.mModel, item.mDistanceSquared, item.mType);
         }
         if (!batch.empty())
             flush();
@@ -1876,6 +2242,8 @@ namespace MWRender
         std::vector<osg::ref_ptr<const osg::Node>> templateRefs;
         osgUtil::StateToCompile stateToCompile(0, nullptr);
         CopyOp copyop(activeGrid, copyMask);
+        std::vector<PagedPlaneSource> planeSources;
+        bool allInputsStatic = testPagedChunks;
         for (const auto entry : firstReferenceOrder)
         {
             if (abort && abort->load(std::memory_order_relaxed))
@@ -1896,9 +2264,9 @@ namespace MWRender
             const float minSizeMerged = minSizeMergeFactor2 > 0 ? mMinSize * minSizeMergeFactor2 : mMinSize;
 
             unsigned int numinstances = 0;
-            for (const PagedCellRef* refPtr : pair.second.mInstances)
+            for (const auto& instance : pair.second.mInstances)
             {
-                const PagedCellRef& ref = *refPtr;
+                const PagedCellRef& ref = *instance.mRef;
 
                 if (!bridge && !activeGrid && minSizeMerged != minSize
                     && cnode->getBound().radius2() * ref.mScale * ref.mScale
@@ -1959,7 +2327,31 @@ namespace MWRender
                 }
 
                 osg::Group* const attachTo = merge ? mergeGroup : group;
-                attachTo->addChild(trans);
+                const bool attached = attachTo->addChild(trans);
+                if (allInputsStatic && attached && !instance.mChunkStatic)
+                    allInputsStatic = false;
+                // Unmerged copies retain the actual transform and visible subtree on this chunk.
+                if (attached && !merge && instance.mPlanes && trans->getNumChildren() != 0 && trans->getBound().valid()
+                    && std::isfinite(trans->getBound().radius()))
+                    planeSources.push_back({ static_cast<const SceneUtil::PositionAttitudeTransform*>(trans.get()),
+                        instance.mPlanes, {} });
+                // Merged copies lose their transform to the optimizer below. Keep the same transform and
+                // the copied subtree's bound now; the merged geometry is drawn whenever the chunk is.
+                // Plane sets exist only for active-grid statics without LOD, switch or billboard nodes,
+                // so the copy is the full model the planes were extracted from.
+                if (attached && merge && instance.mPlanes && trans->getNumChildren() != 0 && trans->getBound().valid()
+                    && std::isfinite(trans->getBound().radius()))
+                {
+                    MergedPlaneInstance merged;
+                    merged.mLocalToChunk.makeIdentity();
+                    merged.mLocalToChunk.preMultTranslate(osg::Vec3d(nodePos));
+                    merged.mLocalToChunk.preMultRotate(osg::Quat(nodeAttitude));
+                    merged.mLocalToChunk.preMultScale(osg::Vec3d(nodeScale));
+                    merged.mBound = trans->getBound();
+                    merged.mAttitude = nodeAttitude;
+                    merged.mScale = ref.mScale;
+                    planeSources.push_back({ nullptr, instance.mPlanes, merged });
+                }
                 ++numinstances;
             }
             if (numinstances > 0)
@@ -2027,12 +2419,26 @@ namespace MWRender
         Diagnostics::Loading::Timer finishLoading(Diagnostics::Loading::Stage::ObjectFinish);
         group->getBound();
         group->setNodeMask(Mask_Static);
+        osg::BoundingBoxd chunkBounds;
+        if (allInputsStatic)
+        {
+            PagedChunkBoundsVisitor boundsVisitor;
+            group->accept(boundsVisitor);
+            chunkBounds = boundsVisitor.getBounds();
+        }
         if (activeGrid)
         {
             std::sort(refnums.begin(), refnums.end());
             refnums.erase(std::unique(refnums.begin(), refnums.end()), refnums.end());
             SceneUtil::addUserData(*group, std::move(refnums));
             group->addCullCallback(new SceneUtil::LightListCallback);
+        }
+        if (mOcclusionCuller && ((testPagedChunks && group->getNumChildren() != 0) || !planeSources.empty()))
+        {
+            std::stable_sort(planeSources.begin(), planeSources.end(),
+                [](const auto& a, const auto& b) { return a.radius() > b.radius(); });
+            group->addCullCallback(new PagedOcclusionCallback(
+                mOcclusionCuller, std::move(planeSources), testPagedChunks, activeGrid, chunkBounds));
         }
         for (const auto& ref : templateRefs)
             SceneUtil::addTemplateRef(*group, ref.get());

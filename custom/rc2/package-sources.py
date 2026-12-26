@@ -36,6 +36,13 @@ def verify(source_root,evidence_root,commit):
                 or doc.get("final_upstream_paths")!=len(final["merged_blobs"])
                 or doc.get("final_source_plan_sha256")!=hashlib.sha256(final_path.read_bytes()).hexdigest()):
                 raise ValueError("Final release evidence not bound to this merge: "+name)
+        moc_path=source_root/"custom/final52/moc-plan.json"
+        if moc_path.exists():
+            moc=json.loads(moc_path.read_text())
+            if (doc.get("moc_baseline")!=moc["baseline"]
+                or doc.get("moc_source_plan_sha256")!=hashlib.sha256(moc_path.read_bytes()).hexdigest()
+                or doc.get("moc_changed_paths")!=len(moc["candidate_blobs"])+1):
+                raise ValueError("MOC source evidence not bound to this candidate: "+name)
         current[name]=doc
     rc1=json.loads((source_root/"custom/rc1/source-plan.json").read_text())
     union=rc1["custom_union"]
@@ -61,6 +68,12 @@ def require_rc2_cases(evidence_root):
             ("LuaScriptsContainerTest", "TimerSetUpByTimerCallbackShouldRunAtNextUpdate"),
             ("LuaScriptsContainerTest", "GameTimerSchedulingSimulationTimerPreservesNextPassOrdering"),
         }
+        if (source/"custom/final52/moc-plan.json").exists():
+            required |= {
+                ("OcclusionCulling", "RasterizationAndFrameReset"),
+                ("OcclusionCulling", "InvalidProjectionWireframeAndGeometryFailOpen"),
+                ("OcclusionCulling", "AsyncTerrainMergesAndClearsBeforeNextFrame"),
+            }
         cases = {(c.get("classname"), c.get("name")): c
                  for c in ET.parse(Path(evidence_root)/"components-tests.xml").getroot().iter("testcase")}
         for key in required:

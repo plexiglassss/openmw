@@ -1,7 +1,7 @@
 name: OpenMW 0.52 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom, experimental/0.52-final-foh-moc]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -396,7 +396,7 @@ jobs:
           -D BUILD_BENCHMARKS=OFF -D BUILD_COMPONENTS_TESTS=ON -D BUILD_OPENMW_TESTS=ON
           -D BUILD_OPENCS_TESTS=OFF -D BUILD_OPENCS=ON -D BUILD_ESSIMPORTER=ON -D BUILD_BSATOOL=ON
           -D BUILD_ESMTOOL=ON -D BUILD_NIFTEST=ON -D BUILD_BULLETOBJECTTOOL=ON
-          -D OPENMW_USE_SYSTEM_SQLITE3=OFF -D OPENMW_USE_SYSTEM_YAML_CPP=OFF -D OPENMW_LTO_BUILD=ON
+          -D OPENMW_USE_MOC=ON -D OPENMW_USE_SYSTEM_SQLITE3=OFF -D OPENMW_USE_SYSTEM_YAML_CPP=OFF -D OPENMW_LTO_BUILD=ON
           -D PRECOMPILE_HEADERS_WITH_MSVC=OFF -D CMAKE_POLICY_DEFAULT_CMP0141=NEW
           -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -D CMAKE_C_COMPILER_LAUNCHER=sccache
           -D CMAKE_CXX_COMPILER_LAUNCHER=sccache -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
@@ -933,6 +933,12 @@ jobs:
             Copy-Item custom/final52/README.md install/FINAL52-CUSTOM-BASELINE.md
             Copy-Item custom/final52/source-plan.json install/FINAL52-SOURCE-PLAN.json
           }
+          if (Test-Path custom/final52/moc-plan.json) {
+            Copy-Item custom/final52/moc-plan.json install/MOC-SOURCE-PLAN.json
+            Copy-Item FORK-NOTES.md install/FORK-NOTES.md
+            Copy-Item extern/maskedoc/license.txt install/Intel-MaskedOcclusionCulling-LICENSE.txt
+            if ((Get-FileHash install/Intel-MaskedOcclusionCulling-LICENSE.txt).Hash -ne (Get-FileHash extern/maskedoc/license.txt).Hash) { throw 'MOC license copy changed' }
+          }
           Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
           Copy-Item backport-native-verification.json install/
           Copy-Item custom/loading-frame-copy/README.md install/LOADING-FRAME-COPY.md
@@ -1006,7 +1012,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Final Windows distribution inventory validation failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: openmw-0.52-${{ github.ref_name == 'openmw-0.52-final-custom' && 'final' || 'rc2' }}-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
+          name: openmw-0.52-${{ github.ref_name == 'experimental/0.52-final-foh-moc' && 'final-moc-experimental' || github.ref_name == 'openmw-0.52-final-custom' && 'final' || 'rc2' }}-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
           path: install/*
           if-no-files-found: error
       - name: Retain compiled companion tools if later packaging verification fails

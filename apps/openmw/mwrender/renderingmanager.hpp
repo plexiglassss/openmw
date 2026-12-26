@@ -10,6 +10,7 @@
 #include <components/vfs/pathutil.hpp>
 
 #include <osg/ref_ptr>
+#include <osg/Callback>
 
 #include <osgUtil/IncrementalCompileOperation>
 
@@ -52,6 +53,7 @@ namespace ESM
 namespace Terrain
 {
     class World;
+    class TerrainOccluder;
 }
 
 namespace Fallback
@@ -61,6 +63,7 @@ namespace Fallback
 
 namespace SceneUtil
 {
+    class OcclusionCuller;
     class ShadowManager;
     class WorkQueue;
     class LightManager;
@@ -127,6 +130,7 @@ namespace MWRender
         osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation();
 
         MWRender::Objects& getObjects() override;
+        void setOcclusionPlaneCache(OcclusionPlaneCache cache);
 
         Resource::ResourceSystem* getResourceSystem();
 
@@ -170,6 +174,7 @@ namespace MWRender
         void removeCell(const MWWorld::CellStore* store);
 
         void enableTerrain(bool enable, ESM::RefId worldspace);
+        void setOcclusionCullingWorldspace(ESM::RefId worldspace);
 
         void updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& updated);
 
@@ -368,6 +373,9 @@ namespace MWRender
         std::unique_ptr<ScreenshotManager> mScreenshotManager;
         std::unique_ptr<EffectManager> mEffectManager;
         std::unique_ptr<SceneUtil::ShadowManager> mShadowManager;
+        osg::ref_ptr<osg::Callback> mSceneOcclusionCallback;
+        osg::ref_ptr<SceneUtil::OcclusionCuller> mOcclusionCuller;
+        std::unique_ptr<Terrain::TerrainOccluder> mTerrainOccluder;
         osg::ref_ptr<PostProcessor> mPostProcessor;
         std::unique_ptr<NpcAnimation> mPlayerAnimation;
         osg::ref_ptr<SceneUtil::PositionAttitudeTransform> mPlayerNode;

@@ -32,6 +32,9 @@ namespace Resource
         Nif::NIFFilePtr read(VFS::Path::NormalizedView name);
         bool isCached(VFS::Path::NormalizedView name) const;
 
+        /// Read the effective VFS file without retaining the parsed records in the resource cache.
+        Nif::NIFFilePtr loadUncached(VFS::Path::NormalizedView name) const;
+
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
     };
 

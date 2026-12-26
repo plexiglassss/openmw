@@ -62,6 +62,7 @@
 #include "../mwmechanics/weapontype.hpp"
 
 #include "actorutil.hpp"
+#include "daynightcallback.hpp"
 #include "rotatecontroller.hpp"
 #include "util.hpp"
 #include "vismask.hpp"
@@ -106,22 +107,6 @@ namespace
         std::vector<osg::ref_ptr<osg::Node>> mToRemove;
     };
 
-    class DayNightCallback : public SceneUtil::NodeCallback<DayNightCallback, osg::Switch*>
-    {
-    public:
-        void operator()(osg::Switch* node, osg::NodeVisitor* nv)
-        {
-            unsigned int state = MWBase::Environment::get().getWorld()->getNightDayMode();
-            const unsigned int newState = node->getNumChildren() > state ? state : 0;
-
-            const osg::Switch::ValueList& values = node->getValueList();
-            if (newState >= values.size() || !values[newState] || std::count(values.begin(), values.end(), true) != 1)
-                node->setSingleChildOn(newState);
-
-            traverse(node, nv);
-        }
-    };
-
     class AddSwitchCallbacksVisitor : public osg::NodeVisitor
     {
     public:
@@ -133,7 +118,7 @@ namespace
         void apply(osg::Switch& switchNode) override
         {
             if (switchNode.getName() == Constants::NightDayLabel)
-                switchNode.addUpdateCallback(new DayNightCallback());
+                switchNode.addUpdateCallback(new MWRender::DayNightCallback());
 
             traverse(switchNode);
         }
@@ -416,6 +401,17 @@ namespace
 
 namespace MWRender
 {
+    void DayNightCallback::operator()(osg::Switch* node, osg::NodeVisitor* nv)
+    {
+        unsigned int state = MWBase::Environment::get().getWorld()->getNightDayMode();
+        const unsigned int newState = node->getNumChildren() > state ? state : 0;
+
+        const osg::Switch::ValueList& values = node->getValueList();
+        if (newState >= values.size() || !values[newState] || std::count(values.begin(), values.end(), true) != 1)
+            node->setSingleChildOn(newState);
+
+        traverse(node, nv);
+    }
     class TransparencyUpdater : public SceneUtil::StateSetUpdater
     {
     public:
@@ -1742,6 +1738,10 @@ namespace MWRender
             if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
                 return;
         }
+
+        // Effects are mostly particles, whose bounds occlusion culling cannot rely on (see Objects::insertModel).
+        if (mInsert)
+            mInsert->setUserValue("skipOcclusion", true);
 
         EffectParams params;
         params.mModelName = model;

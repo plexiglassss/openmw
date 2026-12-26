@@ -186,6 +186,9 @@ if (NOT OPENMW_USE_SYSTEM_SQLITE3)
 endif()
 
 add_subdirectory(smhasher)
+if (OPENMW_USE_MOC)
+    add_subdirectory(maskedoc)
+endif()
 
 if (BUILD_BENCHMARKS AND NOT OPENMW_USE_SYSTEM_BENCHMARK)
 

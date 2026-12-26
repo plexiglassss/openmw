@@ -60,6 +60,7 @@ namespace Terrain
 
         unsigned int getNumEntries() const { return mNumEntries; }
         ViewDataEntry& getEntry(unsigned int i) { return mEntries[i]; }
+        const ViewDataEntry& getEntry(unsigned int i) const { return mEntries[i]; }
 
         double getLastUsageTimeStamp() const { return mLastUsageTimeStamp; }
         void setLastUsageTimeStamp(double timeStamp) { mLastUsageTimeStamp = timeStamp; }

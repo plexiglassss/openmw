@@ -115,3 +115,134 @@ Camera Settings
    development of OpenGL drivers. If unsupported, this setting has no effect.
 
    The performance impact of this feature should be negligible.
+
+.. omw-setting::
+   :title: occlusion culling
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Skips drawing objects that are completely hidden behind terrain or large static meshes.
+   Works in exteriors only, and only in x86-64 builds without stereo rendering; otherwise it has no effect.
+   The other occlusion settings only apply when this is on, and they are individually configurable; the custom build leaves the master switch off.
+
+.. omw-setting::
+   :title: occlusion culling terrain
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Lets the terrain hide objects behind it.
+
+.. omw-setting::
+   :title: occlusion culling planes
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Lets flat, opaque faces of static meshes, such as walls, hide objects behind them.
+
+   The faces are found by reading every static mesh each time the game starts.
+   This can add several seconds to startup, more with large mod lists. Turn this setting off to avoid that.
+
+.. omw-setting::
+   :title: occlusion culling early planes
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Uses those faces before the scene is culled, so that objects early in the scene can be hidden by them too.
+   Needs :ref:`occlusion culling planes`.
+
+.. omw-setting::
+   :title: occlusion culling supplemental meshes
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Adds a limited number of other static mesh triangles to the faces.
+   Needs :ref:`occlusion culling early planes`.
+
+.. omw-setting::
+   :title: occlusion culling paged chunks
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Tests each object paging chunk as a whole.
+
+.. omw-setting::
+   :title: occlusion culling camera near clip
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Uses the camera's near clip distance for the occlusion buffer instead of a fixed one.
+   Always on when :ref:`occlusion culling paged chunks` is on.
+
+.. omw-setting::
+   :title: occlusion culling async terrain
+   :type: boolean
+   :range: true, false
+   :default: true
+
+   Prepares the terrain part of the occlusion buffer on a separate thread.
+
+.. omw-setting::
+   :title: occlusion culling shadow casters
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Skips shadow casters whose whole shadow is hidden from the camera. Actors and doors always cast shadows.
+   Needs shadows, terrain shadows and :ref:`occlusion culling terrain` to be on when the game starts.
+
+.. omw-setting::
+   :title: occlusion culling diagnostics
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Logs occlusion culling statistics and timings every few seconds.
+
+.. omw-setting::
+   :title: occlusion buffer width
+   :type: int
+   :range: [64, 2048]
+   :default: 1024
+
+   Width of the occlusion buffer. Gaps narrower than one pixel of the buffer can be missed,
+   so low values can hide objects that are visible through small gaps.
+
+.. omw-setting::
+   :title: occlusion buffer height
+   :type: int
+   :range: [64, 1024]
+   :default: 512
+
+   Height of the occlusion buffer. See :ref:`occlusion buffer width`.
+
+.. omw-setting::
+   :title: occlusion terrain lod
+   :type: int
+   :range: [0, 6]
+   :default: 2
+
+   Detail of the terrain used to hide objects, from full detail (0) to very coarse (6).
+   Raised automatically where distant terrain settings draw the terrain itself more coarsely.
+
+.. omw-setting::
+   :title: occlusion terrain radius
+   :type: int
+   :range: [1, 20]
+   :default: 2
+
+   How many cells around the camera have terrain that can hide objects.
+
+.. omw-setting::
+   :title: occlusion debug overlay
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Shows the occlusion buffer in the bottom left corner of the screen. The image can tear.

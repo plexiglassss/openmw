@@ -20,6 +20,7 @@
 #include <components/esm3/cellref.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
+#include <components/esm3/loadcell.hpp>
 #include <components/esm3/loadclas.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loadench.hpp>
@@ -374,6 +375,7 @@ namespace MWWorld
 
                 ESM::ExteriorCellLocation exteriorCellPos = ESM::positionToExteriorCellLocation(pos.pos[0], pos.pos[1]);
                 ESM::RefId cellId = ESM::RefId::esm3ExteriorCell(exteriorCellPos.mX, exteriorCellPos.mY);
+                mRendering->setOcclusionCullingWorldspace(ESM::Cell::sDefaultWorldspaceId);
                 mWorldScene->changeToExteriorCell(cellId, pos, true);
             }
         }
@@ -906,6 +908,7 @@ namespace MWWorld
     void World::changeToInteriorCell(
         const std::string_view cellName, const ESM::Position& position, bool adjustPlayerPos, bool changeEvent)
     {
+        mRendering->setOcclusionCullingWorldspace(ESM::RefId{});
         mPhysics->clearQueuedMovement();
         mDiscardMovements = true;
 
@@ -928,6 +931,7 @@ namespace MWWorld
     {
         const MWWorld::Cell* destinationCell = getWorldModel().getCell(cellId).getCell();
         bool exteriorCell = destinationCell->isExterior();
+        mRendering->setOcclusionCullingWorldspace(exteriorCell ? destinationCell->getWorldSpace() : ESM::RefId{});
 
         mPhysics->clearQueuedMovement();
         mDiscardMovements = true;
@@ -1078,6 +1082,7 @@ namespace MWWorld
                 }
                 else
                 {
+                    mRendering->setOcclusionCullingWorldspace(newCell->getCell()->getWorldSpace());
                     if (mWorldScene->isCellActive(*newCell))
                         mWorldScene->changePlayerCell(*newCell, pos, false);
                     else

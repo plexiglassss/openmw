@@ -667,6 +667,26 @@ namespace Terrain
             arrival.reset();
         if (arrival && !nv.getFrameStamp())
             arrival.reset(); // offscreen visitors without a frame clock keep normal synchronous semantics
+        // Seed only from entries that this exact traversal will reuse. Never
+        // seed stale asynchronous scenery or a CPU-only preload.
+        if (mPreparedViewCallback && isCullVisitor && !needsUpdate && !vd->hasChanged()
+            && !arrival)
+        {
+            bool ready = true;
+            for (unsigned int i = 0; i < vd->getNumEntries(); ++i)
+            {
+                const auto& entry = vd->getEntry(i);
+                const auto request = getChunkRequest(entry, mActiveGrid);
+                if (entry.needsRendering(asynchronous && !request.mActiveGrid,
+                        separateScenery && !request.mActiveGrid))
+                {
+                    ready = false;
+                    break;
+                }
+            }
+            if (ready)
+                mPreparedViewCallback(static_cast<osgUtil::CullVisitor&>(nv), *vd);
+        }
         for (unsigned int i = 0; i < vd->getNumEntries(); ++i)
         {
             ViewDataEntry& entry = vd->getEntry(i);

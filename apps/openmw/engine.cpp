@@ -50,6 +50,7 @@
 #include <components/stereo/stereomanager.hpp>
 
 #include <components/sceneutil/glextensions.hpp>
+#include <components/sceneutil/occlusionculling.hpp>
 #include <components/sceneutil/workqueue.hpp>
 
 #include <components/files/configurationmanager.hpp>
@@ -67,6 +68,7 @@
 
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/occlusionplanes.hpp>
 #include <components/sceneutil/screencapture.hpp>
 #include <components/sceneutil/unrefqueue.hpp>
 #include <components/sceneutil/util.hpp>
@@ -93,6 +95,8 @@
 #include "mwworld/datetimemanager.hpp"
 #include "mwworld/worldimp.hpp"
 
+#include "mwrender/objects.hpp"
+#include "mwrender/renderingmanager.hpp"
 #include "mwrender/vismask.hpp"
 
 #include "mwclass/classes.hpp"
@@ -1130,7 +1134,7 @@ void OMW::Engine::setWindowIcon()
     }
 }
 
-void OMW::Engine::prepareEngine()
+bool OMW::Engine::prepareEngine()
 {
     mStateManager = std::make_unique<MWState::StateManager>(mCfgMgr.getUserDataPath() / "saves", mContentFiles);
     mEnvironment.setStateManager(*mStateManager);
@@ -1320,38 +1324,79 @@ void OMW::Engine::prepareEngine()
 
     Loading::Listener* listener = MWBase::Environment::get().getWindowManager()->getLoadingScreen();
     Loading::AsyncListener asyncListener(*listener);
-    auto dataLoading = std::async(std::launch::async,
-        [&] { mWorld->loadData(mFileCollections, mContentFiles, mGroundcoverFiles, mEncoder.get(), &asyncListener); });
+    const bool precachePlanes = Settings::camera().mOcclusionCulling && Settings::camera().mOcclusionCullingPlanes
+        && SceneUtil::OcclusionCuller::isSupported() && !Stereo::getStereo();
+    const bool cacheDirectionalArea = Settings::camera().mOcclusionCullingEarlyPlanes;
+    const bool cacheSupplementalMeshes = cacheDirectionalArea && Settings::camera().mOcclusionCullingSupplementalMeshes;
+    std::atomic_bool canceledPrecache{ false };
+    auto dataLoading = std::async(std::launch::async, [&]() -> MWRender::OcclusionPlaneCache {
+        mWorld->loadData(mFileCollections, mContentFiles, mGroundcoverFiles, mEncoder.get(), &asyncListener);
+        if (!precachePlanes)
+            return {};
+        return MWRender::Objects::precacheOcclusionPlanes(*mResourceSystem, mWorld->getStore(), asyncListener,
+            canceledPrecache, cacheDirectionalArea, cacheSupplementalMeshes);
+    });
 
-    if (!mSkipMenu)
+    const auto pumpPrecacheQuit = [&] {
+        if (!precachePlanes)
+            return;
+        // Loading input handles window events only. Keep the native window responsive even if the
+        // worker has no progress update, and consume the quit SDL posts for a closed game window.
+        SDL_PumpEvents();
+        SDL_Event event;
+        if (SDL_PeepEvents(&event, 1, SDL_GETEVENT, SDL_QUIT, SDL_QUIT) > 0)
+            mStateManager->requestQuit();
+        if (mStateManager->hasQuitRequest() || mViewer->done())
+            canceledPrecache.store(true, std::memory_order_relaxed);
+    };
+
+    MWRender::OcclusionPlaneCache planeCache;
+    try
     {
-        std::string_view logo = Fallback::Map::getString("Movies_Company_Logo");
-        if (!logo.empty())
+        if (!mSkipMenu)
         {
-            if (mStartupScreen) mStartupScreen->finish();
-            mWindowManager->playVideo(logo, true);
+            std::string_view logo = Fallback::Map::getString("Movies_Company_Logo");
+            if (!logo.empty())
+            {
+                if (mStartupScreen) mStartupScreen->finish();
+                mWindowManager->playVideo(logo, true);
+            }
         }
-    }
 
-    listener->loadingOn();
-    listener->setProgressRange(1);
-    listener->increaseProgress(0); // Draw without inventing completed loading work.
-    if (mStartupScreen) mStartupScreen->finish();
-    {
+        pumpPrecacheQuit();
+        Loading::ScopedLoad loading(listener);
+        listener->setProgressRange(1);
+        listener->increaseProgress(0);
+        if (mStartupScreen) mStartupScreen->finish();
         using namespace std::chrono_literals;
         while (dataLoading.wait_for(50ms) != std::future_status::ready)
         {
+            pumpPrecacheQuit();
             asyncListener.update();
-            // Keep the window responsive while the loading reports no progress.
+            // Preserve the cumulative responsive progress screen.
             listener->increaseProgress(0);
         }
-        dataLoading.get();
+        planeCache = dataLoading.get();
+        pumpPrecacheQuit();
+        if (!canceledPrecache.load(std::memory_order_relaxed))
+            mSoundManager->warmStoreSounds();
     }
-    mSoundManager->warmStoreSounds();
-    listener->loadingOff();
+    catch (...)
+    {
+        // The local future joins before its captured references leave scope.
+        canceledPrecache.store(true, std::memory_order_relaxed);
+        throw;
+    }
+    if (canceledPrecache.load(std::memory_order_relaxed))
+    {
+        Log(Debug::Info) << "OcclusionPlanes: startup canceled";
+        return false;
+    }
 
     mWorld->init(mMaxRecastLogLevel, mViewer, std::move(rootNode), mWorkQueue, *mUnrefQueue,
         mCfgMgr.getUserConfigPath() / "location-rendering.yaml");
+    if (!planeCache.empty())
+        mWorld->getRenderingManager()->setOcclusionPlaneCache(std::move(planeCache));
     mEnvironment.setWorldScene(mWorld->getWorldScene());
     mWorld->setupPlayer();
     mWorld->setRandomSeed(mRandomSeed);
@@ -1377,6 +1422,7 @@ void OMW::Engine::prepareEngine()
     // starts a separate lua thread if "lua num threads" > 0
     mFrameStats = std::make_unique<OsgFrameStats>(mViewer->getViewerStats());
     mLuaWorker = std::make_unique<MWLua::Worker>(*mLuaManager);
+    return true;
 }
 
 // Initialise and enter main loop.
@@ -1410,7 +1456,13 @@ void OMW::Engine::go()
 
     mEnvironment.setFrameRateLimit(Settings::video().mFramerateLimit);
 
-    prepareEngine();
+    if (!prepareEngine())
+    {
+        // No world or Lua scripts were started, so only the user settings can have changed.
+        Settings::Manager::saveUser(mCfgMgr.getUserConfigPath() / "settings.cfg");
+        Settings::ShaderManager::get().save();
+        return;
+    }
 
 #ifdef _WIN32
     const auto* statsFile = _wgetenv(L"OPENMW_OSG_STATS_FILE");

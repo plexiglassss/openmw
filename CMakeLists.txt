@@ -52,6 +52,26 @@ option(BUILD_WITH_CODE_COVERAGE "Enable code coverage with gconv" OFF)
 option(BUILD_COMPONENTS_TESTS   "Build components library tests" OFF)
 option(BUILD_BENCHMARKS         "Build benchmarks with Google Benchmark" OFF)
 option(BUILD_NAVMESHTOOL        "Build navmesh tool" ON)
+
+# Software occlusion culling uses Intel Masked Occlusion Culling (extern/maskedoc), which is written with x86 SIMD
+# intrinsics (SSE2, AVX2, AVX-512) and builds only for x86-64. Elsewhere the library is left out and the occlusion
+# settings have no effect; see FORK-NOTES.md for what an ARM port would need.
+#
+# CMAKE_SYSTEM_PROCESSOR can name the build machine instead of the target (Visual Studio's -A ARM64, or
+# CMAKE_OSX_ARCHITECTURES), so the target is asked for first where it is known.
+if (MSVC)
+    set(OPENMW_TARGET_PROCESSOR "${MSVC_CXX_ARCHITECTURE_ID}")
+elseif (APPLE AND CMAKE_OSX_ARCHITECTURES)
+    set(OPENMW_TARGET_PROCESSOR "${CMAKE_OSX_ARCHITECTURES}")
+else()
+    set(OPENMW_TARGET_PROCESSOR "${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+if (OPENMW_TARGET_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|x64)$" AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(OPENMW_USE_MOC_DEFAULT ON)
+else()
+    set(OPENMW_USE_MOC_DEFAULT OFF)
+endif()
+option(OPENMW_USE_MOC "Build software occlusion culling with Intel Masked Occlusion Culling (x86-64 only)" ${OPENMW_USE_MOC_DEFAULT})
 option(BUILD_BULLETOBJECTTOOL   "Build Bullet object tool" ON)
 option(BUILD_OPENCS_TESTS       "Build OpenMW Construction Set tests" OFF)
 option(BUILD_OPENMW_TESTS       "Build OpenMW tests" OFF)
@@ -1013,6 +1033,9 @@ if (APPLE)
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/README.md" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/LICENSE" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
     INSTALL(FILES "${OpenMW_SOURCE_DIR}/AUTHORS.md" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
+    INSTALL(FILES "${OpenMW_SOURCE_DIR}/FORK-NOTES.md" DESTINATION "/${INSTALLED_OPENMW_APP}/..")
+    INSTALL(FILES "${OpenMW_SOURCE_DIR}/extern/maskedoc/license.txt" DESTINATION "/${INSTALLED_OPENMW_APP}/.."
+        RENAME "Intel-MaskedOcclusionCulling-LICENSE.txt")
 
     set(PLUGINS ${PLUGINS} "${INSTALLED_OPENMW_APP}/Contents/PlugIns/${QT_COCOA_PLUGIN_GROUP}/${QT_COCOA_PLUGIN_NAME}")
     set(PLUGINS ${PLUGINS} "${INSTALLED_OPENMW_APP}/Contents/PlugIns/${QT_QMACSTYLE_PLUGIN_GROUP}/${QT_QMACSTYLE_PLUGIN_NAME}")
@@ -1122,6 +1145,10 @@ elseif(NOT APPLE)
     install(FILES "${OpenMW_SOURCE_DIR}/README.md" TYPE DOC)
     install(FILES "${OpenMW_SOURCE_DIR}/LICENSE" TYPE DOC RENAME "LICENSE.txt")
     install(FILES "${OpenMW_SOURCE_DIR}/AUTHORS.md" TYPE DOC)
+    install(FILES "${OpenMW_SOURCE_DIR}/FORK-NOTES.md" TYPE DOC)
+    # Apache-2.0 requires its license to accompany binaries built with Intel Masked Occlusion Culling.
+    install(FILES "${OpenMW_SOURCE_DIR}/extern/maskedoc/license.txt" TYPE DOC
+        RENAME "Intel-MaskedOcclusionCulling-LICENSE.txt")
 
     install(FILES "${RUNTIME_OUTPUT_DIRECTORY}/CI-ID.txt" TYPE DOC OPTIONAL)
 
