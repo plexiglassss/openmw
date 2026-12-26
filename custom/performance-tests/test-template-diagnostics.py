@@ -57,7 +57,7 @@ namespace Diagnostics {
 }
 namespace osg {
     struct Object { virtual ~Object() = default; };
-    struct Node : Object { int bounds = 0; void getBound() { ++bounds; } };
+    struct Node : Object { int bounds = 0; int vertexBufferVisits = 0; void getBound() { ++bounds; } template<class T> void accept(T&) { ++vertexBufferVisits; } };
     // Non-owning doubles: each test SceneManager owns its Node for the entire call.
     template <class T> struct ref_ptr {
         T* value = nullptr;
@@ -71,6 +71,7 @@ namespace osg {
 }
 struct CanOptimizeCallback {};
 namespace SceneUtil {
+    struct UseVertexBuffersVisitor {};
     struct Compile {};
     void enqueueCompile(Compile&, const osg::ref_ptr<osg::Node>&) {}
     struct Optimizer {
@@ -101,6 +102,8 @@ struct Cache {
     void addEntryToObjectCache(std::string_view, const osg::ref_ptr<osg::Node>& value) { node = value.get(); }
 };
 struct SceneManager {
+    bool mUseVertexBuffers = false;
+    static bool isSkyModel(VFS::Path::NormalizedView path) { return path == VFS::Path::NormalizedView("meshes/sky_fixture.nif"); }
     Cache cache;
     Cache* mCache = &cache;
     osg::Node node;
@@ -223,6 +226,25 @@ int main() {
         require(waiterMetrics.calls[static_cast<std::size_t>(Stage::TemplateWait)] == 1
                 && mainMetrics.slowTemplateCount == 0 && currentMetrics == &mainMetrics,
             "wait stage or per-thread diagnostic isolation");
+    }
+    {
+        SceneManager manager;
+        manager.mUseVertexBuffers = true;
+        require(manager.getTemplate(path).get() == &manager.node && manager.node.vertexBufferVisits == 1,
+            "vertex-buffer mode not applied to a produced template");
+        require(manager.getTemplate(path).get() == &manager.node && manager.node.vertexBufferVisits == 1,
+            "vertex-buffer mode revisited an already cached template");
+    }
+    {
+        SceneManager manager;
+        require(manager.getTemplate(path).get() == &manager.node && manager.node.vertexBufferVisits == 0,
+            "default path unexpectedly applied vertex-buffer mode");
+    }
+    {
+        SceneManager manager;
+        manager.mUseVertexBuffers = true;
+        require(manager.getTemplate(VFS::Path::NormalizedView("meshes/sky_fixture.nif")).get() == &manager.node
+            && manager.node.vertexBufferVisits == 0, "sky model visited");
     }
     require(currentMetrics == nullptr, "production template diagnostics leaked TLS");
     std::cout << "PASS: actual getTemplate body; uncaptured calls,10000 fast hits,cache recheck,producer,"

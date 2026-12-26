@@ -67,7 +67,8 @@
     "custom/rc2/verify-source.py": "8edaf8445416bd979fb8facdc5a62c1d08898b68",
     "custom/rc2/verify-startup-package.py": "815b3980b0a1fc3d188a2e0b1b1ad93803b1bc31",
     "docs/source/reference/modding/settings/models.rst": "65b767d05a4637d2d53745a4b805288dffde7793",
-    "files/settings-default.cfg": "728c62ea781dc84488fd8d2b8031ed5a7c817a36"
+    "files/settings-default.cfg": "728c62ea781dc84488fd8d2b8031ed5a7c817a36",
+    "custom/performance-tests/test-template-diagnostics.py": "f4cd83709c634a486c1d211d66f6091d7ec56e9e"
   },
   "reviewed_package_updates": {
     "resources/shaders/lib/core/fragment.glsl": "files/shaders/lib/core/fragment.glsl",
