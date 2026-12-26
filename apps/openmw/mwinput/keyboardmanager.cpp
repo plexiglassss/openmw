@@ -1,6 +1,6 @@
 #include "keyboardmanager.hpp"
 
-#include <cctype>
+#include <SDL_keyboard.h>
 
 #include <MyGUI_InputManager.h>
 
@@ -23,7 +23,7 @@ namespace MWInput
 
     void KeyboardManager::textInput(const SDL_TextInputEvent& arg)
     {
-        if (mConsumedActivate != SDL_SCANCODE_UNKNOWN
+        if (!SDL_IsTextInputActive() || mConsumedActivate != SDL_SCANCODE_UNKNOWN
             || MWBase::Environment::get().getInputManager()->isCapturingBinding())
             return;
         MyGUI::UString ustring(&arg.text[0]);
@@ -32,77 +32,134 @@ namespace MWInput
             MyGUI::InputManager::getInstance().injectKeyPress(MyGUI::KeyCode::None, *it);
     }
 
+    namespace
+    {
+        // Text-owned modifiers must not leak into a fresh Lua shortcut after focus leaves.
+        SDL_Keysym shortcutKey(SDL_Keysym key, const Misc::TextInputKeys<SDL_NUM_SCANCODES>& keys)
+        {
+            if (keys.blocked(SDL_SCANCODE_LSHIFT)) key.mod &= ~KMOD_LSHIFT;
+            if (keys.blocked(SDL_SCANCODE_RSHIFT)) key.mod &= ~KMOD_RSHIFT;
+            if (keys.blocked(SDL_SCANCODE_LCTRL)) key.mod &= ~KMOD_LCTRL;
+            if (keys.blocked(SDL_SCANCODE_RCTRL)) key.mod &= ~KMOD_RCTRL;
+            if (keys.blocked(SDL_SCANCODE_LALT)) key.mod &= ~KMOD_LALT;
+            if (keys.blocked(SDL_SCANCODE_RALT)) key.mod &= ~KMOD_RALT;
+            if (keys.blocked(SDL_SCANCODE_LGUI)) key.mod &= ~KMOD_LGUI;
+            if (keys.blocked(SDL_SCANCODE_RGUI)) key.mod &= ~KMOD_RGUI;
+            return key;
+        }
+    }
+
     void KeyboardManager::keyPressed(const SDL_KeyboardEvent& arg)
     {
-        if (MWBase::Environment::get().getInputManager()->captureBinding(0, arg.keysym.scancode, true))
-            return;
-        if (mConsumedActivate == arg.keysym.scancode)
-            return;
-        if (!arg.repeat && mBindingsManager->getKeyBinding(A_Activate) == arg.keysym.scancode
-            && !(arg.keysym.mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI))
-            && MWBase::Environment::get().getWindowManager()->onActivateKey())
+        auto input = MWBase::Environment::get().getInputManager();
+        auto& keys = input->textInputKeys();
+        const auto code = arg.keysym.scancode;
+        const bool editing = SDL_IsTextInputActive() == SDL_TRUE;
+        const bool detecting = mBindingsManager->isDetectingBindingState();
+        keys.keyDown(code, arg.repeat != 0, editing || input->isCapturingBinding() || detecting);
+        if (input->captureBinding(0, code, true))
         {
-            mConsumedActivate = arg.keysym.scancode;
+            keys.claim(code);
             return;
         }
-        // HACK: to make default keybinding for the console work without printing an extra "^" upon closing
-        // This assumes that SDL_TextInput events always come *after* the key event
-        // (which is somewhat reasonable, and hopefully true for all SDL platforms)
-        auto kc = SDLUtil::sdlKeyToMyGUI(arg.keysym.sym);
-        if (mBindingsManager->getKeyBinding(A_Console) == arg.keysym.scancode
-            // HACK: allow upper case variant of console keybinding.
-            && (arg.keysym.mod & KMOD_SHIFT) == 0 && MWBase::Environment::get().getWindowManager()->isConsoleMode())
+        if (mConsumedActivate == code)
+            return;
+        if (detecting)
+        {
+            // Explicit native rebinding takes priority over an editor behind the prompt.
+            if (!arg.repeat)
+                mBindingsManager->keyPressed(arg);
+            return;
+        }
+        if (!editing && keys.blocked(code))
+            return; // no repeat or shortcut when an editor/capture-owned key outlives focus
+
+        auto window = MWBase::Environment::get().getWindowManager();
+        const bool consoleToggle = mBindingsManager->getKeyBinding(A_Console) == code
+            && (arg.keysym.mod & KMOD_SHIFT) == 0 && window->isConsoleMode();
+        const bool nativeEscape = code == SDL_SCANCODE_ESCAPE && mBindingsManager->getKeyBinding(A_GameMenu) == code;
+        if (!editing && !arg.repeat && mBindingsManager->getKeyBinding(A_Activate) == code
+            && !(shortcutKey(arg.keysym, keys).mod & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI))
+            && window->onActivateKey())
+        {
+            mConsumedActivate = code;
+            keys.claim(code);
+            return;
+        }
+
+        // Keep the normal Escape and console-close actions, but never dispatch
+        // their text-owned keyboard events as Lua shortcuts.
+        if (consoleToggle)
             SDL_StopTextInput();
 
-        bool consumed = SDL_IsTextInputActive() && // Little trick to check if key is printable
-            (!(SDLK_SCANCODE_MASK & arg.keysym.sym) &&
-                // Don't trust isprint for symbols outside the extended ASCII range
-                ((kc == MyGUI::KeyCode::None && arg.keysym.sym > 0xff)
-                    || (arg.keysym.sym >= 0 && arg.keysym.sym <= 255 && std::isprint(arg.keysym.sym))));
-        if (kc != MyGUI::KeyCode::None && !mBindingsManager->isDetectingBindingState())
+        bool consumed = editing && !(nativeEscape || consoleToggle);
+        const auto kc = SDLUtil::sdlKeyToMyGUI(arg.keysym.sym);
+        if (kc != MyGUI::KeyCode::None)
         {
-            if (MWBase::Environment::get().getWindowManager()->injectKeyPress(kc, 0, arg.repeat))
+            if (window->injectKeyPress(kc, 0, arg.repeat))
                 consumed = true;
-            mBindingsManager->setPlayerControlsEnabled(!consumed);
+            if (!editing || nativeEscape || consoleToggle)
+                mBindingsManager->setPlayerControlsEnabled(!consumed);
         }
-
         if (arg.repeat)
             return;
 
-        MWBase::InputManager* input = MWBase::Environment::get().getInputManager();
-        if (!input->controlsDisabled() && !consumed)
-            mBindingsManager->keyPressed(arg);
-
-        if (!consumed)
+        // Example: Tab moves focus into an edit widget during GUI dispatch.
+        if (!editing && SDL_IsTextInputActive())
         {
-            MWBase::Environment::get().getLuaManager()->inputEvent(
-                { MWBase::LuaManager::InputEvent::KeyPressed, arg.keysym });
+            keys.claim(code);
+            consumed = true;
         }
-
+        if (!input->controlsDisabled() && !consumed)
+        {
+            keys.nativePressed(code);
+            mBindingsManager->keyPressed(arg);
+        }
+        if (!consumed && !editing)
+        {
+            keys.luaPressed(code);
+            MWBase::Environment::get().getLuaManager()->inputEvent(
+                { MWBase::LuaManager::InputEvent::KeyPressed, shortcutKey(arg.keysym, keys) });
+        }
         input->setJoystickLastUsed(false);
+    }
+
+    bool KeyboardManager::allowGlobalKeyDown(SDL_Scancode code) const
+    {
+        auto input = MWBase::Environment::get().getInputManager();
+        return !SDL_IsTextInputActive() && !input->isCapturingBinding()
+            && !input->textInputKeys().blocked(code);
     }
 
     void KeyboardManager::keyReleased(const SDL_KeyboardEvent& arg)
     {
+        auto input = MWBase::Environment::get().getInputManager();
+        auto& keys = input->textInputKeys();
+        const auto release = keys.keyUp(arg.keysym.scancode, SDL_IsTextInputActive() == SDL_TRUE);
         if (mConsumedActivate == arg.keysym.scancode)
         {
             mConsumedActivate = SDL_SCANCODE_UNKNOWN;
             return;
         }
-        if (MWBase::Environment::get().getInputManager()->captureBinding(0, arg.keysym.scancode, false))
+        if (input->captureBinding(0, arg.keysym.scancode, false))
         {
-            // The corresponding down may predate capture. Always clear native held state.
-            mBindingsManager->keyReleased(arg);
+            if (release.releaseNative)
+                mBindingsManager->keyReleased(arg);
             MyGUI::InputManager::getInstance().injectKeyRelease(SDLUtil::sdlKeyToMyGUI(arg.keysym.sym));
             return;
         }
-        MWBase::Environment::get().getInputManager()->setJoystickLastUsed(false);
-        auto kc = SDLUtil::sdlKeyToMyGUI(arg.keysym.sym);
-
+        input->setJoystickLastUsed(false);
+        const auto kc = SDLUtil::sdlKeyToMyGUI(arg.keysym.sym);
         if (!mBindingsManager->isDetectingBindingState())
-            mBindingsManager->setPlayerControlsEnabled(!MyGUI::InputManager::getInstance().injectKeyRelease(kc));
-        mBindingsManager->keyReleased(arg);
-        MWBase::Environment::get().getLuaManager()->inputEvent(
-            { MWBase::LuaManager::InputEvent::KeyReleased, arg.keysym });
+        {
+            const bool guiConsumed = MyGUI::InputManager::getInstance().injectKeyRelease(kc);
+            if (!SDL_IsTextInputActive() && !release.suppressLua)
+                mBindingsManager->setPlayerControlsEnabled(!guiConsumed);
+        }
+        if (release.releaseNative)
+            mBindingsManager->keyReleased(arg);
+        if (!release.suppressLua)
+            MWBase::Environment::get().getLuaManager()->inputEvent(
+                { MWBase::LuaManager::InputEvent::KeyReleased, shortcutKey(arg.keysym, keys) });
     }
 }

@@ -59,6 +59,7 @@ namespace MWInput
         void update(float dt, bool disableControls, bool disableEvents = false) override;
 
         void changeInputMode(bool guiMode) override;
+        void textInputFocusGained() override;
 
         void setCursorMode(MWBase::CursorMode mode) override;
         MWBase::CursorMode getCursorMode() const override;

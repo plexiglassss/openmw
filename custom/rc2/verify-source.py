@@ -39,7 +39,41 @@ def run(phase):
     for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
-    active_candidate = final
+    text_candidate = final
+    text_base = plan["text_input_base"]
+    check(text_base == "342591ce6b33c01633e5514eb2edf580e504847b", "Unexpected text input cumulative baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", text_base, "HEAD"], cwd=ROOT, check=True)
+    active_candidate = tree(text_base)
+    text_changes = plan["reviewed_text_input_blobs"]
+    check(set(text_changes) == {
+        ".github/workflows/push.yml",
+        "apps/openmw/mwbase/environment.hpp",
+        "apps/openmw/mwbase/inputmanager.hpp",
+        "apps/openmw/mwgui/windowmanagerimp.cpp",
+        "apps/openmw/mwinput/inputmanagerimp.cpp",
+        "apps/openmw/mwinput/inputmanagerimp.hpp",
+        "apps/openmw/mwinput/keyboardmanager.cpp",
+        "apps/openmw/mwinput/keyboardmanager.hpp",
+        "apps/openmw/mwlua/inputbindings.cpp",
+        "apps/openmw_tests/mwgui/testluauilayout.cpp",
+        "components/lua_ui/textedit.hpp",
+        "components/lua_ui/textinputfocus.hpp",
+        "components/misc/textinputkeys.hpp",
+        "components/sdlutil/events.hpp",
+        "components/sdlutil/sdlinputwrapper.cpp",
+        "components/sdlutil/sdlinputwrapper.hpp",
+        "custom/text-input-focus/test-ownership.cpp",
+        "custom/rc2/verify-source.py",
+    }, "Unexpected text input review scope")
+    changed = {p for p in set(text_candidate) | set(active_candidate)
+               if text_candidate.get(p) != active_candidate.get(p)}
+    check(changed == set(text_changes) | {"custom/rc2/source-plan.json"}, "Unexpected text input changes")
+    for path, expected in text_changes.items():
+        check(text_candidate.get(path) == ("100644", expected), "Text input file mismatch: " + path)
+    prior = json.loads(git("show", text_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "text_input_base": text_base, "reviewed_text_input_blobs": text_changes},
+          "Historical active-play source plan changed")
+    plan = prior
     active_base = plan["active_play_base"]
     check(active_base == "5267d16a7c9171500165ae4de7bbd122174092e4", "Unexpected cumulative startup baseline")
     subprocess.run(["git", "merge-base", "--is-ancestor", active_base, "HEAD"], cwd=ROOT, check=True)
@@ -204,7 +238,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = active_candidate
+    final = text_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

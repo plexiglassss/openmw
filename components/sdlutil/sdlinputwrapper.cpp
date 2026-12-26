@@ -120,10 +120,15 @@ namespace SDLUtil
                 case SDL_KEYDOWN:
                     mKeyboardListener->keyPressed(evt.key);
 
-                    if (!isModifierHeld(KMOD_ALT) && evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
+                    if (evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
                     {
-                        mViewer->getEventQueue()->keyPress(
-                            osgGA::GUIEventAdapter::KEY_F1 + (evt.key.keysym.sym - SDLK_F1));
+                        const auto index = evt.key.keysym.sym - SDLK_F1;
+                        const bool allowed = !isModifierHeld(KMOD_ALT)
+                            && mKeyboardListener->allowGlobalKeyDown(evt.key.keysym.scancode);
+                        if (!evt.key.repeat)
+                            mViewerFunctionKeys.set(index, allowed);
+                        if (allowed && mViewerFunctionKeys.test(index))
+                            mViewer->getEventQueue()->keyPress(osgGA::GUIEventAdapter::KEY_F1 + index);
                     }
 
                     break;
@@ -132,10 +137,13 @@ namespace SDLUtil
                     {
                         mKeyboardListener->keyReleased(evt.key);
 
-                        if (!isModifierHeld(KMOD_ALT) && evt.key.keysym.sym >= SDLK_F1
-                            && evt.key.keysym.sym <= SDLK_F12)
-                            mViewer->getEventQueue()->keyRelease(
-                                osgGA::GUIEventAdapter::KEY_F1 + (evt.key.keysym.sym - SDLK_F1));
+                        if (evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
+                        {
+                            const auto index = evt.key.keysym.sym - SDLK_F1;
+                            if (mViewerFunctionKeys.test(index))
+                                mViewer->getEventQueue()->keyRelease(osgGA::GUIEventAdapter::KEY_F1 + index);
+                            mViewerFunctionKeys.reset(index);
+                        }
                     }
 
                     break;

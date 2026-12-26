@@ -56,6 +56,7 @@
 
 #include <components/lua_ui/util.hpp>
 #include <components/lua_ui/widget.hpp>
+#include <components/lua_ui/textinputfocus.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -2015,21 +2016,19 @@ namespace MWGui
 
     void WindowManager::onKeyFocusChanged(MyGUI::Widget* widget)
     {
-        bool capturesInput = false;
-        if (widget)
-        {
-            LuaUi::WidgetExtension* luaWidget = dynamic_cast<LuaUi::WidgetExtension*>(widget);
-            if (luaWidget)
-                capturesInput = luaWidget->isTextInput();
-            else
-                capturesInput = widget->castType<MyGUI::EditBox>(false);
-        }
+        const bool capturesInput = LuaUi::isTextInputFocus(widget);
 
         // The SDL_IsTextInputActive() check helps to avoid duplicate calls in SDL2.
         // This may no longer be required when switching to SDL3 where the function
         // has also been renamed to SDL_TextInputActive() and returns bool instead
         // of SDL_bool.
 
+        if (capturesInput)
+        {
+            auto& environment = MWBase::Environment::get();
+            if (environment.hasInputManager())
+                environment.getInputManager()->textInputFocusGained();
+        }
         const bool inputActive = SDL_IsTextInputActive() == SDL_TRUE;
         if (capturesInput == inputActive)
             return;
@@ -2740,7 +2739,10 @@ namespace MWGui
             && mDialogueWindow->onChoiceKeyPress(key, repeat))
             return true;
 
-        if (!mKeyboardNavigation->injectKeyPress(key, text, repeat))
+        // Editing keys belong to the focused editor, not keyboard navigation.
+        // Keep Tab's existing focus navigation (including AcceptTab).
+        const bool editing = SDL_IsTextInputActive() && key != MyGUI::KeyCode::Tab;
+        if (editing || !mKeyboardNavigation->injectKeyPress(key, text, repeat))
         {
             MyGUI::Widget* focus = MyGUI::InputManager::getInstance().getKeyFocusWidget();
             bool widgetActive = MyGUI::InputManager::getInstance().injectKeyPress(key, text);

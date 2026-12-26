@@ -14,7 +14,7 @@ namespace LuaUi
         MYGUI_RTTI_DERIVED(LuaTextEdit)
 
     public:
-        bool isTextInput() override { return mEditBox->getEditStatic(); }
+        bool isTextInput() override { return mEditBox && !mEditBox->getEditStatic(); }
         // Measuring an autosized editor can reformat text and move its scroll
         // position. Keep the established pass sequence for editable controls.
         bool allowsLayoutReuse() const override { return false; }

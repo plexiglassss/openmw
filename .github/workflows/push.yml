@@ -1,7 +1,7 @@
 name: OpenMW RC2 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -680,6 +680,15 @@ jobs:
           Remove-Item Env:OPENMW_LUA_UI_LEGACY_LAYOUT,Env:OPENMW_LUA_UI_LEGACY_UPDATES,Env:OPENMW_COMBINED_PERFORMANCE,Env:OPENMW_LUA_CELL_QUERY_CACHE -ErrorAction SilentlyContinue
           ./build/openmw-tests.exe --gtest_output=xml:openmw-tests.xml
           if ($LASTEXITCODE) { throw 'Engine regressions failed' }
+          cl /nologo /std:c++20 /EHsc /I. custom/text-input-focus/test-ownership.cpp /Fe:text-input-ownership.exe
+          if ($LASTEXITCODE) { throw 'Text input ownership regression did not compile' }
+          ./text-input-ownership.exe *> text-input-ownership.log
+          if ($LASTEXITCODE) { throw 'Text input ownership regression failed' }
+          ./build/openmw-tests.exe --gtest_filter=LuaUiLayoutTest.TextFocusDistinguishesEditableAndStaticWidgets --gtest_output=xml:text-input-focus.xml
+          if ($LASTEXITCODE) { throw 'Text focus native MyGUI regression failed' }
+          [xml]$focusTests = Get-Content -Raw text-input-focus.xml
+          if ($focusTests.testsuites.tests -ne '1' -or $focusTests.testsuites.failures -ne '0' -or $focusTests.testsuites.disabled -ne '0') { throw 'Required native MyGUI focus test did not execute' }
+
           python custom/053-backports/verify-tests.py
           if ($LASTEXITCODE) { throw 'Selected 0.53 backport native regressions did not execute successfully' }
           try {
@@ -945,6 +954,7 @@ jobs:
           Copy-Item lookup-*.xml install/
           Copy-Item shrine-tooltips-source-manifest.json install/
           Copy-Item dialogue-colours-source-manifest.json,components-tests.xml,openmw-tests.xml install/
+          Copy-Item text-input-ownership.log,text-input-focus.xml install/
           Copy-Item dialogue-response-history-tests.json install/
           Copy-Item custom/lockable-keys/README.md install/LOCKABLE-KEY-PERSISTENCE.md
           Copy-Item custom/gpu-skinning/README.md install/GPU-SKINNING.md

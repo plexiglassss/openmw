@@ -1,6 +1,7 @@
 #include "inputbindings.hpp"
 
 #include <SDL_events.h>
+#include <SDL_keyboard.h>
 #include <SDL_gamecontroller.h>
 #include <SDL_mouse.h>
 #include <MyGUI_LanguageManager.h>
@@ -264,19 +265,31 @@ namespace MWLua
 
         api["isIdle"] = [input]() { return input->isIdle(); };
         api["isActionPressed"] = [input](int action) { return !input->isCapturingBinding() && input->actionIsActive(action); };
-        api["isKeyPressed"] = [input](SDL_Scancode code) -> bool {
-            if (input->isCapturingBinding()) return false;
+        const auto keyPressed = [input](SDL_Scancode code) -> bool {
+            if (input->isCapturingBinding())
+                return false;
             int maxCode;
             const auto* state = SDL_GetKeyboardState(&maxCode);
-            if (code >= 0 && code < maxCode)
-                return state[code] != 0;
-            else
-                return false;
+            return code >= 0 && code < maxCode
+                && input->textInputKeys().poll(code, state[code] != 0, SDL_IsTextInputActive() == SDL_TRUE);
         };
-        api["isShiftPressed"] = []() -> bool { return SDL_GetModState() & KMOD_SHIFT; };
-        api["isCtrlPressed"] = []() -> bool { return SDL_GetModState() & KMOD_CTRL; };
-        api["isAltPressed"] = []() -> bool { return SDL_GetModState() & KMOD_ALT; };
-        api["isSuperPressed"] = []() -> bool { return SDL_GetModState() & KMOD_GUI; };
+        api["isKeyPressed"] = keyPressed;
+        const auto modifierPressed = [input](SDL_Scancode code, SDL_Keymod mod) {
+            return !input->isCapturingBinding() && input->textInputKeys().poll(
+                code, (SDL_GetModState() & mod) != 0, SDL_IsTextInputActive() == SDL_TRUE);
+        };
+        api["isShiftPressed"] = [modifierPressed]() {
+            return modifierPressed(SDL_SCANCODE_LSHIFT, KMOD_LSHIFT) || modifierPressed(SDL_SCANCODE_RSHIFT, KMOD_RSHIFT);
+        };
+        api["isCtrlPressed"] = [modifierPressed]() {
+            return modifierPressed(SDL_SCANCODE_LCTRL, KMOD_LCTRL) || modifierPressed(SDL_SCANCODE_RCTRL, KMOD_RCTRL);
+        };
+        api["isAltPressed"] = [modifierPressed]() {
+            return modifierPressed(SDL_SCANCODE_LALT, KMOD_LALT) || modifierPressed(SDL_SCANCODE_RALT, KMOD_RALT);
+        };
+        api["isSuperPressed"] = [modifierPressed]() {
+            return modifierPressed(SDL_SCANCODE_LGUI, KMOD_LGUI) || modifierPressed(SDL_SCANCODE_RGUI, KMOD_RGUI);
+        };
         api["isControllerButtonPressed"] = [input](int button) {
             return !input->isCapturingBinding() && input->isControllerButtonPressed(static_cast<SDL_GameControllerButton>(button));
         };

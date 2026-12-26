@@ -12,6 +12,7 @@
 #include <components/lua_ui/resources.hpp>
 #include <components/lua_ui/util.hpp>
 #include <components/lua_ui/widget.hpp>
+#include <components/lua_ui/textinputfocus.hpp>
 #include <components/misc/combinedperformance.hpp>
 
 #include <MyGUI_DataFileStream.h>
@@ -1148,6 +1149,38 @@ namespace LuaUi
             EXPECT_GT(movedStats.calculated, 0u);
             RecordProperty("moved_layout_calculations", std::to_string(movedStats.calculated));
             RecordProperty("moved_layout_reuses", std::to_string(movedStats.reused));
+        }
+
+        TEST_F(LuaUiLayoutTest, TextFocusDistinguishesEditableAndStaticWidgets)
+        {
+            run(R"(
+                editable=element {name='editable',type='LuaTextEdit',layer='LuaUiTest',props={size=vec2(160,30),text='abc'}}
+                readonly=element {name='readonly',type='LuaTextEdit',layer='LuaUiTest',props={size=vec2(160,30),text='label',readOnly=true}}
+                roots={editable,readonly}; refresh(editable); refresh(readonly)
+            )");
+            const auto editable = mLua["editable"].get<std::shared_ptr<Element>>();
+            const auto readonly = mLua["readonly"].get<std::shared_ptr<Element>>();
+            const auto inner = [](MyGUI::Widget* wrapper) -> MyGUI::EditBox* {
+                for (std::size_t i = 0; i < wrapper->getChildCount(); ++i)
+                    if (auto* edit = dynamic_cast<MyGUI::EditBox*>(wrapper->getChildAt(i)))
+                        return edit;
+                return nullptr;
+            };
+            auto* edit = inner(editable->mRoot->widget());
+            auto* label = inner(readonly->mRoot->widget());
+            ASSERT_NE(edit, nullptr);
+            ASSERT_NE(label, nullptr);
+            EXPECT_TRUE(isTextInputFocus(editable->mRoot->widget()));
+            EXPECT_TRUE(isTextInputFocus(edit));
+            EXPECT_FALSE(isTextInputFocus(readonly->mRoot->widget()));
+            EXPECT_FALSE(isTextInputFocus(label));
+            EXPECT_FALSE(isTextInputFocus(nullptr));
+            MyGUI::InputManager::getInstance().setKeyFocusWidget(edit);
+            EXPECT_TRUE(isTextInputFocus(MyGUI::InputManager::getInstance().getKeyFocusWidget()));
+            MyGUI::InputManager::getInstance().injectKeyPress(MyGUI::KeyCode::None, 'x');
+            EXPECT_NE(edit->getCaption().asUTF8(), "abc");
+            MyGUI::InputManager::getInstance().setKeyFocusWidget(nullptr);
+            EXPECT_FALSE(isTextInputFocus(MyGUI::InputManager::getInstance().getKeyFocusWidget()));
         }
 
         TEST_F(LuaUiLayoutTest, RetainedTextEditorsKeepCaretSelectionAndScrollPasses)

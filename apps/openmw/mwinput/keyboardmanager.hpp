@@ -17,6 +17,7 @@ namespace MWInput
         void textInput(const SDL_TextInputEvent& arg) override;
         void keyPressed(const SDL_KeyboardEvent& arg) override;
         void keyReleased(const SDL_KeyboardEvent& arg) override;
+        bool allowGlobalKeyDown(SDL_Scancode code) const override;
 
     private:
         BindingsManager* mBindingsManager;

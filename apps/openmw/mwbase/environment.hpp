@@ -121,6 +121,7 @@ namespace MWBase
 
         Misc::NotNullPtr<Journal> getJournal() const { return mJournal; }
 
+        bool hasInputManager() const { return mInputManager != nullptr; }
         Misc::NotNullPtr<InputManager> getInputManager() const { return mInputManager; }
 
         Misc::NotNullPtr<StateManager> getStateManager() const { return mStateManager; }
