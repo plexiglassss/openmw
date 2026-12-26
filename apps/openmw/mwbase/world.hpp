@@ -125,6 +125,7 @@ namespace MWBase
             std::string name;
             float x, y; // world position
             ESM::RefId dest;
+            ESM::RefId doorId;
         };
 
         World() {}
@@ -319,6 +320,9 @@ namespace MWBase
         ///< Queues movement for \a ptr (in local space), to be applied in the next call to
         /// doPhysics.
 
+        /// World-space velocity measured during the last physics step, or zero if unavailable.
+        virtual osg::Vec3f getActorVelocity(const MWWorld::ConstPtr& ptr) const = 0;
+
         virtual void updateAnimatedCollisionShape(const MWWorld::Ptr& ptr) = 0;
 
         virtual const MWPhysics::RayCastingInterface* getRayCasting() const = 0;
@@ -326,6 +330,10 @@ namespace MWBase
         virtual bool castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
             bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList = {})
             = 0;
+
+        // All endpoints share an origin, ignore set, and reference eye for terrain selection.
+        virtual void castRenderingRays(std::span<MWPhysics::RayCastingResult> out, const osg::Vec3f& origin,
+            std::span<const osg::Vec3f> ends, std::span<const MWWorld::Ptr> ignore) = 0;
 
         virtual void setActorCollisionMode(const MWWorld::Ptr& ptr, bool internal, bool external) = 0;
         virtual bool isActorCollisionEnabled(const MWWorld::Ptr& ptr) = 0;

@@ -1,0 +1,19 @@
+name: RC2 Windows native compile
+on:
+  push:
+    branches: [openmw-0.52-rc2-custom]
+    paths:
+      - .github/workflows/rc2-compile.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  BuildAndUnitTests:
+    uses: ./.github/workflows/windows.yml
+    with:
+      image: "2022"
+      msvc: "2022"
+      build-type: Release
+      package: false
+      release: false

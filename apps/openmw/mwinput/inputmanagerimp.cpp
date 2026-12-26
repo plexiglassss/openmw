@@ -101,6 +101,22 @@ namespace MWInput
         return mControllerManager->gamepadGuiCursorEnabled();
     }
 
+    void InputManager::textInputFocusGained()
+    {
+        const auto held = textInputKeys().focusEntered();
+        if (held.none())
+            return;
+        for (int code = 0; code < SDL_NUM_SCANCODES; ++code)
+        {
+            if (!held.test(code))
+                continue;
+            SDL_KeyboardEvent release{};
+            release.type = SDL_KEYUP;
+            release.keysym.scancode = static_cast<SDL_Scancode>(code);
+            mBindingsManager->keyReleased(release);
+        }
+    }
+
     void InputManager::changeInputMode(bool guiMode)
     {
         if (guiMode)
@@ -175,6 +191,11 @@ namespace MWInput
     std::string_view InputManager::getActionDescription(int action) const
     {
         return mBindingsManager->getActionDescription(action);
+    }
+
+    int InputManager::getActionBinding(int action, int device) const
+    {
+        return mBindingsManager->getActionBinding(action, device);
     }
 
     std::string InputManager::getActionKeyBindingName(int action) const

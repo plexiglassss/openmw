@@ -1,0 +1,301 @@
+"""Verify all RC1 custom-only and RC2 upstream-only source blobs and both historical ancestors."""
+from pathlib import Path
+import hashlib
+import json
+import subprocess
+import argparse
+
+ROOT = Path(__file__).resolve().parents[2]
+PLAN_PATH = ROOT / "custom/rc2/source-plan.json"
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT)
+
+def check(value, reason):
+    if not value:
+        raise ValueError(reason)
+
+def tree(ref):
+    out = {}
+    for row in git("ls-tree", "-r", "-z", ref).split(b"\0"):
+        if row:
+            metadata, name = row.split(b"\t", 1)
+            mode, kind, sha = metadata.decode().split()
+            check(kind == "blob", "Unexpected non-file record: " + name.decode())
+            out[name.decode()] = (mode, sha)
+    return out
+
+def git_blob(data):
+    return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+
+def run(phase):
+    plan = json.loads(PLAN_PATH.read_text())
+    base, custom, upstream = (plan[key] for key in ("upstream_rc1", "custom_rc1", "upstream_rc2"))
+    commit = git("rev-parse", "HEAD").decode().strip()
+    for historical in (base, custom, upstream, plan["merge_commit"]):
+        subprocess.run(["git", "merge-base", "--is-ancestor", historical, "HEAD"], cwd=ROOT, check=True)
+    check(git("show", "-s", "--format=%P", plan["merge_commit"]).decode().split()
+          == ["ad063e67f88412bf9f7120167dfd5550a05947c7", upstream], "Original RC2 merge parents changed")
+    for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
+        check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
+    old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
+    ci_candidate = final
+    ci_base = plan["text_input_ci_base"]
+    check(ci_base == "fe205205da5dffa5346a250021ee46ca86915442", "Unexpected text input CI baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", ci_base, "HEAD"], cwd=ROOT, check=True)
+    text_candidate = tree(ci_base)
+    ci_changes = plan["reviewed_text_input_ci_blobs"]
+    check(set(ci_changes) == {
+        "apps/openmw_tests/mwgui/testluauilayout.cpp",
+        "custom/town-performance/verify-layout-parity.py",
+        "custom/rc2/verify-source.py",
+    }, "Unexpected text input CI review scope")
+    changed = {p for p in set(ci_candidate) | set(text_candidate)
+               if ci_candidate.get(p) != text_candidate.get(p)}
+    check(changed == set(ci_changes) | {"custom/rc2/source-plan.json"}, "Unexpected text input CI changes")
+    for path, expected in ci_changes.items():
+        check(ci_candidate.get(path) == (text_candidate[path][0], expected), "Text input CI file mismatch: " + path)
+    prior = json.loads(git("show", ci_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "text_input_ci_base": ci_base, "reviewed_text_input_ci_blobs": ci_changes},
+          "Historical text input source plan changed")
+    plan = prior
+    text_base = plan["text_input_base"]
+    check(text_base == "342591ce6b33c01633e5514eb2edf580e504847b", "Unexpected text input cumulative baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", text_base, "HEAD"], cwd=ROOT, check=True)
+    active_candidate = tree(text_base)
+    text_changes = plan["reviewed_text_input_blobs"]
+    check(set(text_changes) == {
+        ".github/workflows/push.yml",
+        "apps/openmw/mwbase/environment.hpp",
+        "apps/openmw/mwbase/inputmanager.hpp",
+        "apps/openmw/mwgui/windowmanagerimp.cpp",
+        "apps/openmw/mwinput/inputmanagerimp.cpp",
+        "apps/openmw/mwinput/inputmanagerimp.hpp",
+        "apps/openmw/mwinput/keyboardmanager.cpp",
+        "apps/openmw/mwinput/keyboardmanager.hpp",
+        "apps/openmw/mwlua/inputbindings.cpp",
+        "apps/openmw_tests/mwgui/testluauilayout.cpp",
+        "components/lua_ui/textedit.hpp",
+        "components/lua_ui/textinputfocus.hpp",
+        "components/misc/textinputkeys.hpp",
+        "components/sdlutil/events.hpp",
+        "components/sdlutil/sdlinputwrapper.cpp",
+        "components/sdlutil/sdlinputwrapper.hpp",
+        "custom/text-input-focus/test-ownership.cpp",
+        "custom/rc2/verify-source.py",
+    }, "Unexpected text input review scope")
+    changed = {p for p in set(text_candidate) | set(active_candidate)
+               if text_candidate.get(p) != active_candidate.get(p)}
+    check(changed == set(text_changes) | {"custom/rc2/source-plan.json"}, "Unexpected text input changes")
+    for path, expected in text_changes.items():
+        check(text_candidate.get(path) == ("100644", expected), "Text input file mismatch: " + path)
+    prior = json.loads(git("show", text_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "text_input_base": text_base, "reviewed_text_input_blobs": text_changes},
+          "Historical active-play source plan changed")
+    plan = prior
+    active_base = plan["active_play_base"]
+    check(active_base == "5267d16a7c9171500165ae4de7bbd122174092e4", "Unexpected cumulative startup baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", active_base, "HEAD"], cwd=ROOT, check=True)
+    startup_candidate = tree(active_base)
+    active = plan["reviewed_active_play_blobs"]
+    check(set(active) == {
+        ".github/workflows/push.yml",
+        "apps/components_tests/lua/testlua.cpp",
+        "apps/openmw/mwlua/magicbindings.cpp",
+        "apps/openmw/mwmechanics/activespellreadcache.hpp",
+        "apps/openmw/mwmechanics/activespells.hpp",
+        "components/lua/luastate.cpp",
+        "components/lua/scriptscontainer.cpp",
+        "custom/rc2/verify-source.py",
+    },
+          "Unexpected active play review scope")
+    changed = {p for p in set(active_candidate) | set(startup_candidate)
+               if active_candidate.get(p) != startup_candidate.get(p)}
+    check(changed == set(active) | {"custom/rc2/source-plan.json"}, "Unexpected active play changes")
+    for path, expected in active.items():
+        check(active_candidate.get(path) == (startup_candidate[path][0], expected), "Active play file mismatch: " + path)
+    prior = json.loads(git("show", active_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "active_play_base": active_base, "reviewed_active_play_blobs": active},
+          "Historical startup source plan changed")
+    plan = prior
+    startup_base = plan["startup_timing_base"]
+    check(startup_base == "81e17f08d886a9cc2cb8e6089c0e281bc7b03cde", "Unexpected startup timing baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", startup_base, "HEAD"], cwd=ROOT, check=True)
+    final = tree(startup_base)
+    startup = plan["reviewed_startup_timing_blobs"]
+    check(set(startup) == {
+        "apps/openmw/engine.cpp", "apps/openmw/main.cpp", "apps/openmw/options.cpp",
+        "apps/openmw/mwworld/worldimp.cpp", "components/diagnostics/startuptiming.hpp",
+        "components/esmloader/load.cpp", "components/vfs/manager.cpp", "components/vfs/registerarchives.cpp",
+        ".github/workflows/push.yml", "custom/rc2/verify-source.py",
+        "custom/cumulative/check-startup.ps1", "custom/rc2/verify-startup-package.py",
+        "custom/rc2/startup-package-baseline.json",
+    }, "Unexpected startup timing review scope")
+    changed = {p for p in set(startup_candidate) | set(final) if startup_candidate.get(p) != final.get(p)}
+    check(changed == set(startup) | {"custom/rc2/source-plan.json"}, "Unexpected startup timing changes")
+    for path, expected in startup.items():
+        check(startup_candidate.get(path, (None, None))[1] == expected, "Startup timing file mismatch: " + path)
+    prior = json.loads(git("show", startup_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "startup_timing_base": startup_base, "reviewed_startup_timing_blobs": startup},
+          "Historical rig lifetime source plan changed")
+    plan = prior
+    allowed = set(plan["permitted_migration_paths"])
+    # Check every historical gate against the exact compiled Ground Insight tree.
+    # Then require the candidate to contain precisely the pinned wind delta.
+    # Validate the new loader independently, then check the unchanged historical
+    # integrations at their original pinned revisions.
+    # Verify the lifetime repair against the exact compiled VFS build. Use that
+    # build's original plan and tree for all earlier checks, including its verifier.
+    rig_candidate = final
+    rig_base = plan["rig_lifetime_base"]
+    check(rig_base == "fe4b576807335021f017b312b510f63a89f92b77", "Unexpected rig baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", rig_base, "HEAD"], cwd=ROOT, check=True)
+    vfs_candidate = tree(rig_base)
+    rig = plan["reviewed_rig_lifetime_blobs"]
+    check(set(rig) == {"components/sceneutil/riggeometry.cpp", "components/sceneutil/riggeometry.hpp",
+                       "apps/components_tests/sceneutil/testgpuskinning.cpp", "custom/rc2/verify-source.py"},
+          "Unexpected rig lifetime review scope")
+    changed = {p for p in set(rig_candidate) | set(vfs_candidate) if rig_candidate.get(p) != vfs_candidate.get(p)}
+    check(changed == set(rig) | {"custom/rc2/source-plan.json"}, "Unexpected rig lifetime changes")
+    for path, expected in rig.items():
+        check(rig_candidate.get(path) == (vfs_candidate[path][0], expected), "Rig file mismatch: " + path)
+    prior = json.loads(git("show", rig_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "rig_lifetime_base": rig_base, "reviewed_rig_lifetime_blobs": rig},
+          "Historical VFS source plan changed")
+    plan = prior
+    vfs_base = plan["vfs_startup_base"]
+    subprocess.run(["git", "merge-base", "--is-ancestor", vfs_base, "HEAD"], cwd=ROOT, check=True)
+    final = tree(vfs_base)
+    vfs = plan["reviewed_vfs_startup_blobs"]
+    check(set(vfs) == {"components/vfs/registerarchives.cpp", "custom/rc2/verify-source.py"},
+          "Unexpected VFS review scope")
+    changed = {p for p in set(final) | set(vfs_candidate) if final.get(p) != vfs_candidate.get(p)}
+    check(changed == set(vfs) | {"custom/rc2/source-plan.json"}, "Unexpected VFS startup changes")
+    for path, expected in vfs.items():
+        check(vfs_candidate.get(path) == (final[path][0], expected), "VFS file mismatch: " + path)
+    previous_plan = json.loads(git("show", vfs_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**previous_plan, "vfs_startup_base": vfs_base, "reviewed_vfs_startup_blobs": vfs},
+          "Historical source plan changed")
+    swim_candidate = final
+    swim = plan.get("reviewed_swim_wake_blobs")
+    if swim is not None:
+        anchor = plan["swim_wake_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
+    candidate = final
+    wind = plan.get("reviewed_wind_blobs")
+    if wind is not None:
+        anchor = plan["wind_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        final = tree(anchor)
+    overlaps = set()
+    custom_ok = upstream_ok = 0
+    violations = []
+    for path in set(old)|set(ours)|set(theirs)|set(final):
+        a,b,c,d=old.get(path),ours.get(path),theirs.get(path),final.get(path)
+        is_custom, is_upstream=b!=a,c!=a
+        if is_custom and is_upstream:
+            overlaps.add(path)
+            if (b or c) and not d:
+                violations.append(path+": both-source file lost")
+        elif is_custom:
+            if d!=b and path not in allowed:
+                violations.append(path+": custom-only change discarded")
+            else:
+                custom_ok+=1
+        elif is_upstream:
+            if d!=c and path not in allowed:
+                violations.append(path+": upstream-only RC2 change discarded")
+            else:
+                upstream_ok+=1
+        elif d!=a and path not in allowed:
+            violations.append(path+": unreviewed additional change")
+    check(not violations, "Preservation failed: "+repr(violations[:30]))
+    for path, expected_blob in plan.get("reviewed_water_blobs", {}).items():
+        check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+              "Reviewed water change does not match recorded blob: " + path)
+    # Retain all previous gates and pin the exact integration delta.
+    if "reviewed_combined_blobs" in plan:
+        anchor = plan["combined_integration_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_combined_blobs"]) | set(plan.get("reviewed_ground_insight_blobs", {})) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths,
+              "Unexpected integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_combined_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Combined change does not match reviewed blob: " + path)
+    if "reviewed_ground_insight_blobs" in plan:
+        anchor = plan["ground_insight_base"]
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected_paths = set(plan["reviewed_ground_insight_blobs"]) | {
+            "custom/rc2/source-plan.json", "custom/rc2/verify-source.py"
+        }
+        actual_paths = {p for p in set(previous) | set(final) if previous.get(p) != final.get(p)}
+        check(actual_paths == expected_paths, "Unexpected Ground Insight changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in plan["reviewed_ground_insight_blobs"].items():
+            check(path in allowed and final.get(path, (None, None))[1] == expected_blob,
+                  "Ground Insight change does not match reviewed blob: " + path)
+    check(set(plan["integration_conflict_paths"]) <= overlaps, "Reviewed RC2 collision paths not accounted for")
+    if wind is not None:
+        expected_paths = set(wind) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(candidate) if final.get(p) != candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected wind integration changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in wind.items():
+            check(path in allowed and candidate.get(path, (None, None))[1] == expected_blob,
+                  "Wind change does not match reviewed blob: " + path)
+        final = candidate
+    if swim is not None:
+        expected_paths = set(swim) | {"custom/rc2/source-plan.json"}
+        actual_paths = {p for p in set(final) | set(swim_candidate) if final.get(p) != swim_candidate.get(p)}
+        check(actual_paths == expected_paths, "Unexpected swim wake changes: " + repr(sorted(actual_paths ^ expected_paths)))
+        for path, expected_blob in swim.items():
+            check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
+                  "Swim wake change does not match reviewed blob: " + path)
+        final = swim_candidate
+    final = ci_candidate
+    for path,(mode,sha) in final.items():
+        f=ROOT/path
+        check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
+              "Source working tree does not match checked out commit: "+path)
+    for path in ("files/data/shader_profiles/horror_mod.yaml","components/loadinglistener/gameplayhandoff.hpp","custom/loading-repair/handoff-test.cpp"):
+        check(path not in final,"Retired/rejected path reintroduced: "+path)
+    combined={
+      "apps/openmw/engine.cpp":("mStartupScreen","VFS::registerArchives"),
+      "apps/openmw/mwlua/uibindings.cpp":("deferUntilAttached","uiResourceManager()"),
+      "components/lua_ui/element.cpp":("resourceManager()","keptAttached"),
+      "components/lua_ui/element.hpp":("mChangedLayouts","mResources"),
+      "components/lua_ui/widget.cpp":("updateCursor()",),
+      "components/vfs/registerarchives.cpp":("Misc::parallelFor","if (listener)")
+    }
+    for path,markers in combined.items():
+        contents=(ROOT/path).read_text(encoding="utf-8")
+        for marker in markers:
+            check(marker in contents,"RC2/custom behavior missing in "+path+": "+marker)
+    report={"schema_version":1,"result":"PASS","phase":phase,"commit":commit,
+            "upstream_rc1":base,"custom_rc1":custom,"upstream_rc2":upstream,
+            "source_plan_sha256":hashlib.sha256(PLAN_PATH.read_bytes()).hexdigest(),
+            "preserved_ancestry_verified":True,"tracked_paths_verified":len(final),
+            "custom_only_paths_preserved":custom_ok,"upstream_only_paths_preserved":upstream_ok,
+            "reviewed_conflicts":plan["integration_conflict_paths"],"overlap_paths":sorted(overlaps),
+            "gameplay_tested":False,"meaning":"Source integrity only; native and in-game tests are separate evidence"}
+    target="rc2-build-source-manifest.json" if phase=="build" else "rc2-source-manifest.json"
+    (ROOT/target).write_text(json.dumps(report,indent=2)+"\n")
+    if phase=="build":
+        paths=["apps/openmw/mwworld/worldmodel.cpp","apps/openmw/mwworld/worldmodel.hpp"]
+        receipt={"commit":commit,"mode":"committed_source","build_time_edits":0,
+                 "files":{p:{"mode":final[p][0],"blob":final[p][1]} for p in paths},
+                 "postload_waiting_stage":"absent"}
+        (ROOT/"loading-repair-source-manifest.json").write_text(json.dumps(receipt,indent=2)+"\n")
+        (ROOT/"loading-repair-applied.patch").write_bytes(git("diff",custom,"HEAD","--",*paths))
+    print("PASS: custom-only",custom_ok,"upstream-only",upstream_ok,
+          "tracked files",len(final),"phase",phase)
+
+if __name__=="__main__":
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--phase",choices=("source","build"),default="source")
+    run(parser.parse_args().phase)

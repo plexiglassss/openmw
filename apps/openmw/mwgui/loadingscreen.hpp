@@ -2,6 +2,7 @@
 #define MWGUI_LOADINGSCREEN_H
 
 #include <memory>
+#include <optional>
 
 #include <osg/Timer>
 #include <osg/ref_ptr>
@@ -13,11 +14,6 @@
 namespace osgViewer
 {
     class Viewer;
-}
-
-namespace osg
-{
-    class Texture2D;
 }
 
 namespace Resource
@@ -40,6 +36,7 @@ namespace MWGui
         void setLabel(const std::string& label, bool important) override;
         void loadingOn() override;
         void loadingOff() override;
+        void refresh(bool force = false) override;
         void setProgressRange(size_t range) override;
         void setProgress(size_t value) override;
         void increaseProgress(size_t increase = 1) override;
@@ -48,11 +45,14 @@ namespace MWGui
 
         double getTargetFrameRate() const;
 
+        void copyNextFrame();
+
     private:
         void findSplashScreens();
         bool needToDrawLoadingScreen();
 
-        void setupCopyFramebufferToTextureCallback();
+        void addFrameCopyCallbacks();
+        void showFrameCopy();
 
         Resource::ResourceSystem* mResourceSystem;
         osg::ref_ptr<osgViewer::Viewer> mViewer;
@@ -83,13 +83,14 @@ namespace MWGui
 
         std::vector<std::string> mSplashScreens;
 
-        osg::ref_ptr<osg::Texture2D> mTexture;
-        osg::ref_ptr<CopyFramebufferToTextureCallback> mCopyFramebufferToTextureCallback;
+        osg::ref_ptr<CopyFramebufferToTextureCallback> mCopyBeforeGui;
+        osg::ref_ptr<CopyFramebufferToTextureCallback> mCopyAfterGui;
+        std::optional<unsigned int> mCopiedFrame;
         std::unique_ptr<MyGUI::ITexture> mGuiTexture;
 
         void changeWallpaper();
 
-        void draw();
+        void draw(bool force = false);
     };
 
 }

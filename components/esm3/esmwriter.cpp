@@ -1,4 +1,5 @@
 #include "esmwriter.hpp"
+#include <cstring>
 
 #include <cassert>
 #include <fstream>
@@ -77,9 +78,11 @@ namespace ESM
         , mHeaderPos()
         , mEncoder(nullptr)
         , mRecordCount(0)
-        , mCounting(true)
         , mHeader()
     {
+        // Records are a shallow LIFO stack. Reuse its storage for the many
+        // subrecords in a save instead of allocating a list node for each one.
+        mRecords.reserve(4);
     }
 
     unsigned int ESMWriter::getVersion() const
@@ -130,18 +133,31 @@ namespace ESM
         mHeader.mMaster.push_back(std::move(d));
     }
 
-    void ESMWriter::save(std::ostream& file)
+    void ESMWriter::save(std::ostream& file, bool writeHeader)
     {
         mRecordCount = 0;
         mRecords.clear();
-        mCounting = true;
+        mBuffer.clear();
         mStream = &file;
 
-        startRecord("TES3", 0);
+        if (writeHeader)
+        {
+            startRecord("TES3", 0);
+            mHeader.save(*this);
+            endRecord("TES3");
+        }
+    }
 
-        mHeader.save(*this);
-
-        endRecord("TES3");
+    void ESMWriter::writeEncodedRecord(std::string_view record)
+    {
+        if (!mRecords.empty() || record.size() < 16)
+            throw std::logic_error("Invalid encoded record boundary");
+        std::uint32_t size = 0;
+        std::memcpy(&size, record.data() + 4, sizeof(size));
+        if (record.size() - 16 != size)
+            throw std::logic_error("Invalid encoded record length");
+        write(record.data(), record.size());
+        ++mRecordCount;
     }
 
     void ESMWriter::close()
@@ -154,17 +170,13 @@ namespace ESM
     {
         mRecordCount++;
 
+        // Opened before the header is written: without an open record write() goes straight to the stream.
+        const std::size_t sizeOffset = mBuffer.size() + NAME::sCapacity;
+        mRecords.push_back({ name, sizeOffset, sizeOffset + 3 * sizeof(uint32_t) });
         writeName(name);
-        RecordData rec;
-        rec.name = name;
-        rec.position = mStream->tellp();
-        rec.size = 0;
         writeT<uint32_t>(0); // Size goes here
         writeT<uint32_t>(0); // Unused header?
         writeT(flags);
-        mRecords.push_back(rec);
-
-        assert(mRecords.back().size == 0);
     }
 
     void ESMWriter::startRecord(uint32_t name, uint32_t flags)
@@ -177,30 +189,27 @@ namespace ESM
         // Sub-record hierarchies are not properly supported in ESMReader. This should be fixed later.
         assert(mRecords.size() <= 1);
 
+        // Opened before the header is written, as in startRecord.
+        const std::size_t sizeOffset = mBuffer.size() + NAME::sCapacity;
+        mRecords.push_back({ name, sizeOffset, sizeOffset + sizeof(uint32_t) });
         writeName(name);
-        RecordData rec;
-        rec.name = name;
-        rec.position = mStream->tellp();
-        rec.size = 0;
         writeT<uint32_t>(0); // Size goes here
-        mRecords.push_back(rec);
-
-        assert(mRecords.back().size == 0);
     }
 
     void ESMWriter::endRecord(NAME name)
     {
-        RecordData rec = mRecords.back();
-        assert(rec.name == name);
+        const RecordData rec = mRecords.back();
+        assert(rec.mName == name);
         mRecords.pop_back();
 
-        mStream->seekp(rec.position);
+        const uint32_t size = static_cast<uint32_t>(mBuffer.size() - rec.mDataOffset);
+        std::memcpy(mBuffer.data() + rec.mSizeOffset, &size, sizeof(size));
 
-        mCounting = false;
-        write(reinterpret_cast<const char*>(&rec.size), sizeof(uint32_t));
-        mCounting = true;
-
-        mStream->seekp(0, std::ios::end);
+        if (mRecords.empty())
+        {
+            mStream->write(mBuffer.data(), static_cast<std::streamsize>(mBuffer.size()));
+            mBuffer.clear();
+        }
     }
 
     void ESMWriter::endRecord(uint32_t name)
@@ -331,13 +340,10 @@ namespace ESM
 
     void ESMWriter::write(const char* data, size_t size)
     {
-        if (mCounting && !mRecords.empty())
-        {
-            for (std::list<RecordData>::iterator it = mRecords.begin(); it != mRecords.end(); ++it)
-                it->size += static_cast<uint32_t>(size);
-        }
-
-        mStream->write(data, size);
+        if (mRecords.empty())
+            mStream->write(data, size);
+        else
+            mBuffer.insert(mBuffer.end(), data, data + size);
     }
 
     void ESMWriter::writeFormId(const FormId& formId, bool wide, NAME tag)

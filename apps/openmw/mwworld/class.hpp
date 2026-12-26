@@ -60,6 +60,7 @@ namespace MWWorld
     class InventoryStore;
     class CellStore;
     class Action;
+    struct EquipmentPreloadOptions;
 
     /// \brief Base class for referenceable esm records
     class Class
@@ -293,7 +294,8 @@ namespace MWWorld
         ///< Whether or not to use animated variant of model (default false)
 
         virtual void getModelsToPreload(
-            const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const;
+            const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models,
+            EquipmentPreloadOptions* equipment = nullptr) const;
         ///< Get a list of models to preload that this object may use (directly or indirectly). default implementation:
         ///< list getModel().
 

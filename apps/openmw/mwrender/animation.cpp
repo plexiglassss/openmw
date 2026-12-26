@@ -1,4 +1,6 @@
 #include "animation.hpp"
+#include "locationrenderingprofiles.hpp"
+#include "negativelighttracker.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -568,6 +570,37 @@ namespace MWRender
     void Animation::updatePtr(const MWWorld::Ptr& ptr)
     {
         mPtr = ptr;
+        updateNegativeLightMembership();
+    }
+
+    void Animation::setNegativeLightTracker(std::shared_ptr<NegativeLightTracker> tracker)
+    {
+        if (mNegativeLightTracker == tracker)
+            return;
+        if (mNegativeLightTracker)
+            mNegativeLightTracker->erase(this);
+        mNegativeLightTracker = std::move(tracker);
+        updateNegativeLightMembership();
+    }
+
+    void Animation::updateNegativeLightMembership()
+    {
+        if (mNegativeLightTracker)
+            mNegativeLightTracker->set(
+                this, mPtr.isInCell() ? mPtr.getCell()->getCell() : nullptr, mNegativeLightSources.size());
+    }
+
+    void Animation::trackNegativeLight(const SceneUtil::LightSource* source, const SceneUtil::LightCommon& light)
+    {
+        if (source && isQualifyingNegativeLight(light))
+            mNegativeLightSources.insert(source);
+        updateNegativeLightMembership();
+    }
+
+    void Animation::untrackNegativeLight(const SceneUtil::LightSource* source)
+    {
+        mNegativeLightSources.erase(source);
+        updateNegativeLightMembership();
     }
 
     void Animation::setAccumulation(const osg::Vec3f& accum)
@@ -610,25 +643,22 @@ namespace MWRender
         return mKeyframes->mTextKeys;
     }
 
-    void Animation::loadAdditionalAnimations(VFS::Path::NormalizedView model, const std::string& baseModel)
+    void Animation::loadAdditionalAnimations(
+        VFS::Path::NormalizedView model, const std::string& baseModel, VFS::Path::NormalizedView directory)
     {
-        constexpr VFS::Path::NormalizedView meshes("meshes/");
-        if (!model.value().starts_with(meshes.value()))
+        const auto path = Misc::ResourceHelpers::additionalAnimationPath(model);
+        if (!path)
             return;
 
-        std::string path(model.value());
-
-        constexpr VFS::Path::NormalizedView animations("animations/");
-        path.replace(0, meshes.value().size(), animations.value());
-
-        const std::string::size_type extensionStart = path.find_last_of(VFS::Path::extensionSeparator);
-        if (extensionStart == std::string::npos)
+        constexpr std::string_view animations = "animations/";
+        std::string animationPath(path->value());
+        if (!animationPath.starts_with(animations))
             return;
-
-        path.replace(extensionStart, path.size() - extensionStart, "/");
+        animationPath.replace(0, animations.size(), directory.value());
 
         constexpr VFS::Path::ExtensionView kf("kf");
-        for (const VFS::Path::Normalized& name : mResourceSystem->getVFS()->getRecursiveDirectoryIterator(path))
+        for (const VFS::Path::Normalized& name :
+            mResourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
             if (name.extension() == kf)
                 addSingleAnimSource(name, baseModel);
     }
@@ -1501,29 +1531,20 @@ namespace MWRender
         Resource::SceneManager* sceneMgr = resourceSystem->getSceneManager();
         if (baseonly)
         {
-            typedef std::map<std::string, osg::ref_ptr<osg::Node>> Cache;
-            static Cache cache;
-            Cache::iterator found = cache.find(model);
-            if (found == cache.end())
-            {
-                osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
-
-                if (inject)
-                {
-                    injectCustomBones(created, defaultSkeleton, resourceSystem);
-                    injectCustomBones(created, model, resourceSystem);
-                }
-
-                SceneUtil::CleanObjectRootVisitor removeDrawableVisitor;
-                created->accept(removeDrawableVisitor);
-                removeDrawableVisitor.remove();
-
-                cache.insert(std::make_pair(model, created));
-
-                return sceneMgr->getInstance(created);
-            }
-            else
-                return sceneMgr->getInstance(found->second);
+            const auto prepared = sceneMgr->getActorTemplate(VFS::Path::toNormalized(model).value(),
+                VFS::Path::toNormalized(defaultSkeleton).value(), inject, [&] {
+                    osg::ref_ptr<osg::Node> created = sceneMgr->getInstance(VFS::Path::toNormalized(model));
+                    if (inject)
+                    {
+                        injectCustomBones(created, defaultSkeleton, resourceSystem);
+                        injectCustomBones(created, model, resourceSystem);
+                    }
+                    SceneUtil::CleanObjectRootVisitor removeDrawableVisitor;
+                    created->accept(removeDrawableVisitor);
+                    removeDrawableVisitor.remove();
+                    return created;
+                });
+            return sceneMgr->getInstance(prepared);
         }
         else
         {
@@ -1541,6 +1562,7 @@ namespace MWRender
 
     void Animation::setObjectRoot(const std::string& model, bool forceskeleton, bool baseonly, bool isCreature)
     {
+        removeExtraLight();
         osg::ref_ptr<osg::StateSet> previousStateset;
         if (mObjectRoot)
         {
@@ -1688,8 +1710,18 @@ namespace MWRender
     {
         bool exterior = mPtr.isInCell() && mPtr.getCell()->getCell()->isExterior();
 
+        // Keep a direct source replacement transactional. Equipment paths that
+        // detach an old part first also settle their membership before drawing.
+        mNegativeLightSources.erase(mExtraLightSource.get());
         mExtraLightSource = SceneUtil::addLight(parent, esmLight, Mask_Lighting, exterior);
         mExtraLightSource->setActorFade(mActorFade);
+        trackNegativeLight(mExtraLightSource.get(), esmLight);
+    }
+
+    void Animation::removeExtraLight()
+    {
+        untrackNegativeLight(mExtraLightSource.get());
+        mExtraLightSource = nullptr;
     }
 
     void Animation::addEffect(std::string_view model, std::string_view effectId, bool loop, std::string_view bonename,
@@ -2011,6 +2043,9 @@ namespace MWRender
 
     void Animation::removeFromSceneImpl()
     {
+        // Scene removal occurs before deferred destruction on the unref queue.
+        // Detach here so no callback can escape from an asynchronous destructor.
+        setNegativeLightTracker(nullptr);
         if (mGlowLight != nullptr)
             mInsert->removeChild(mGlowLight);
 

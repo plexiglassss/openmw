@@ -1,6 +1,7 @@
 #ifndef OPENMW_COMPONENTS_SDLUTIL_SDLINPUTWRAPPER_H
 #define OPENMW_COMPONENTS_SDLUTIL_SDLINPUTWRAPPER_H
 
+#include <bitset>
 #include <osg/ref_ptr>
 
 #include <SDL_events.h>
@@ -55,6 +56,7 @@ namespace SDLUtil
         MouseListener* mMouseListener;
         SensorListener* mSensorListener;
         KeyListener* mKeyboardListener;
+        std::bitset<12> mViewerFunctionKeys;
         WindowListener* mWindowListener;
         ControllerListener* mConListener;
 

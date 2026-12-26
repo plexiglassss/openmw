@@ -43,6 +43,7 @@
 #include "../mwworld/inventorystore.hpp"
 #include "../mwworld/localscripts.hpp"
 #include "../mwworld/ptr.hpp"
+#include "../mwworld/preloaddependencies.hpp"
 #include "../mwworld/worldmodel.hpp"
 
 #include "../mwrender/objects.hpp"
@@ -188,7 +189,8 @@ namespace MWClass
     }
 
     void Creature::getModelsToPreload(
-        const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models) const
+        const MWWorld::ConstPtr& ptr, std::vector<VFS::Path::NormalizedView>& models,
+        MWWorld::EquipmentPreloadOptions* equipment) const
     {
         VFS::Path::NormalizedView model = getModel(ptr);
         if (!model.empty())
@@ -204,6 +206,8 @@ namespace MWClass
                 MWWorld::ConstContainerStoreIterator equipped = invStore.getSlot(slot);
                 if (equipped != invStore.end())
                 {
+                    MWWorld::appendSheathingPreloadModels(*MWBase::Environment::get().getESMStore(),
+                        equipped->getCellRef().getRefId(), false, equipment, models);
                     model = equipped->getClass().getModel(*equipped);
                     if (!model.empty())
                         models.push_back(model);

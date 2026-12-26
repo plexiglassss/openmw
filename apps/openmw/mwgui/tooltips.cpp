@@ -1,5 +1,8 @@
 #include "tooltips.hpp"
+#include <components/lua_ui/adapter.hpp>
+#include <components/lua_ui/element.hpp>
 
+#include <algorithm>
 #include <format>
 #include <iomanip>
 
@@ -20,6 +23,7 @@
 #include "../mwbase/environment.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
+#include "../mwrender/groundinspection.hpp"
 
 #include "../mwmechanics/actorutil.hpp"
 #include "../mwmechanics/spellutil.hpp"
@@ -28,6 +32,7 @@
 
 #include "inventorywindow.hpp"
 #include "mapwindow.hpp"
+#include "traveltooltip.hpp"
 
 #include "itemmodel.hpp"
 
@@ -46,6 +51,14 @@ namespace MWGui
         , mFrameDuration(0.f)
     {
         getWidget(mDynamicToolTipBox, "DynamicToolTipBox");
+        mLuaTooltipBox = mMainWidget->createWidget<MyGUI::Widget>("HUD_Box", MyGUI::IntCoord(), MyGUI::Align::Default);
+        mLuaTooltipBox->setNeedMouseFocus(false);
+        mLuaTooltipBox->setNeedKeyFocus(false);
+        mLuaTooltipAdapter
+            = mLuaTooltipBox->createWidget<LuaUi::LuaAdapter>("", MyGUI::IntCoord(), MyGUI::Align::Default);
+        mLuaTooltipAdapter->setNeedMouseFocus(false);
+        mLuaTooltipAdapter->setNeedKeyFocus(false);
+        mTravelTooltip = std::make_unique<TravelTooltip>(mMainWidget);
 
         mDynamicToolTipBox->setVisible(false);
 
@@ -57,6 +70,27 @@ namespace MWGui
         for (size_t i = 0; i < mMainWidget->getChildCount(); ++i)
         {
             mMainWidget->getChildAt(i)->setVisible(false);
+        }
+    }
+
+    ToolTips::~ToolTips()
+    {
+        mLuaTooltipAdapter->detach();
+    }
+
+    void ToolTips::setLuaTooltip(const MWWorld::Ptr& object, const std::shared_ptr<LuaUi::Element>& element)
+    {
+        mLuaTooltipAdapter->detach();
+        mLuaTooltipElement.reset();
+        mLuaTooltipObject = MWWorld::Ptr();
+        mLuaTooltipBox->setVisible(false);
+        if (!object.isEmpty() && element && element->mRoot && element->mState != LuaUi::Element::Destroy
+            && element->mState != LuaUi::Element::Destroyed)
+        {
+            mLuaTooltipObject = object;
+            mLuaTooltipElement = element;
+            mLuaTooltipAdapter->attach(element);
+            mLuaTooltipBox->setVisible(false);
         }
     }
 
@@ -73,9 +107,13 @@ namespace MWGui
     void ToolTips::update(float frameDuration)
     {
 
-        while (mDynamicToolTipBox->getChildCount())
+        for (size_t i = mDynamicToolTipBox->getChildCount(); i > 0; --i)
         {
-            MyGUI::Gui::getInstance().destroyWidget(mDynamicToolTipBox->getChildAt(0));
+            auto* child = mDynamicToolTipBox->getChildAt(i - 1);
+            if (child == mCaptionWidget || child == mTextWidget)
+                child->setVisible(false);
+            else
+                MyGUI::Gui::getInstance().destroyWidget(child);
         }
 
         // start by hiding everything
@@ -88,11 +126,18 @@ namespace MWGui
 
         if (!mEnabled)
         {
+            mGroundInsightDelay = 0.f;
+            mGroundInsightText.clear();
             return;
         }
 
         MWBase::WindowManager* winMgr = MWBase::Environment::get().getWindowManager();
         bool guiMode = winMgr->isGuiMode();
+        if (guiMode || !mFullHelp || !mFocusObject.isEmpty())
+        {
+            mGroundInsightDelay = 0.f;
+            mGroundInsightText.clear();
+        }
 
         if (guiMode)
         {
@@ -171,7 +216,14 @@ namespace MWGui
 
                 // special handling for markers on the local map: the tooltip should only be visible
                 // if the marker is not hidden due to the fog of war.
-                if (type == "MapMarker")
+                if (type == "TravelDestination" || type == "TravelOverview")
+                {
+                    const auto size = mTravelTooltip->show(*focus, type == "TravelOverview", viewSize);
+                    if (!size)
+                        return;
+                    tooltipSize = *size;
+                }
+                else if (type == "MapMarker")
                 {
                     LocalMapBase::MarkerUserData data = *focus->getUserData<LocalMapBase::MarkerUserData>();
 
@@ -301,6 +353,12 @@ namespace MWGui
 
                 position(tooltipPosition, tooltipSize, viewSize);
 
+                if (type == "TravelDestination" || type == "TravelOverview")
+                {
+                    tooltipPosition.left = std::clamp(tooltipPosition.left, 0, std::max(0, viewSize.width - tooltipSize.width));
+                    tooltipPosition.top = std::clamp(tooltipPosition.top, 0, std::max(0, viewSize.height - tooltipSize.height));
+                }
+
                 setCoord(tooltipPosition.left, tooltipPosition.top, tooltipSize.width, tooltipSize.height);
             }
         }
@@ -314,7 +372,66 @@ namespace MWGui
                 const int top = std::max(0, int(mFocusToolTipY * viewSize.height - tooltipSize.height - 20));
                 setCoord(left, top, tooltipSize.width, tooltipSize.height);
 
-                mDynamicToolTipBox->setVisible(true);
+                mDynamicToolTipBox->setVisible(tooltipSize.width > 0 && tooltipSize.height > 0
+                    && !mLuaTooltipBox->getVisible());
+            }
+            else if (mFullHelp)
+            {
+                // TFH is an explicit developer opt-in. Normal Object Insight/IER tooltips
+                // and normal ray/activation behavior are untouched.
+                auto& world = *MWBase::Environment::get().getWorld();
+                mGroundInsightDelay -= frameDuration;
+                if (mGroundInsightDelay <= 0.f)
+                {
+                    mGroundInsightDelay = 0.2f;
+                    mGroundInsightText.clear();
+                    try
+                    {
+                        if (const auto hit = MWRender::groundFocus(world))
+                        {
+                            if (const auto info = MWRender::inspectGround(world, *hit))
+                            {
+                                mGroundInsightText = std::format(
+                                    "Ground texture (raw LAND tile):\n{}\nCell: {}, {} | VTEX: {} | Tile: {}, {}\nLAND: {}",
+                                    info->mTexture, info->mCellX, info->mCellY, info->mVtex,
+                                    info->mTileX, info->mTileY, info->mLandPlugin);
+                                if (!info->mTextureResolved)
+                                    mGroundInsightText += "\nTexture palette missing/default fallback";
+                                if (!info->mTextureExists)
+                                    mGroundInsightText += "\nTexture asset missing";
+                                if (!info->mGroundcoverEnabled)
+                                    mGroundInsightText += "\nGroundcover disabled (placement data unavailable)";
+                                else if (!info->mGrassAvailable)
+                                    mGroundInsightText += "\nGrass placement inspection unavailable";
+                                else if (info->mGrassCount == 0)
+                                    mGroundInsightText += "\nNo authored grass placements within 128 units";
+                                else
+                                {
+                                    mGroundInsightText += std::format("\nNearest authored grass mesh:\n{}\n{} placements within 128 units | nearest: {:.0f}",
+                                        info->mGrassMesh, info->mGrassCount, info->mGrassDistance);
+                                    if (!info->mGrassMeshExists)
+                                        mGroundInsightText += "\nGrass mesh asset missing";
+                                    else
+                                        mGroundInsightText += std::format("\nGroundcover density: {:.0f}%", info->mDensity * 100.f);
+                                }
+                            }
+                        }
+                    }
+                    catch (const std::exception&)
+                    {
+                        // Never turn a diagnostic UI into a repeated game-loop exception.
+                        mGroundInsightText.clear();
+                    }
+                }
+                if (!mGroundInsightText.empty())
+                {
+                    ToolTipInfo info;
+                    info.caption = "Ground Insight";
+                    info.text = mGroundInsightText;
+                    const auto size = createToolTip(info);
+                    setCoord(std::max(0, (viewSize.width - size.width) / 2),
+                        std::max(0, viewSize.height / 2 - size.height - 20), size.width, size.height);
+                }
             }
         }
     }
@@ -338,6 +455,13 @@ namespace MWGui
 
     void ToolTips::clear()
     {
+        mCaptionWidget = nullptr;
+        mTextWidget = nullptr;
+        mDynamicToolTipSkin.clear();
+        mTravelTooltip->clear();
+        mGroundInsightDelay = 0.f;
+        mGroundInsightText.clear();
+        setLuaTooltip({}, nullptr);
         mFocusObject = MWWorld::Ptr();
 
         while (mDynamicToolTipBox->getChildCount())
@@ -366,6 +490,37 @@ namespace MWGui
         MyGUI::IntSize tooltipSize;
 
         const MWWorld::Class& object = mFocusObject.getClass();
+        if (object.hasToolTip(mFocusObject) && !mFullHelp && !MWBase::Environment::get().getWindowManager()->isGuiMode()
+            && mLuaTooltipElement && mLuaTooltipObject == mFocusObject && mLuaTooltipElement->mRoot
+            && mLuaTooltipElement->mState != LuaUi::Element::Destroy
+            && mLuaTooltipElement->mState != LuaUi::Element::Destroyed)
+        {
+            const auto size = mLuaTooltipAdapter->getSize();
+            // An explicit empty override suppresses this focused world label
+            // independently of whether rich world tooltips are enabled.
+            if (size.width <= 0 || size.height <= 0)
+            {
+                mLuaTooltipBox->setVisible(false);
+                mDynamicToolTipBox->setVisible(false);
+                return {};
+            }
+            if (Settings::gui().mEnhancedWorldTooltips)
+            {
+                const bool owned = (Settings::game().mShowOwned == 1 || Settings::game().mShowOwned == 3) && isOwned;
+                if (owned != mLuaTooltipOwned)
+                {
+                    mLuaTooltipBox->changeWidgetSkin(owned ? "HUD_Box_Owned" : "HUD_Box");
+                    mLuaTooltipOwned = owned;
+                }
+                mLuaTooltipBox->setSize(size.width + 8, size.height + 8);
+                mLuaTooltipAdapter->setPosition(4, 4);
+                mLuaTooltipBox->setVisible(true);
+                mLuaTooltipAdapter->refresh();
+                mDynamicToolTipBox->setVisible(false);
+                return mLuaTooltipBox->getSize();
+            }
+        }
+
         if (!object.hasToolTip(mFocusObject))
         {
             mDynamicToolTipBox->setVisible(false);
@@ -400,13 +555,22 @@ namespace MWGui
         mDynamicToolTipBox->setVisible(true);
 
         const int showOwned = Settings::game().mShowOwned;
-        if ((showOwned == 1 || showOwned == 3) && isOwned)
-            mDynamicToolTipBox->changeWidgetSkin(MWBase::Environment::get().getWindowManager()->isGuiMode()
-                    ? "HUD_Box_NoTransp_Owned"
-                    : "HUD_Box_Owned");
-        else
-            mDynamicToolTipBox->changeWidgetSkin(
-                MWBase::Environment::get().getWindowManager()->isGuiMode() ? "HUD_Box_NoTransp" : "HUD_Box");
+        const bool owned = (showOwned == 1 || showOwned == 3) && isOwned;
+        const bool gui = MWBase::Environment::get().getWindowManager()->isGuiMode();
+        const std::string_view skin = owned ? (gui ? "HUD_Box_NoTransp_Owned" : "HUD_Box_Owned")
+                                           : (gui ? "HUD_Box_NoTransp" : "HUD_Box");
+        if (mDynamicToolTipSkin != skin)
+        {
+            // A custom skin can own a client widget, which skin replacement
+            // destroys together with its children. Retain no child pointers
+            // across that boundary, and avoid replacing an unchanged skin.
+            mCaptionWidget = nullptr;
+            mTextWidget = nullptr;
+            while (mDynamicToolTipBox->getChildCount())
+                MyGUI::Gui::getInstance().destroyWidget(mDynamicToolTipBox->getChildAt(0));
+            mDynamicToolTipBox->changeWidgetSkin(skin);
+            mDynamicToolTipSkin = skin;
+        }
 
         const std::string& caption = info.caption;
         const std::string& image = info.icon;
@@ -451,8 +615,12 @@ namespace MWGui
         const VFS::Path::Normalized realImage = Misc::ResourceHelpers::correctIconPath(
             VFS::Path::toNormalized(image), *MWBase::Environment::get().getResourceSystem()->getVFS());
 
-        Gui::EditBox* captionWidget = mDynamicToolTipBox->createWidget<Gui::EditBox>(
-            "NormalText", MyGUI::IntCoord(0, 0, 300, 300), MyGUI::Align::Left | MyGUI::Align::Top, "ToolTipCaption");
+        if (!mCaptionWidget)
+            mCaptionWidget = mDynamicToolTipBox->createWidget<Gui::EditBox>("NormalText",
+                MyGUI::IntCoord(0, 0, 300, 300), MyGUI::Align::Left | MyGUI::Align::Top, "ToolTipCaption");
+        auto* captionWidget = mCaptionWidget->castType<Gui::EditBox>();
+        captionWidget->setCoord(0, 0, 300, 300);
+        captionWidget->setVisible(true);
         captionWidget->setEditStatic(true);
         captionWidget->setNeedKeyFocus(false);
         captionWidget->setCaptionWithReplacing(caption);
@@ -460,9 +628,12 @@ namespace MWGui
 
         int captionHeight = std::max(!caption.empty() ? captionSize.height : 0, imageSize);
 
-        Gui::EditBox* textWidget = mDynamicToolTipBox->createWidget<Gui::EditBox>("SandText",
-            MyGUI::IntCoord(0, captionHeight + imageCaptionVPadding, 300, 300 - captionHeight - imageCaptionVPadding),
-            MyGUI::Align::Stretch, "ToolTipText");
+        if (!mTextWidget)
+            mTextWidget = mDynamicToolTipBox->createWidget<Gui::EditBox>(
+                "SandText", MyGUI::IntCoord(0, 0, 300, 300), MyGUI::Align::Stretch, "ToolTipText");
+        auto* textWidget = mTextWidget->castType<Gui::EditBox>();
+        textWidget->setCoord(0, captionHeight + imageCaptionVPadding, 300, 300 - captionHeight - imageCaptionVPadding);
+        textWidget->setVisible(true);
         textWidget->setEditStatic(true);
         textWidget->setEditMultiLine(true);
         textWidget->setEditWordWrap(info.wordWrap);

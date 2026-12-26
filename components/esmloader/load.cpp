@@ -1,3 +1,4 @@
+#include <components/diagnostics/startuptiming.hpp>
 #include "load.hpp"
 #include "esmdata.hpp"
 #include "lessbyid.hpp"
@@ -24,6 +25,7 @@
 #include <components/misc/strings/lower.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstddef>
 #include <filesystem>
 #include <map>
@@ -201,6 +203,8 @@ namespace EsmLoader
             Loading::Listener* listener)
         {
             ShallowContent result;
+            namespace ST = Diagnostics::StartupTiming;
+            const bool capture = ST::enabled;
 
             const std::set<std::string_view, Misc::StringUtils::CiComp> supportedFormats{
                 "esm",
@@ -227,6 +231,7 @@ namespace EsmLoader
                     listener->setProgressRange(fileProgress);
                 }
 
+                const auto start = ST::now(capture);
                 const Files::MultiDirCollection& collection = fileCollections.getCollection(extension);
 
                 const ESM::ReadersCache::BusyItem reader = readers.get(i);
@@ -236,7 +241,17 @@ namespace EsmLoader
                 if (query.mLoadCells)
                     reader->resolveParentFileIndices(readers);
 
+                const auto parseStart = ST::now(capture);
                 loadEsm(query, *reader, result, listener);
+                if (capture)
+                {
+                    const auto end = std::chrono::steady_clock::now();
+                    const double openMs = std::chrono::duration<double, std::milli>(parseStart - start).count();
+                    const double parseMs = std::chrono::duration<double, std::milli>(end - parseStart).count();
+                    if (openMs + parseMs >= 100.0)
+                        Log(Debug::Info) << "Startup slow shallow ESM: lookupOpenMs=" << openMs
+                                         << " parseMs=" << parseMs << " path=" << reader->getName();
+                }
             }
 
             return result;

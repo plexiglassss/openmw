@@ -207,7 +207,8 @@ namespace MWWorld
 
         // Must be called after `loadData`.
         void init(Debug::Level maxRecastLogLevel, osgViewer::Viewer* viewer, osg::ref_ptr<osg::Group> rootNode,
-            const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue);
+            const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue,
+            const std::filesystem::path& locationRenderingFile);
 
         virtual ~World();
 
@@ -400,6 +401,8 @@ namespace MWWorld
         ///< Queues movement for \a ptr (in local space), to be applied in the next call to
         /// doPhysics.
 
+        osg::Vec3f getActorVelocity(const ConstPtr& ptr) const override;
+
         void updateAnimatedCollisionShape(const Ptr& ptr) override;
 
         const MWPhysics::RayCastingInterface* getRayCasting() const override;
@@ -407,6 +410,9 @@ namespace MWWorld
         bool castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
             bool ignorePlayer, bool ignoreActors, bool ignoreTerrain,
             std::span<const MWWorld::Ptr> ignoreList) override;
+
+        void castRenderingRays(std::span<MWPhysics::RayCastingResult> out, const osg::Vec3f& origin,
+            std::span<const osg::Vec3f> ends, std::span<const MWWorld::Ptr> ignore) override;
 
         void setActorCollisionMode(const Ptr& ptr, bool internal, bool external) override;
         bool isActorCollisionEnabled(const Ptr& ptr) override;

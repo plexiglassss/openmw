@@ -1,6 +1,8 @@
 #ifndef OPENMW_MWWORLD_CELLREF_H
 #define OPENMW_MWWORLD_CELLREF_H
 
+#include "queryrevision.hpp"
+
 #include <string_view>
 
 #include <components/esm/esmbridge.hpp>
@@ -19,6 +21,8 @@ namespace MWWorld
     /// \brief Encapsulated variant of ESM::CellRef with change tracking
     class CellRef
     {
+        QueryMutation mQueryMutation;
+
     protected:
     public:
         explicit CellRef(const ESM::CellRef& ref);
@@ -202,11 +206,9 @@ namespace MWWorld
             };
             return std::visit(Visitor(), mCellRef.mVariant);
         }
-        void setLockLevel(int lockLevel);
         void lock(int lockLevel);
         void unlock();
         bool isLocked() const;
-        void setLocked(bool locked);
         // Key and trap ID names, if any
         ESM::RefId getKey() const
         {
@@ -265,6 +267,9 @@ namespace MWWorld
         bool hasChanged() const { return mChanged; }
 
     private:
+        void setLockLevel(int lockLevel);
+        void setLocked(bool locked);
+
         bool mChanged = false;
         ESM::ReferenceVariant mCellRef;
     };

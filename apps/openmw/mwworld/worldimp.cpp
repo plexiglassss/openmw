@@ -1,6 +1,12 @@
+#include <components/diagnostics/startuptiming.hpp>
+#include <components/diagnostics/loading.hpp>
 #include "worldimp.hpp"
 
+#include <components/diagnostics/mwscript.hpp>
+
 #include <charconv>
+#include <chrono>
+#include <cmath>
 #include <vector>
 
 #include <osg/Group>
@@ -133,14 +139,15 @@ namespace MWWorld
         }
 
         // Estimate an actor's velocity from its last physics step
-        osg::Vec3f getActorVelocity(const MWPhysics::PhysicsSystem& physics, const ConstPtr& actor)
+        osg::Vec3f estimateActorVelocity(const MWPhysics::PhysicsSystem& physics, const ConstPtr& actor)
         {
             const MWPhysics::Actor* physicsActor = physics.getActor(actor);
-            if (physicsActor == nullptr)
+            const float duration = physics.getPhysicsDt();
+            if (physicsActor == nullptr || !std::isfinite(duration) || duration <= 0.f)
                 return osg::Vec3f();
 
             const osg::Vec3f displacement = physicsActor->getPosition() - physicsActor->getPreviousPosition();
-            return displacement / physics.getPhysicsDt();
+            return displacement / duration;
         }
     }
 
@@ -230,21 +237,48 @@ namespace MWWorld
         mContentFiles = contentFiles;
         mESMVersions.resize(mContentFiles.size(), -1);
 
+        namespace ST = Diagnostics::StartupTiming;
+        const bool capture = ST::enabled;
+        auto stageStart = ST::now(capture);
+        const auto reportStage = [&](const char* name) {
+            if (!capture)
+                return;
+            const auto now = ST::Clock::now();
+            Log(Debug::Info) << "Startup " << name << ": wallMs="
+                             << std::chrono::duration<double, std::milli>(now - stageStart).count();
+            stageStart = ST::Clock::now();
+        };
         loadContentFiles(fileCollections, contentFiles, encoder, listener);
+        reportStage("content files total");
         loadGroundcoverFiles(fileCollections, groundcoverFiles, encoder, listener);
+        reportStage("groundcover total");
+
+        // The load scripts can still write GMSTs, so a translated label can't be shown yet.
+        if (listener != nullptr)
+        {
+            listener->setLabel({});
+            listener->setProgressRange(1);
+        }
         MWBase::Environment::get().getLuaManager()->contentFilesLoaded();
 
         fillGlobalVariables();
+        reportStage("content-loaded Lua and globals");
+
+        if (listener != nullptr)
+            listener->setLabel("#{OMWEngine:InitializingData}");
 
         mStore.setUp();
-        mStore.validateRecords(mReaders);
+        reportStage("record store setup");
+        mStore.validateRecords(mReaders, listener);
+        reportStage("record validation");
         mStore.movePlayerRecord();
 
         mSwimHeightScale = mStore.get<ESM::GameSetting>().find("fSwimHeightScale")->mValue.getFloat();
     }
 
     void World::init(Debug::Level maxRecastLogLevel, osgViewer::Viewer* viewer, osg::ref_ptr<osg::Group> rootNode,
-        const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue)
+        const std::shared_ptr<SceneUtil::WorkQueue>& workQueue, SceneUtil::UnrefQueue& unrefQueue,
+        const std::filesystem::path& locationRenderingFile)
     {
         mPhysics = std::make_unique<MWPhysics::PhysicsSystem>(
             mResourceSystem, std::make_unique<MWRender::DebugDrawer>(rootNode));
@@ -262,6 +296,7 @@ namespace MWWorld
 
         mRendering = std::make_unique<MWRender::RenderingManager>(
             viewer, rootNode, mResourceSystem, workQueue, *mNavigator, mGroundcoverStore, unrefQueue);
+        mRendering->loadLocationRenderingProfiles(locationRenderingFile, mContentFiles);
         mProjectileManager = std::make_unique<ProjectileManager>(
             mRendering->getLightRoot()->asGroup(), mResourceSystem, mRendering.get(), mPhysics.get());
 
@@ -614,6 +649,7 @@ namespace MWWorld
 
     Ptr World::searchPtr(const ESM::RefId& name, bool activeOnly, bool searchInContainers)
     {
+        Diagnostics::MWScriptNativeScope timing("world.searchPtr");
         Ptr ret;
         // the player is always in an active cell.
         if (name == "Player")
@@ -732,6 +768,7 @@ namespace MWWorld
 
     void World::enable(const Ptr& reference)
     {
+        Diagnostics::MWScriptNativeScope timing("world.enable");
         if (!reference.isInCell())
             return;
 
@@ -745,9 +782,13 @@ namespace MWWorld
 
             if (reference.getCellRef().getRefNum().hasContentFile())
             {
+                Diagnostics::MWScriptNativeScope paging("world.pagingEnableObject");
                 int type = mStore.find(reference.getCellRef().getRefId());
                 if (mRendering->pagingEnableObject(type, reference, true))
+                {
+                    Diagnostics::MWScriptNativeScope terrain("world.reloadTerrain");
                     mWorldScene->reloadTerrain();
+                }
             }
         }
     }
@@ -772,6 +813,7 @@ namespace MWWorld
 
     void World::disable(const Ptr& reference)
     {
+        Diagnostics::MWScriptNativeScope timing("world.disable");
         if (!reference.getRefData().isEnabled())
             return;
 
@@ -786,14 +828,19 @@ namespace MWWorld
 
         if (reference.getCellRef().getRefNum().hasContentFile())
         {
+            Diagnostics::MWScriptNativeScope paging("world.pagingEnableObject");
             int type = mStore.find(reference.getCellRef().getRefId());
             if (mRendering->pagingEnableObject(type, reference, false))
+            {
+                Diagnostics::MWScriptNativeScope terrain("world.reloadTerrain");
                 mWorldScene->reloadTerrain();
+            }
         }
 
         if (mWorldScene->getActiveCells().find(reference.getCell()) != mWorldScene->getActiveCells().end()
             && reference.getCellRef().getCount())
         {
+            Diagnostics::MWScriptNativeScope scene("world.disable.sceneAndPhysics");
             mWorldScene->removeObjectFromScene(reference);
             mWorldScene->addPostponedPhysicsObjects();
         }
@@ -1108,7 +1155,7 @@ namespace MWWorld
             mWorldScene->playerMoved(position);
         else
         {
-            mRendering->pagingBlacklistObject(mStore.find(ptr.getCellRef().getRefId()), ptr);
+            mRendering->pagingBlacklistObject(mStore.find(newPtr.getCellRef().getRefId()), newPtr);
             mWorldScene->removeFromPagedRefs(newPtr);
         }
 
@@ -1373,6 +1420,11 @@ namespace MWWorld
         mPhysics->queueObjectMovement(ptr, velocity);
         if (ptr == MWMechanics::getPlayer())
             MWBase::Environment::get().getSoundManager()->setListenerVel(velocity);
+    }
+
+    osg::Vec3f World::getActorVelocity(const ConstPtr& ptr) const
+    {
+        return estimateActorVelocity(*mPhysics, ptr);
     }
 
     void World::updateAnimatedCollisionShape(const Ptr& ptr)
@@ -1739,17 +1791,30 @@ namespace MWWorld
         return focusObject;
     }
 
-    bool World::castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
-        bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList)
+    static void assignRenderingHit(MWPhysics::RayCastingResult& res, const MWRender::RenderingManager::RayResult& rayRes)
     {
-        MWRender::RenderingManager::RayResult rayRes
-            = mRendering->castRay(from, to, ignorePlayer, ignoreActors, ignoreTerrain, ignoreList);
         res.mHit = rayRes.mHit;
         res.mHitPos = rayRes.mHitPointWorld;
         res.mHitNormal = rayRes.mHitNormalWorld;
         res.mHitObject = rayRes.mHitObject;
         if (res.mHitObject.isEmpty() && rayRes.mHitRefnum.isSet())
             res.mHitObject = MWBase::Environment::get().getWorldModel()->getPtr(rayRes.mHitRefnum);
+    }
+
+    void World::castRenderingRays(std::span<MWPhysics::RayCastingResult> out, const osg::Vec3f& origin,
+        std::span<const osg::Vec3f> ends, std::span<const MWWorld::Ptr> ignore)
+    {
+        const auto hits = mRendering->castRays(origin, ends, ignore);
+        for (std::size_t i = 0; i < hits.size(); ++i)
+            assignRenderingHit(out[i], hits[i]);
+    }
+
+    bool World::castRenderingRay(MWPhysics::RayCastingResult& res, const osg::Vec3f& from, const osg::Vec3f& to,
+        bool ignorePlayer, bool ignoreActors, bool ignoreTerrain, std::span<const MWWorld::Ptr> ignoreList)
+    {
+        MWRender::RenderingManager::RayResult rayRes
+            = mRendering->castRay(from, to, ignorePlayer, ignoreActors, ignoreTerrain, ignoreList);
+        assignRenderingHit(res, rayRes);
         return res.mHit;
     }
 
@@ -1861,6 +1926,7 @@ namespace MWWorld
                 if (newMarker.name.empty())
                     return true;
                 newMarker.dest = ref.mRef.getDestCell();
+                newMarker.doorId = ref.mRef.getRefId();
 
                 ESM::Position pos = ref.mData.getPosition();
 
@@ -2231,24 +2297,31 @@ namespace MWWorld
 
     void World::setupPlayer()
     {
-        const ESM::NPC* player = mStore.get<ESM::NPC>().find(ESM::RefId::stringRefId("Player"));
-        if (!mPlayer)
-            mPlayer = std::make_unique<MWWorld::Player>(player);
-        else
+        Ptr ptr;
         {
-            // Remove the old CharacterController
-            MWBase::Environment::get().getMechanicsManager()->remove(getPlayerPtr(), true);
-            mNavigator->removeAgent(getPathfindingAgentBounds(getPlayerConstPtr()));
-            mPhysics->remove(getPlayerPtr());
-            mRendering->removePlayer(getPlayerPtr());
-            MWBase::Environment::get().getLuaManager()->objectRemovedFromScene(getPlayerPtr());
+            Diagnostics::Loading::Timer timer(Diagnostics::Loading::Stage::PlayerBaseSetup);
+            const ESM::NPC* player = mStore.get<ESM::NPC>().find(ESM::RefId::stringRefId("Player"));
+            if (!mPlayer)
+                mPlayer = std::make_unique<MWWorld::Player>(player);
+            else
+            {
+                // Remove the old CharacterController
+                MWBase::Environment::get().getMechanicsManager()->remove(getPlayerPtr(), true);
+                mNavigator->removeAgent(getPathfindingAgentBounds(getPlayerConstPtr()));
+                mPhysics->remove(getPlayerPtr());
+                mRendering->removePlayer(getPlayerPtr());
+                MWBase::Environment::get().getLuaManager()->objectRemovedFromScene(getPlayerPtr());
 
-            mPlayer->set(player);
+                mPlayer->set(player);
+            }
+
+            ptr = mPlayer->getPlayer();
+            mRendering->setupPlayer(ptr);
         }
-
-        Ptr ptr = mPlayer->getPlayer();
-        mRendering->setupPlayer(ptr);
-        MWBase::Environment::get().getLuaManager()->setupPlayer(ptr);
+        {
+            Diagnostics::Loading::Timer timer(Diagnostics::Loading::Stage::PlayerLuaSetup);
+            MWBase::Environment::get().getLuaManager()->setupPlayer(ptr);
+        }
     }
 
     void World::renderPlayer()
@@ -2799,13 +2872,26 @@ namespace MWWorld
         OMWScriptsLoader omwScriptsLoader(mStore);
         gameContentLoader.addLoader(".omwscripts", omwScriptsLoader);
 
+        namespace ST = Diagnostics::StartupTiming;
+        const bool capture = ST::enabled;
         int idx = 0;
         for (const std::string& file : content)
         {
+            const auto lookupStart = ST::now(capture);
             const Files::MultiDirCollection& col = fileCollections.getCollection(Misc::getFileExtension(file));
             if (col.doesExist(file))
             {
-                gameContentLoader.load(col.getPath(file), idx, listener);
+                const auto& path = col.getPath(file);
+                const double lookupMs = capture ? ST::elapsedMs(lookupStart) : 0.0;
+                const auto loadStart = ST::now(capture);
+                gameContentLoader.load(path, idx, listener);
+                if (capture)
+                {
+                    const double loadMs = ST::elapsedMs(loadStart);
+                    if (lookupMs + loadMs >= 100.0)
+                        Log(Debug::Info) << "Startup slow content: lookupMs=" << lookupMs << " loadMs=" << loadMs
+                                         << " path=" << path;
+                }
             }
             else
             {
@@ -2979,7 +3065,7 @@ namespace MWWorld
             // We need to check that we have a target, that it is an actor with physics to prevent aiming at (0, 0, 0)
             if (!boltTarget.isEmpty() && boltTarget.getClass().isActor() && mPhysics->getActor(boltTarget) != nullptr)
                 cast.mMovingTarget = MWMechanics::MovingTarget{ mPhysics->getCollisionObjectPosition(boltTarget),
-                    getActorVelocity(*mPhysics, boltTarget) };
+                    estimateActorVelocity(*mPhysics, boltTarget) };
         }
 
         if (!selectedSpell.empty())

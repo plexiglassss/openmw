@@ -5,6 +5,8 @@
 #include <memory>
 #include <string>
 
+#include <components/sceneutil/cellobjectindex.hpp>
+#include <osg/Object>
 #include <osg/ref_ptr>
 
 #include "../mwworld/ptr.hpp"
@@ -12,6 +14,7 @@
 namespace osg
 {
     class Group;
+    class Stats;
 }
 
 namespace Resource
@@ -33,6 +36,7 @@ namespace MWRender
 {
 
     class Animation;
+    class NegativeLightTracker;
 
     class Objects
     {
@@ -41,15 +45,19 @@ namespace MWRender
         typedef std::map<const MWWorld::CellStore*, osg::ref_ptr<osg::Group>> CellMap;
         CellMap mCellSceneNodes;
         PtrAnimationMap mObjects;
+        SceneUtil::CellObjectIndex<const MWWorld::LiveCellRefBase*, const MWWorld::CellStore*> mObjectsByCell;
+        std::size_t mUnloadVisited = 0;
+        std::size_t mUnloadRemoved = 0;
         osg::ref_ptr<osg::Group> mRootNode;
         Resource::ResourceSystem* mResourceSystem;
         SceneUtil::UnrefQueue& mUnrefQueue;
+        std::shared_ptr<NegativeLightTracker> mNegativeLightTracker;
 
         void insertBegin(const MWWorld::Ptr& ptr);
 
     public:
         Objects(Resource::ResourceSystem* resourceSystem, const osg::ref_ptr<osg::Group>& rootNode,
-            SceneUtil::UnrefQueue& unrefQueue);
+            SceneUtil::UnrefQueue& unrefQueue, std::shared_ptr<NegativeLightTracker> negativeLightTracker = {});
         ~Objects();
 
         /// @param allowLight If false, no lights will be created, and particles systems will be removed.
@@ -68,6 +76,8 @@ namespace MWRender
 
         /// Updates containing cell for object rendering data
         void updatePtr(const MWWorld::Ptr& old, const MWWorld::Ptr& cur);
+
+        void reportStats(unsigned int frameNumber, osg::Stats& stats) const;
 
     private:
         void operator=(const Objects&);

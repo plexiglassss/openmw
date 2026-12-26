@@ -1,6 +1,8 @@
 #include "loadingscreen.hpp"
 
 #include <array>
+#include <atomic>
+#include <limits>
 
 #include <osgViewer/Viewer>
 
@@ -12,10 +14,13 @@
 #include <MyGUI_UString.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/loading.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/rng.hpp>
+#include <components/myguiplatform/myguirendermanager.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
 #include <components/resource/resourcesystem.hpp>
+#include <components/sceneutil/gameplaycompile.hpp>
 #include <components/settings/values.hpp>
 #include <components/vfs/manager.hpp>
 #include <components/vfs/recursivedirectoryiterator.hpp>
@@ -52,6 +57,7 @@ namespace MWGui
         mProgressBar->setScrollViewPage(1);
 
         findSplashScreens();
+        addFrameCopyCallbacks();
     }
 
     LoadingScreen::~LoadingScreen() {}
@@ -109,31 +115,48 @@ namespace MWGui
             return mTargetFrameRate;
     }
 
+    // The draw thread may still be drawing an older frame when a copy is requested, so the request is a frame number
     class CopyFramebufferToTextureCallback : public osg::Camera::DrawCallback
     {
     public:
         CopyFramebufferToTextureCallback(osg::Texture2D* texture)
-            : mOneshot(true)
-            , mTexture(texture)
+            : mTexture(texture)
         {
         }
 
         void operator()(osg::RenderInfo& renderInfo) const override
         {
+            if (renderInfo.getState()->getFrameStamp()->getFrameNumber() != mFrame)
+                return;
+
             const osg::Viewport* viewPort = renderInfo.getCurrentCamera()->getViewport();
             int w = static_cast<int>(viewPort->width());
             int h = static_cast<int>(viewPort->height());
             mTexture->copyTexImage2D(*renderInfo.getState(), 0, 0, w, h);
-
-            mOneshot = false;
         }
 
-        void reset() { mOneshot = true; }
+        void request(unsigned int frame) { mFrame = frame; }
 
     private:
-        mutable bool mOneshot;
+        std::atomic<unsigned int> mFrame = std::numeric_limits<unsigned int>::max();
         osg::ref_ptr<osg::Texture2D> mTexture;
     };
+
+    void LoadingScreen::addFrameCopyCallbacks()
+    {
+        osg::ref_ptr<osg::Texture2D> texture = new osg::Texture2D;
+        texture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
+        texture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
+        texture->setInternalFormat(GL_RGB);
+        texture->setResizeNonPowerOfTwoHint(false);
+        mGuiTexture = std::make_unique<MyGUIPlatform::OSGTexture>(texture);
+
+        osg::Camera* guiCamera = MyGUIPlatform::RenderManager::getInstance().getCamera();
+        mCopyBeforeGui = new CopyFramebufferToTextureCallback(texture);
+        guiCamera->addPreDrawCallback(mCopyBeforeGui);
+        mCopyAfterGui = new CopyFramebufferToTextureCallback(texture);
+        guiCamera->addPostDrawCallback(mCopyAfterGui);
+    }
 
     class DontComputeBoundCallback : public osg::Node::ComputeBoundingSphereCallback
     {
@@ -154,8 +177,10 @@ namespace MWGui
         // node masks don't work for computeBound()
         mViewer->getSceneData()->setComputeBoundingSphereCallback(new DontComputeBoundCallback);
 
-        if (const osgUtil::IncrementalCompileOperation* ico = mViewer->getIncrementalCompileOperation())
+        if (osgUtil::IncrementalCompileOperation* ico = mViewer->getIncrementalCompileOperation())
         {
+            if (auto* gameplay = dynamic_cast<SceneUtil::GameplayCompileOperation*>(ico))
+                gameplay->setLoading(true);
             mOldIcoMin = ico->getMinimumTimeAvailableForGLCompileAndDeletePerFrame();
             mOldIcoMax = ico->getMaximumNumOfObjectsToCompilePerFrame();
         }
@@ -183,7 +208,7 @@ namespace MWGui
             // we may still want to show the label if the caller requested it
             if (mImportantLabel)
             {
-                MWBase::Environment::get().getWindowManager()->messageBox(mLoadingText->getCaption());
+                MWBase::Environment::get().getWindowManager()->messageBox(mLoadingText->getCaption().asUTF8());
                 mImportantLabel = false;
             }
         }
@@ -199,6 +224,8 @@ namespace MWGui
         {
             ico->setMinimumTimeAvailableForGLCompileAndDeletePerFrame(mOldIcoMin);
             ico->setMaximumNumOfObjectsToCompilePerFrame(mOldIcoMax);
+            if (auto* gameplay = dynamic_cast<SceneUtil::GameplayCompileOperation*>(ico))
+                gameplay->setLoading(false);
         }
 
         MWBase::Environment::get().getWindowManager()->removeGuiMode(GM_Loading);
@@ -224,8 +251,6 @@ namespace MWGui
     void LoadingScreen::setProgressRange(size_t range)
     {
         mProgressBar->setScrollRange(range + 1);
-        mProgressBar->setScrollPosition(0);
-        mProgressBar->setTrackSize(0);
         mProgress = 0;
     }
 
@@ -237,20 +262,14 @@ namespace MWGui
             return;
         value = std::min(value, mProgressBar->getScrollRange() - 1);
         mProgress = value;
-        mProgressBar->setScrollPosition(0);
-        mProgressBar->setTrackSize(
-            static_cast<int>(value / (float)(mProgressBar->getScrollRange()) * mProgressBar->getLineSize()));
         draw();
     }
 
     void LoadingScreen::increaseProgress(size_t increase)
     {
-        mProgressBar->setScrollPosition(0);
         size_t value = mProgress + increase;
         value = std::min(value, mProgressBar->getScrollRange() - 1);
         mProgress = value;
-        mProgressBar->setTrackSize(
-            static_cast<int>(value / (float)(mProgressBar->getScrollRange()) * mProgressBar->getLineSize()));
         draw();
     }
 
@@ -277,34 +296,16 @@ namespace MWGui
         return true;
     }
 
-    void LoadingScreen::setupCopyFramebufferToTextureCallback()
+    void LoadingScreen::showFrameCopy()
     {
         // Copy the current framebuffer onto a texture and display that texture as the background image
         // Note, we could also set the camera to disable clearing and have the background image transparent,
         // but then we get shaking effects on buffer swaps.
 
-        if (!mTexture)
-        {
-            mTexture = new osg::Texture2D;
-            mTexture->setWrap(osg::Texture::WRAP_S, osg::Texture::CLAMP_TO_EDGE);
-            mTexture->setWrap(osg::Texture::WRAP_T, osg::Texture::CLAMP_TO_EDGE);
-            mTexture->setInternalFormat(GL_RGB);
-            mTexture->setResizeNonPowerOfTwoHint(false);
-        }
-
-        if (!mGuiTexture.get())
-        {
-            mGuiTexture = std::make_unique<MyGUIPlatform::OSGTexture>(mTexture);
-        }
-
-        if (!mCopyFramebufferToTextureCallback)
-        {
-            mCopyFramebufferToTextureCallback = new CopyFramebufferToTextureCallback(mTexture);
-        }
-
-        mViewer->getCamera()->removeInitialDrawCallback(mCopyFramebufferToTextureCallback);
-        mViewer->getCamera()->addInitialDrawCallback(mCopyFramebufferToTextureCallback);
-        mCopyFramebufferToTextureCallback->reset();
+        // The window may hold any of the previous frames, so a copy of the frame drawn right before this one is kept
+        const unsigned int frame = mViewer->getFrameStamp()->getFrameNumber();
+        if (mCopiedFrame != frame - 1)
+            mCopyBeforeGui->request(frame);
 
         mSplashImage->setBackgroundImage({});
         mSplashImage->setVisible(false);
@@ -315,10 +316,32 @@ namespace MWGui
         mSceneImage->setVisible(true);
     }
 
-    void LoadingScreen::draw()
+    void LoadingScreen::copyNextFrame()
     {
-        if (!needToDrawLoadingScreen())
+        mCopiedFrame = mViewer->getFrameStamp()->getFrameNumber();
+        mCopyAfterGui->request(*mCopiedFrame);
+    }
+
+    void LoadingScreen::refresh(bool force)
+    {
+        if (mNestedLoadingCount > 0)
+            draw(force);
+    }
+
+    void LoadingScreen::draw(bool force)
+    {
+        if (!force && !needToDrawLoadingScreen())
             return;
+
+        Diagnostics::Loading::Timer drawTiming(Diagnostics::Loading::Stage::LoadingDraw);
+
+        // Object insertion can report thousands of increments between two draws.
+        // Keep the counter current, but change the widgets only for a frame that
+        // will actually be presented. Graphics compilation and draw admission are
+        // unchanged, including forced progress before blocking save/load work.
+        mProgressBar->setScrollPosition(0);
+        mProgressBar->setTrackSize(static_cast<int>(
+            mProgress / static_cast<float>(mProgressBar->getScrollRange()) * mProgressBar->getLineSize()));
 
         if (mShowWallpaper && mTimer.time_m() > mLastWallpaperChangeTime + 5000 * 1)
         {
@@ -328,10 +351,13 @@ namespace MWGui
 
         if (!mShowWallpaper && mLastRenderTime < mLoadingOnTime)
         {
-            setupCopyFramebufferToTextureCallback();
+            showFrameCopy();
         }
 
-        MWBase::Environment::get().getInputManager()->update(0, true, true);
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingInput);
+            MWBase::Environment::get().getInputManager()->update(0, true, true);
+        }
 
         osg::Stats* const stats = mViewer->getViewerStats();
         const unsigned frameNumber = mViewer->getFrameStamp()->getFrameNumber();
@@ -348,10 +374,22 @@ namespace MWGui
         // at the time this function is called we are in the middle of a frame,
         // so out of order calls are necessary to get a correct frameNumber for the next frame.
         // refer to the advance() and frame() order in Engine::go()
-        mViewer->eventTraversal();
-        mViewer->updateTraversal();
-        mViewer->renderingTraversals();
-        mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingEvent);
+            mViewer->eventTraversal();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingUpdate);
+            mViewer->updateTraversal();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingRender);
+            mViewer->renderingTraversals();
+        }
+        {
+            Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingAdvance);
+            mViewer->advance(mViewer->getFrameStamp()->getSimulationTime());
+        }
 
         mLastRenderTime = mTimer.time_m();
     }

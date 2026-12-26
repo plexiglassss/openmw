@@ -2,10 +2,13 @@
 #define GAME_MWBASE_INPUTMANAGER_H
 
 #include <set>
+#include <components/misc/bindingcapture.hpp>
+#include <components/misc/textinputkeys.hpp>
 #include <string>
 #include <vector>
 
 #include <SDL_gamecontroller.h>
+#include <SDL_scancode.h>
 #include <cstdint>
 #include <osg/Vec2f>
 
@@ -111,6 +114,22 @@ namespace MWBase
         virtual bool controlsDisabled() = 0;
 
         virtual void saveBindings() = 0;
+
+        // Physical codes, independent of localized display names. Device: keyboard, mouse, controller.
+        virtual int getActionBinding(int action, int device) const { return -1; }
+
+        void beginBindingCapture() { mBindingCapture.begin(); }
+        void cancelBindingCapture() { mBindingCapture.cancel(); }
+        bool isCapturingBinding() const { return mBindingCapture.active(); }
+        bool captureBinding(int device, int code, bool pressed) { return mBindingCapture.event(device, code, pressed); }
+        std::optional<std::pair<int, int>> takeCapturedBinding() { return mBindingCapture.take(); }
+
+        Misc::TextInputKeys<SDL_NUM_SCANCODES>& textInputKeys() { return mTextInputKeys; }
+        virtual void textInputFocusGained() { mTextInputKeys.focusEntered(); }
+
+    private:
+        Misc::BindingCapture mBindingCapture;
+        Misc::TextInputKeys<SDL_NUM_SCANCODES> mTextInputKeys;
     };
 }
 

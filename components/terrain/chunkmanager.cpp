@@ -1,8 +1,15 @@
+#include <components/diagnostics/loading.hpp>
 #include "chunkmanager.hpp"
+
+#include <components/diagnostics/timing.hpp>
+#include <components/misc/combinedperformance.hpp>
+
+#include <osg/KdTree>
 
 #include <osg/Texture2D>
 
 #include <osgUtil/IncrementalCompileOperation>
+#include <components/sceneutil/compilepriority.hpp>
 
 #include <components/esm/util.hpp>
 #include <components/resource/objectcache.hpp>
@@ -44,6 +51,7 @@ namespace Terrain
         , mSceneManager(sceneMgr)
         , mTextureManager(textureManager)
         , mCompositeMapRenderer(renderer)
+        , mVertexCache(*storage, worldspace)
         , mNodeMask(0)
         , mCompositeMapSize(512)
         , mCompositeMapLevel(1.f)
@@ -59,25 +67,46 @@ namespace Terrain
     }
 
     osg::ref_ptr<osg::Node> ChunkManager::getChunk(float size, const osg::Vec2f& center, unsigned char lod,
-        unsigned int lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile)
+        unsigned int lodFlags, bool activeGrid, const osg::Vec3f& viewPoint, bool compile, const std::atomic_bool*)
     {
+        Diagnostics::Loading::Timer loadingTimer(Diagnostics::Loading::Stage::TerrainChunks);
+        Diagnostics::Scope chunkTiming("terrain", "ground", "getChunk");
         // Override lod with the vertexLodMod adjusted value.
         // TODO: maybe we can refactor this code by moving all vertexLodMod code into this class.
         lod = static_cast<unsigned char>(lodFlags >> (4 * 4));
 
-        const ChunkKey key{ .mCenter = center, .mLod = lod, .mLodFlags = lodFlags };
+        const std::shared_lock buildLock(mBuildMutex);
+        const ChunkKey key{ .mCenter = center, .mLod = lod, .mSize = size, .mLodFlags = lodFlags };
         if (osg::ref_ptr<osg::Object> obj = mCache->getRefFromObjectCache(key))
             return static_cast<osg::Node*>(obj.get());
 
-        const TerrainDrawable* templateGeometry = nullptr;
-        const TemplateKey templateKey{ .mCenter = center, .mLod = lod };
-        const auto pair = mCache->lowerBound(templateKey);
-        if (pair.has_value() && templateKey == TemplateKey{ .mCenter = pair->first.mCenter, .mLod = pair->first.mLod })
-            templateGeometry = static_cast<const TerrainDrawable*>(pair->second.get());
+        const auto build = [&]() -> osg::ref_ptr<osg::Node> {
+            if (auto node = mCache->getRefFromObjectCache(key))
+                return node;
+            // Pin the template while another thread updates/evicts cache entries.
+            const TemplateKey templateKey{ .mCenter = center, .mLod = lod, .mSize = size };
+            const auto pair = mCache->lowerBound(templateKey);
+            const TerrainDrawable* templateGeometry = nullptr;
+            if (pair.has_value() && templateKey == TemplateKey{
+                    .mCenter = pair->first.mCenter, .mLod = pair->first.mLod, .mSize = pair->first.mSize })
+                templateGeometry = static_cast<const TerrainDrawable*>(pair->second.get());
+            auto node = createChunk(size, center, lod, lodFlags, compile, templateGeometry);
+            mCache->addEntryToObjectCache(key, node);
+            return node;
+        };
+        if (!Misc::useTerrainPreparation())
+            return build();
+        return mPending.get(key, build, [](const auto& future) { return future.get(); });
+    }
 
-        osg::ref_ptr<osg::Node> node = createChunk(size, center, lod, lodFlags, compile, templateGeometry);
-        mCache->addEntryToObjectCache(key, node.get());
-        return node;
+    void ChunkManager::prepareVertices(std::span<const QuadTreeWorld::ChunkRequest> chunks,
+        Misc::NativeJobPool& jobs, const std::atomic_bool& abort)
+    {
+        std::vector<VertexBufferKey> keys;
+        keys.reserve(chunks.size());
+        for (const auto& chunk : chunks)
+            keys.push_back({ chunk.mCenter, chunk.mSize, static_cast<unsigned char>(chunk.mLodFlags >> 16) });
+        mVertexCache.prepare(keys, jobs, abort);
     }
 
     void ChunkManager::updateTextureFiltering()
@@ -89,18 +118,28 @@ namespace Terrain
     void ChunkManager::reportStats(unsigned int frameNumber, osg::Stats* stats) const
     {
         Resource::reportStats("Terrain Chunk", frameNumber, mCache->getStats(), *stats);
+        Resource::reportStats("Terrain Vertices", frameNumber, mVertexCache.getStats(), *stats);
+    }
+
+    void ChunkManager::updateCache(double referenceTime)
+    {
+        Resource::NodeResourceManager<ChunkKey>::updateCache(referenceTime);
+        mVertexCache.update(referenceTime, mExpiryDelay);
     }
 
     void ChunkManager::clearCache()
     {
+        const std::unique_lock buildLock(mBuildMutex);
         Resource::NodeResourceManager<ChunkKey>::clearCache();
-
+        mVertexCache.clear();
         mBufferCache.clearCache();
     }
 
     void ChunkManager::releaseGLObjects(osg::State* state)
     {
+        const std::unique_lock buildLock(mBuildMutex);
         Resource::NodeResourceManager<ChunkKey>::releaseGLObjects(state);
+        mVertexCache.releaseGLObjects(state);
         mBufferCache.releaseGLObjects(state);
     }
 
@@ -120,6 +159,7 @@ namespace Terrain
     void ChunkManager::createCompositeMapGeometry(
         float chunkSize, const osg::Vec2f& chunkCenter, const osg::Vec4f& texCoords, CompositeMap& compositeMap)
     {
+        Diagnostics::Scope compositeTiming("terrain", "ground", "createCompositeMapGeometry");
         if (chunkSize > mMaxCompGeometrySize)
         {
             createCompositeMapGeometry(chunkSize / 2.f, chunkCenter + osg::Vec2f(chunkSize / 4.f, chunkSize / 4.f),
@@ -205,9 +245,14 @@ namespace Terrain
     osg::ref_ptr<osg::Node> ChunkManager::createChunk(float chunkSize, const osg::Vec2f& chunkCenter, unsigned char lod,
         unsigned int lodFlags, bool compile, const TerrainDrawable* templateGeometry)
     {
+        Diagnostics::Scope createTiming("terrain", "ground", "createChunk");
         osg::ref_ptr<TerrainDrawable> geometry(new TerrainDrawable);
 
-        if (!templateGeometry)
+        if (Misc::useTerrainPreparation())
+        {
+            geometry->setVertexBuffer(mVertexCache.get({ chunkCenter, chunkSize, lod }));
+        }
+        else if (!templateGeometry)
         {
             osg::ref_ptr<osg::Vec3Array> positions(new osg::Vec3Array);
             osg::ref_ptr<osg::Vec3Array> normals(new osg::Vec3Array);
@@ -255,6 +300,16 @@ namespace Terrain
             = static_cast<unsigned>((mStorage->getCellVertices(mWorldspace) - 1) * chunkSize / (1 << lod) + 1);
 
         geometry->addPrimitiveSet(mBufferCache.getIndexBuffer(numVerts, lodFlags));
+
+        // Each LOD/stitching variant has its own topology. Build before publication;
+        // never reuse a tree from templateGeometry with a different index buffer.
+        {
+            Diagnostics::Scope treeTiming("terrain", "ground", "buildRayIndex");
+            osg::ref_ptr<osg::KdTree> rayTree = new osg::KdTree;
+            osg::KdTree::BuildOptions rayOptions;
+            if (rayTree->build(rayOptions, geometry))
+                geometry->setShape(rayTree);
+        }
 
         bool useCompositeMap = chunkSize >= mCompositeMapLevel;
         unsigned int numUvSets = useCompositeMap ? 1 : 2;
@@ -305,7 +360,7 @@ namespace Terrain
 
         if (!templateGeometry && compile && mSceneManager->getIncrementalCompileOperation())
         {
-            mSceneManager->getIncrementalCompileOperation()->add(geometry);
+            SceneUtil::enqueueCompile(*mSceneManager->getIncrementalCompileOperation(), geometry);
         }
         geometry->setNodeMask(mNodeMask);
 

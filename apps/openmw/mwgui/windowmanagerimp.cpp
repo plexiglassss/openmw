@@ -1,4 +1,5 @@
 #include "windowmanagerimp.hpp"
+#include <components/lua_ui/input.hpp>
 
 #include <algorithm>
 #include <cassert>
@@ -55,6 +56,7 @@
 
 #include <components/lua_ui/util.hpp>
 #include <components/lua_ui/widget.hpp>
+#include <components/lua_ui/textinputfocus.hpp>
 
 #include <components/settings/values.hpp>
 
@@ -109,6 +111,7 @@
 #include "keyboardnavigation.hpp"
 #include "levelupdialog.hpp"
 #include "loadingscreen.hpp"
+#include "luapaperdoll.hpp"
 #include "mainmenu.hpp"
 #include "merchantrepair.hpp"
 #include "postprocessorhud.hpp"
@@ -124,6 +127,7 @@
 #include "spellwindow.hpp"
 #include "statswindow.hpp"
 #include "tradewindow.hpp"
+#include "tooltipvisibility.hpp"
 #include "trainingwindow.hpp"
 #include "travelwindow.hpp"
 #include "videowidget.hpp"
@@ -251,6 +255,7 @@ namespace MWGui
         SpellView::registerComponents();
         Gui::registerAllWidgets();
         LuaUi::registerAllWidgets();
+        MyGUI::FactoryManager::getInstance().registerFactory<LuaPaperDoll>("Widget");
 
         MyGUI::FactoryManager::getInstance().registerFactory<MWGui::Controllers::ControllerFollowMouse>("Controller");
 
@@ -650,10 +655,10 @@ namespace MWGui
         if (!mMap)
             return; // UI not created yet
 
-        mHud->setVisible(mHudEnabled && !loading);
-        mToolTips->setVisible(mHudEnabled && !loading);
-
         bool gameMode = !isGuiMode();
+
+        mHud->setVisible(mHudEnabled && !loading);
+        mToolTips->setVisible(isTooltipRootVisible(mHudEnabled, !gameMode, loading));
 
         MWBase::Environment::get().getInputManager()->changeInputMode(!gameMode);
 
@@ -786,9 +791,10 @@ namespace MWGui
     }
 
     void WindowManager::interactiveMessageBox(
-        std::string_view message, const std::vector<std::string>& buttons, bool block, int defaultFocus)
+        std::string_view message, const std::vector<std::string>& buttons, bool block, int defaultFocus,
+        std::string_view sourceScriptId)
     {
-        mMessageBoxManager->createInteractiveMessageBox(message, buttons, block, defaultFocus);
+        mMessageBoxManager->createInteractiveMessageBox(message, buttons, block, defaultFocus, sourceScriptId);
         updateVisible();
 
         if (block)
@@ -826,12 +832,51 @@ namespace MWGui
         }
     }
 
-    void WindowManager::messageBox(std::string_view message, enum MWGui::ShowInDialogueMode showInDialogueMode)
+    std::optional<InteractiveMessageBoxInfo> WindowManager::getInteractiveMessageBoxInfo(
+        std::optional<MessageBoxId> lastId) const
+    {
+        if (mMessageBoxManager)
+            if (const auto* info = mMessageBoxManager->getInteractiveMessageBoxInfo(lastId))
+                return *info;
+        return {};
+    }
+
+    void WindowManager::setMessageBoxButtonSpellTooltips(MessageBoxId id, const MessageBoxSpellTooltips& tooltips)
+    {
+        if (mMessageBoxManager)
+            mMessageBoxManager->setMessageBoxButtonSpellTooltips(id, tooltips);
+    }
+
+    void WindowManager::messageBox(std::string_view message, enum MWGui::ShowInDialogueMode showInDialogueMode,
+        Misc::DialogueText::Category category)
     {
         if (getMode() == GM_Dialogue && showInDialogueMode != MWGui::ShowInDialogueMode_Never)
         {
             MyGUI::UString text = MyGUI::LanguageManager::getInstance().replaceTags(MyGUI::UString(message));
-            mDialogueWindow->addMessageBox(text);
+            // Native callers supply their meaning directly. Also recognise the
+            // current localized GMST formats used by Lua/mod-authored notices.
+            // HUD routing and the displayed text remain unchanged.
+            if (category == Misc::DialogueText::Category::Default)
+            {
+                using Misc::DialogueText::Category;
+                for (const auto& [setting, candidate] : { std::pair{ "sJournalEntry", Category::Journal },
+                         std::pair{ "sNotifyMessage60", Category::Inventory },
+                         std::pair{ "sNotifyMessage61", Category::Inventory },
+                         std::pair{ "sNotifyMessage62", Category::InventoryRemoval },
+                         std::pair{ "sNotifyMessage63", Category::InventoryRemoval },
+                         std::pair{ "sNotifyMessage39", Category::Stat },
+                         std::pair{ "sNotifyMessage44", Category::StatNegative } })
+                {
+                    const auto* gmst = mStore->get<ESM::GameSetting>().search(setting);
+                    if (gmst && gmst->mValue.getType() == ESM::VT_String
+                        && Misc::DialogueText::matchesFormat(text.asUTF8(), gmst->mValue.getString()))
+                    {
+                        category = candidate;
+                        break;
+                    }
+                }
+            }
+            mDialogueWindow->addMessageBox(text, category);
         }
         else if (showInDialogueMode != MWGui::ShowInDialogueMode_Only)
         {
@@ -873,6 +918,7 @@ namespace MWGui
     {
         if (!mLocalMapRender)
             return;
+        mMap->advanceSaveMapRestore(false);
 
         MWWorld::ConstPtr player = MWMechanics::getPlayer();
 
@@ -1007,7 +1053,12 @@ namespace MWGui
             = MWBase::Environment::get().getStateManager()->getState() != MWBase::StateManager::State_NoGame;
 
         if (gameRunning)
+        {
             updateMap();
+            // Consume a cell-triggered decision even when Map is unpinned or
+            // hidden. Its deferred update performs no repeated actor scans.
+            mMap->updateSmartMap();
+        }
 
         if (!mGuiModes.empty())
         {
@@ -1128,7 +1179,7 @@ namespace MWGui
 
         std::string name{ MWBase::Environment::get().getWorld()->getCellName(cell) };
 
-        mMap->setCellName(name);
+        mMap->setCellName(name, cell->isExterior() ? ESM::RefId() : cell->getCell()->getId());
         mHud->setCellName(name);
         auto cellCommon = cell->getCell();
 
@@ -1138,6 +1189,7 @@ namespace MWGui
                 mMap->addVisitedLocation(name, cellCommon->getGridX(), cellCommon->getGridY());
 
             mMap->cellExplored(cellCommon->getGridX(), cellCommon->getGridY());
+            mMap->discoverLocationEntrances(*cell);
         }
         else
         {
@@ -1149,6 +1201,15 @@ namespace MWGui
             mMap->setGlobalMapPlayerPosition(worldPos.x(), worldPos.y());
         }
         setActiveMap(*cellCommon);
+    }
+
+    void WindowManager::playerCellChanged(const MWWorld::CellStore* cell)
+    {
+        // Unlike changeCell(), this also runs at boundaries inside the active
+        // exterior grid. Keep rendering, discovery and HUD-grid handling above.
+        const MWBase::World* world = MWBase::Environment::get().getWorld();
+        mMap->setCellName(std::string(world->getCellName(cell)), cell->isExterior() ? ESM::RefId() : cell->getCell()->getId());
+        mMap->notifyCellChanged(*cell, MWBase::Environment::get().getWorld()->getPlayer().wasTeleported());
     }
 
     void WindowManager::setActiveMap(const MWWorld::Cell& cell)
@@ -1176,6 +1237,18 @@ namespace MWGui
     {
         mMap->toggleFogOfWar();
         return mHud->toggleFogOfWar();
+    }
+
+    MWWorld::Ptr WindowManager::getWorldTooltipObject() const
+    {
+        return Settings::gui().mEnhancedWorldTooltips && mToolTips && !isGuiMode()
+            ? mToolTips->getFocusObject() : MWWorld::Ptr();
+    }
+
+    void WindowManager::setWorldTooltip(const MWWorld::Ptr& object, const std::shared_ptr<LuaUi::Element>& element)
+    {
+        if (mToolTips)
+            mToolTips->setLuaTooltip(object, element);
     }
 
     void WindowManager::setFocusObject(const MWWorld::Ptr& focus)
@@ -1308,10 +1381,20 @@ namespace MWGui
     void WindowManager::processChangedSettings(const Settings::CategorySettingVector& changed)
     {
         bool changeRes = false;
+        bool changeDialogueColours = false;
+        bool changeLocationIcons = false;
+        bool changeSmartMap = false;
         for (const auto& setting : changed)
         {
             if (setting.first == "GUI" && setting.second == "menu transparency")
                 setMenuTransparency(Settings::gui().mMenuTransparency);
+            else if (setting.first == "GUI"
+                && (setting.second.starts_with("dialogue ") || setting.second.starts_with("color dialogue ")))
+                changeDialogueColours = true;
+            else if (setting.first == "Map" && setting.second.starts_with("location "))
+                changeLocationIcons = true;
+            else if (setting.first == "Map" && setting.second.starts_with("smart map"))
+                changeSmartMap = true;
             else if (setting.first == "Video"
                 && (setting.second == "resolution x" || setting.second == "resolution y"
                     || setting.second == "window mode" || setting.second == "window border"))
@@ -1328,6 +1411,15 @@ namespace MWGui
             mVideoWrapper->setVideoMode(Settings::video().mResolutionX, Settings::video().mResolutionY,
                 Settings::video().mWindowMode, Settings::video().mWindowBorder);
         }
+        if (changeDialogueColours && mDialogueWindow)
+            mDialogueWindow->refreshTextColours();
+        if (changeLocationIcons)
+        {
+            if (mMap) mMap->refreshLocationIcons();
+            if (mHud) mHud->refreshDoorIcons();
+        }
+        if (changeSmartMap && mMap)
+            mMap->refreshSmartMapSettings();
     }
 
     void WindowManager::windowResized(int x, int y)
@@ -1924,21 +2016,19 @@ namespace MWGui
 
     void WindowManager::onKeyFocusChanged(MyGUI::Widget* widget)
     {
-        bool capturesInput = false;
-        if (widget)
-        {
-            LuaUi::WidgetExtension* luaWidget = dynamic_cast<LuaUi::WidgetExtension*>(widget);
-            if (luaWidget)
-                capturesInput = luaWidget->isTextInput();
-            else
-                capturesInput = widget->castType<MyGUI::EditBox>(false);
-        }
+        const bool capturesInput = LuaUi::isTextInputFocus(widget);
 
         // The SDL_IsTextInputActive() check helps to avoid duplicate calls in SDL2.
         // This may no longer be required when switching to SDL3 where the function
         // has also been renamed to SDL_TextInputActive() and returns bool instead
         // of SDL_bool.
 
+        if (capturesInput)
+        {
+            auto& environment = MWBase::Environment::get();
+            if (environment.hasInputManager())
+                environment.getInputManager()->textInputFocusGained();
+        }
         const bool inputActive = SDL_IsTextInputActive() == SDL_TRUE;
         if (capturesInput == inputActive)
             return;
@@ -2107,7 +2197,7 @@ namespace MWGui
 
     void WindowManager::readRecord(ESM::ESMReader& reader, uint32_t type)
     {
-        if (type == ESM::REC_GMAP)
+        if (type == ESM::REC_GMAP || type == ESM::REC_LMRK)
             mMap->readRecord(reader, type);
         else if (type == ESM::REC_KEYS)
             mQuickKeysMenu->readRecord(reader, type);
@@ -2128,7 +2218,7 @@ namespace MWGui
 
     size_t WindowManager::countSavedGameRecords() const
     {
-        return 1 // Global map
+        return mMap->countSavedGameRecords() // Global map and optional discovered entrances
             + 1 // QuickKeysMenu
             + mCustomMarkers.size() + (!mSelectedSpell.empty() ? 1 : 0);
     }
@@ -2619,9 +2709,40 @@ namespace MWGui
         return mTextColours;
     }
 
+    bool WindowManager::onActivateKey()
+    {
+        if (getMode() != GM_Barter)
+            return false;
+        if (!mCurrentModals.empty())
+        {
+            if (mCurrentModals.back() != mCountDialog)
+                return false;
+            mCountDialog->confirm();
+            return true;
+        }
+        if (LuaUi::dispatchUiAction("Activate"))
+            return true;
+        if (!mTradeWindow->isVisible() || SDL_IsTextInputActive())
+            return false;
+        mTradeWindow->confirmOffer();
+        return true;
+    }
+
     bool WindowManager::injectKeyPress(MyGUI::KeyCode key, unsigned int text, bool repeat)
     {
-        if (!mKeyboardNavigation->injectKeyPress(key, text, repeat))
+        // Only the visible, top-level native dialogue owns these shortcuts.
+        // Text inputs (including Lua edits), modal prompts, and modified keys
+        // retain their ordinary input handling.
+        if (getMode() == GM_Dialogue && mCurrentModals.empty()
+            && !SDL_IsTextInputActive()
+            && !(SDL_GetModState() & (KMOD_CTRL | KMOD_ALT | KMOD_SHIFT | KMOD_GUI))
+            && mDialogueWindow->onChoiceKeyPress(key, repeat))
+            return true;
+
+        // Editing keys belong to the focused editor, not keyboard navigation.
+        // Keep Tab's existing focus navigation (including AcceptTab).
+        const bool editing = SDL_IsTextInputActive() && key != MyGUI::KeyCode::Tab;
+        if (editing || !mKeyboardNavigation->injectKeyPress(key, text, repeat))
         {
             MyGUI::Widget* focus = MyGUI::InputManager::getInstance().getKeyFocusWidget();
             bool widgetActive = MyGUI::InputManager::getInstance().injectKeyPress(key, text);
@@ -2690,9 +2811,19 @@ namespace MWGui
             window->onDeleteCustomData(ptr);
     }
 
+    void WindowManager::advanceSaveMapRestore(bool finish)
+    {
+        mMap->advanceSaveMapRestore(finish);
+    }
+
     void WindowManager::asyncPrepareSaveMap()
     {
         mMap->asyncPrepareSaveMap();
+    }
+
+    void WindowManager::copyNextFrameToLoadingScreen()
+    {
+        mLoadingScreen->copyNextFrame();
     }
 
     void WindowManager::setDisabledByLua(std::string_view windowId, bool disabled)

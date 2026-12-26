@@ -67,6 +67,8 @@ namespace SDLUtil
         virtual void textInput(const SDL_TextInputEvent& arg) {}
         virtual void keyPressed(const SDL_KeyboardEvent& arg) = 0;
         virtual void keyReleased(const SDL_KeyboardEvent& arg) = 0;
+        // Non-GUI consumers such as OSG stats hotkeys share keyboard ownership.
+        virtual bool allowGlobalKeyDown(SDL_Scancode) const { return true; }
     };
 
     class ControllerListener

@@ -1,3 +1,4 @@
+#include "apps/openmw/mwbase/environment.hpp"
 #include "apps/openmw/mwclass/npc.hpp"
 #include "apps/openmw/mwworld/esmstore.hpp"
 #include "apps/openmw/mwworld/livecellref.hpp"
@@ -78,6 +79,56 @@ namespace MWWorld
                 ASSERT_EQ(worldModel.getPtr(cellRef.mRefNum), ptr);
             }
             EXPECT_EQ(worldModel.getPtr(cellRef.mRefNum), Ptr());
+        }
+
+        struct MWWorldSafePtrTest : Test
+        {
+            MWBase::Environment mEnvironment;
+            ESMStore mStore;
+            ESM::ReadersCache mReaders;
+            WorldModel mWorld{ mStore, mReaders };
+            ESM::NPC mNpc;
+            ESM::CellRef mRef;
+
+            void SetUp() override
+            {
+                MWClass::Npc::registerSelf();
+                mEnvironment.setWorldModel(mWorld);
+                mNpc.blank();
+                mNpc.mId = ESM::RefId::stringRefId("safe_ptr_npc");
+                mRef.blank();
+                mRef.mRefID = mNpc.mId;
+            }
+        };
+
+        TEST_F(MWWorldSafePtrTest, unsetRefNumDoesNotCacheAnUnregisteredObject)
+        {
+            SafePtr safe;
+            const auto revision = mWorld.getPtrRegistryRevision();
+            {
+                LiveCellRef<ESM::NPC> live(mRef, &mNpc);
+                safe = SafePtr(Ptr(&live));
+                EXPECT_FALSE(safe.id().isSet());
+                EXPECT_TRUE(safe.ptrOrEmpty().isEmpty());
+            }
+            // No registration occurred, so destruction cannot invalidate a cached pointer by revision.
+            EXPECT_EQ(mWorld.getPtrRegistryRevision(), revision);
+            EXPECT_TRUE(safe.ptrOrEmpty().isEmpty());
+            EXPECT_THAT(safe.toString(), HasSubstr("(not found)"));
+        }
+
+        TEST_F(MWWorldSafePtrTest, registeredObjectRemainsUsableUntilDestroyed)
+        {
+            SafePtr safe;
+            {
+                LiveCellRef<ESM::NPC> live(mRef, &mNpc);
+                Ptr ptr(&live);
+                mWorld.registerPtr(ptr);
+                safe = SafePtr(ptr);
+                EXPECT_TRUE(safe.id().isSet());
+                EXPECT_EQ(safe.ptrOrEmpty(), ptr);
+            }
+            EXPECT_TRUE(safe.ptrOrEmpty().isEmpty());
         }
     }
 }

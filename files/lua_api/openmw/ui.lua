@@ -5,6 +5,56 @@
 -- @usage
 -- local ui = require('openmw.ui')
 
+--- Version of the custom engine's native player-sale filter API (currently 1). Player scripts only.
+-- A missing field means that native barter cannot enforce these filters on that engine.
+-- @field [parent=#ui] #number BARTER_SALE_FILTER_VERSION
+
+--- Register or replace one native player-sale restriction. Player scripts only.
+-- The table is validated completely, copied, and published immediately. Later changes to the Lua table
+-- have no effect until this function is called again. Invalid input leaves the previous rule unchanged.
+-- A namespaced, nonempty ID should identify the registering mod. Reusing that exact ID replaces its rule.
+--
+-- A rule only applies to an item whose record ID is in `itemRecordIds`. An explicit
+-- `blockedMerchantRecordIds` match then denies the sale regardless of all type selections and exemptions.
+-- Otherwise, a sale is denied when the merchant's type is listed and no exact merchant, NPC race, or
+-- NPC primary faction exemption matches. Record IDs compare case-insensitively, as in game records.
+-- Missing array fields are empty. Empty itemRecordIds never restricts anything; empty merchantTypes
+-- restricts only explicitly blocked merchants. Exemptions cannot override another registered rule.
+--
+-- This only restricts the native barter window's player-to-merchant sales. Buying from merchants,
+-- withdrawing items from an offer, shopping while carrying a restricted item, and scripted item
+-- transfers are unaffected. Native merchant service/category checks still apply. A rejected final
+-- offer remains intact and has no item, gold, stolen-item, haggling, or disposition side effects.
+-- Lua replacement barter windows must enforce their own pre-transaction validation.
+--
+-- Rules are runtime state, cleared when a game is unloaded or scripts are reloaded. Republish them during
+-- player-script initialization and onLoad. Removing a mod then loading the game leaves no stale rules.
+-- @function [parent=#ui] setBarterSaleFilter
+-- @param #string id Namespaced registration ID. It is case-sensitive.
+-- @param #BarterSaleFilter rule Restriction data.
+-- @usage ui.setBarterSaleFilter('example:trade-policy', {
+--   itemRecordIds = {'example_restricted_item'},
+--   merchantTypes = {'NPC'},
+--   exemptMerchantRecordIds = {'example_trader'},
+--   rejectionMessage = 'This merchant does not buy that item.',
+-- })
+
+--- A native player-sale restriction. All fields are optional; unknown fields are rejected.
+-- All ID lists and merchantTypes must be dense arrays of nonempty strings.
+-- @type BarterSaleFilter
+-- @field #list<#string> itemRecordIds Item record IDs to restrict.
+-- @field #list<#string> merchantTypes Any of 'NPC' and 'Creature'. Type names are case-sensitive.
+-- @field #list<#string> blockedMerchantRecordIds Exact merchant record IDs denied before types or exemptions.
+-- @field #list<#string> exemptMerchantRecordIds Exact merchant record IDs exempted from this rule.
+-- @field #list<#string> exemptNpcRaceIds NPC record race IDs exempted from this rule.
+-- @field #list<#string> exemptNpcFactionIds NPC record primary faction IDs exempted from this rule.
+-- @field #string rejectionMessage Message shown on refusal; defaults to the localized sBarterDialog4.
+
+--- Remove the native player-sale filter with this exact ID. Player scripts only.
+-- Removing an unregistered ID is harmless. Other mods' registrations are unaffected.
+-- @function [parent=#ui] removeBarterSaleFilter
+-- @param #string id Namespaced registration ID.
+
 --- Cursor capture modes.
 -- @type CursorMode
 -- @field CONFINED The cursor can move only within the OpenMW window. It interacts with UI widgets, does not rotate the camera, and does not trigger gameplay mouse bindings.
@@ -90,6 +140,62 @@
 -- ui.showMessage("Hello world", params)
 
 ---
+-- Read the current unanswered native interactive message box. Player scripts only.
+-- This custom-engine API observes a box without changing its buttons, payment,
+-- selected answer, focus, visibility or MWScript execution.
+-- Returns nil when there is no unanswered box. If lastId is supplied, also returns
+-- nil while that same box remains open, without allocating another snapshot.
+-- Use onFrame to observe these menus, including while simulation is paused.
+-- @function [parent=#ui] getInteractiveMessageBox
+-- @param #number lastId Optional ID returned by a previous call; omit to force a snapshot.
+-- @return #InteractiveMessageBoxInfo
+
+---
+-- A copied snapshot, not a handle to native widgets.
+-- @type InteractiveMessageBoxInfo
+-- @field #number id Positive generation ID. Changes for every new box, including identical prompts; not reused across save loads.
+-- @field #string message The message caption after native language-tag replacement.
+-- @field #list<#string> buttons Actual rendered button captions, in their original order; indices start at 1.
+-- @field #string sourceScriptId The ID of the named MWScript that issued this box. Nil for native boxes and contexts without a known issuing script. Never inferred from the player's current target.
+
+---
+-- Attach native spell-effect tooltips to buttons of one observed message box.
+-- Player scripts only. The engine reads the winning spell records, so magnitudes,
+-- durations, affected attributes/skills and effect icons follow the current load order.
+-- The map replaces this bridge's annotations for that box; an empty table clears
+-- them. Existing tooltips from other native providers are left alone.
+-- Missing spells, non-integer/out-of-range indices and non-string IDs raise errors
+-- before queuing an update. A stale/answered box is a harmless no-op. The engine
+-- checks the generation again when applying the queued action, so an old request
+-- cannot annotate the next menu. No click, answer or spell-cast is performed.
+-- @function [parent=#ui] setMessageBoxButtonSpellTooltips
+-- @param #number id A generation ID returned by getInteractiveMessageBox.
+-- @param #map<#number,#string> tooltips Sparse map of 1-based button index to spell record ID.
+-- @usage local box = ui.getInteractiveMessageBox()
+-- if box then
+--     ui.setMessageBoxButtonSpellTooltips(box.id, { [1] = 'cure common disease' })
+-- end
+
+---
+-- True when a live zero-size world-tooltip override intentionally hides the
+-- focused object's native tooltip. Older engines without this capability may
+-- fall back to the native label instead. Available to player scripts.
+-- @field [parent=#ui] #boolean worldTooltipSuppressionSupported
+
+---
+-- Override the tooltip for the current world-focus object with a Lua UI Element.
+-- A live element whose measured width or height is zero suppresses the native
+-- tooltip when worldTooltipSuppressionSupported is true, even if enhanced
+-- world tooltips are disabled. Positive-size overrides still require that
+-- setting. Passing nil clears
+-- the override and restores normal fallback. This does not replace tooltips in
+-- GUI modes or full-help mode, and invalid/destroyed/mismatched overrides still
+-- use the native fallback. Changes are queued for the native UI update.
+-- @function [parent=#ui] setWorldTooltip
+-- @param openmw.core#GameObject object The world object, or nil to clear.
+-- @param #Element element The replacement element, or nil to clear.
+
+---
 -- Predefined colors for console output
 -- @field [parent=#ui] #CONSOLE_COLOR CONSOLE_COLOR
 
@@ -138,6 +244,8 @@
 -- @param #table options Optional table, can take the following options:
 --
 --   * `noWarnUnused` - if set to true this element will never generate warnings about unused properties.
+--   * `deferUntilAttached` - for a child element, build its native widgets on first attachment to a
+--     parent layout. Edits made before attachment are used on that first display.
 --
 -- @return #Element
 
@@ -327,6 +435,15 @@
 -- parent.layout.content[2].props.text = 'parent 2'
 -- parent:update() -- will show 'parent 2', but 'child 1'
 
+
+---
+-- Apply changes to the `props` of existing inline layouts in this Element, then recalculate layout.
+-- Pass the actual layout tables. Multiple requests in the same frame are combined. A full
+-- update takes priority. Use `update()` for changes to content, templates, callbacks, external
+-- properties or layers. Call a nested Element's own method for its internal layouts.
+-- @function [parent=#Element] updateProperties
+-- @param self
+-- @param #list<#Layout> layouts
 
 ---
 -- Destroys the element

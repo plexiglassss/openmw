@@ -38,6 +38,7 @@ namespace MWGui
         void onDeleteCustomData(const MWWorld::Ptr& ptr) override;
 
         void updateItemView();
+        void confirmOffer() { onOfferButtonClicked(nullptr); }
 
         void onInventoryUpdate(const MWWorld::Ptr& ptr) override;
 
@@ -96,6 +97,7 @@ namespace MWGui
         void returnItem(int index, size_t count);
 
         int getMerchantServices();
+        bool checkPlayerSale(const MWWorld::Ptr& item) const;
 
         void onFilterChanged(MyGUI::Widget* sender);
         void onNameFilterChanged(MyGUI::EditBox* sender);

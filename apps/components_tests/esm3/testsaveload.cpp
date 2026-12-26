@@ -1,6 +1,7 @@
 #include <components/esm/fourcc.hpp>
 #include <components/esm3/aipackage.hpp>
 #include <components/esm3/aisequence.hpp>
+#include <components/esm3/cellref.hpp>
 #include <components/esm3/effectlist.hpp>
 #include <components/esm3/esmreader.hpp>
 #include <components/esm3/esmwriter.hpp>
@@ -215,6 +216,17 @@ namespace ESM
             load(reader, result);
         }
 
+        CellRef makeKeyedCellRef(bool teleport)
+        {
+            CellRef record = makeBlankCellRef();
+            record.mRefID = RefId::stringRefId(teleport ? "test_door" : "test_container");
+            record.mTeleport = teleport;
+            if (teleport)
+                record.mDestCell = "test destination";
+            record.mKey = RefId::stringRefId("test_key");
+            return record;
+        }
+
         struct Esm3SaveLoadRecordTest : public TestWithParam<FormatVersion>
         {
             std::minstd_rand mRandom;
@@ -391,6 +403,156 @@ namespace ESM
             EXPECT_EQ(record.mTrap, result.mTrap);
             EXPECT_EQ(record.mReferenceBlocked, result.mReferenceBlocked);
             EXPECT_EQ(record.mPos, result.mPos);
+        }
+
+        TEST_P(Esm3SaveLoadRecordTest, cellRefShouldKeepKeyWhenUnlocked)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                for (const int lockLevel : { 0, -45 })
+                {
+                    SCOPED_TRACE(lockLevel);
+                    CellRef record = makeKeyedCellRef(teleport);
+                    record.mLockLevel = lockLevel;
+                    record.mIsLocked = false;
+                    CellRef result;
+                    saveAndLoadRecord(record, GetParam(), result);
+                    EXPECT_EQ(record.mKey, result.mKey);
+                    EXPECT_FALSE(result.mIsLocked);
+                    // Unlocked references do not serialize FLTV, including remembered negative levels.
+                    EXPECT_EQ(result.mLockLevel, 0);
+                    EXPECT_EQ(record.mTeleport, result.mTeleport);
+                    EXPECT_EQ(record.mDestCell, result.mDestCell);
+                }
+            }
+        }
+
+        TEST_P(Esm3SaveLoadRecordTest, cellRefShouldKeepKeyAfterUnlockedSavesAndRelocking)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                CellRef record = makeKeyedCellRef(teleport);
+                record.mLockLevel = 45;
+                record.mIsLocked = true;
+                CellRef result;
+                saveAndLoadRecord(record, GetParam(), result);
+                EXPECT_EQ(result.mKey, record.mKey);
+                EXPECT_TRUE(result.mIsLocked);
+                EXPECT_EQ(result.mLockLevel, 45);
+
+                result.mIsLocked = false;
+                result.mLockLevel = -45;
+                for (int i = 0; i < 2; ++i)
+                {
+                    SCOPED_TRACE(i);
+                    CellRef reloaded;
+                    saveAndLoadRecord(result, GetParam(), reloaded);
+                    EXPECT_EQ(reloaded.mKey, record.mKey);
+                    EXPECT_FALSE(reloaded.mIsLocked);
+                    result = std::move(reloaded);
+                }
+
+                result.mIsLocked = true;
+                result.mLockLevel = 45;
+                CellRef relocked;
+                saveAndLoadRecord(result, GetParam(), relocked);
+                EXPECT_EQ(relocked.mKey, record.mKey);
+                EXPECT_TRUE(relocked.mIsLocked);
+                EXPECT_EQ(relocked.mLockLevel, 45);
+            }
+        }
+
+        TEST_P(Esm3SaveLoadRecordTest, cellRefShouldNotRestoreExplicitlyRemovedKey)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                for (const bool locked : { false, true })
+                {
+                    SCOPED_TRACE(locked);
+                    CellRef record = makeKeyedCellRef(teleport);
+                    record.mLockLevel = 45;
+                    record.mIsLocked = true;
+                    CellRef modified;
+                    saveAndLoadRecord(record, GetParam(), modified);
+                    ASSERT_EQ(modified.mKey, record.mKey);
+
+                    modified.mKey = RefId();
+                    modified.mIsLocked = locked;
+                    // Loading an absent KNAM must also clear a destination's pre-existing key.
+                    CellRef result = record;
+                    saveAndLoadRecord(modified, GetParam(), result);
+                    EXPECT_TRUE(result.mKey.empty());
+                    EXPECT_EQ(result.mIsLocked, locked);
+                    EXPECT_EQ(result.mLockLevel, locked ? 45 : 0);
+                }
+            }
+        }
+
+        TEST_P(Esm3SaveLoadRecordTest, cellRefShouldKeepReplacementKeyWhenUnlocked)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                CellRef record = makeKeyedCellRef(teleport);
+                record.mLockLevel = 45;
+                record.mIsLocked = true;
+                CellRef modified;
+                saveAndLoadRecord(record, GetParam(), modified);
+                ASSERT_EQ(modified.mKey, record.mKey);
+
+                const RefId replacement = RefId::stringRefId("replacement_key");
+                modified.mKey = replacement;
+                modified.mIsLocked = false;
+                CellRef result;
+                saveAndLoadRecord(modified, GetParam(), result);
+                EXPECT_EQ(result.mKey, replacement);
+                EXPECT_FALSE(result.mIsLocked);
+                EXPECT_EQ(result.mLockLevel, 0);
+            }
+        }
+
+        TEST_F(Esm3SaveLoadRecordTest, formatZeroShouldNotLockUnlockedCellRefWithKey)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                for (const int lockLevel : { 0, -45 })
+                {
+                    SCOPED_TRACE(lockLevel);
+                    CellRef record = makeKeyedCellRef(teleport);
+                    record.mLockLevel = lockLevel;
+                    record.mIsLocked = false;
+                    CellRef result;
+                    saveAndLoadRecord(record, DefaultFormatVersion, result);
+                    // Vanilla content treats any assigned key as locked; keep omitting KNAM here.
+                    EXPECT_TRUE(result.mKey.empty());
+                    EXPECT_FALSE(result.mIsLocked);
+                    EXPECT_EQ(result.mLockLevel, 0);
+                }
+            }
+        }
+
+        TEST_F(Esm3SaveLoadRecordTest, formatZeroShouldKeepLockedCellRefKey)
+        {
+            for (const bool teleport : { false, true })
+            {
+                SCOPED_TRACE(teleport);
+                for (const int lockLevel : { 0, 45 })
+                {
+                    SCOPED_TRACE(lockLevel);
+                    CellRef record = makeKeyedCellRef(teleport);
+                    record.mLockLevel = lockLevel;
+                    record.mIsLocked = true;
+                    CellRef result;
+                    saveAndLoadRecord(record, DefaultFormatVersion, result);
+                    EXPECT_EQ(result.mKey, record.mKey);
+                    EXPECT_TRUE(result.mIsLocked);
+                    EXPECT_EQ(result.mLockLevel, lockLevel);
+                }
+            }
         }
 
         TEST_P(Esm3SaveLoadRecordTest, creatureStatsShouldNotChange)

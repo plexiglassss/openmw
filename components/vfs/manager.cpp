@@ -1,6 +1,9 @@
+#include <components/diagnostics/startuptiming.hpp>
 #include "manager.hpp"
 
 #include <cassert>
+#include <chrono>
+#include <components/debug/debuglog.hpp>
 #include <stdexcept>
 
 #include <components/files/conversion.hpp>
@@ -18,8 +21,30 @@ namespace VFS
 
     Manager::~Manager() = default;
 
+    std::vector<std::string> Manager::getPathsInDirectory(std::string_view name) const
+    {
+        if (name.find_first_of("/\\") != std::string_view::npos)
+            throw std::invalid_argument("Expected one directory name");
+        const auto component = Path::Normalized(name);
+        const std::string& directory = component.value();
+        if (directory.empty() || directory == "." || directory == "..")
+            throw std::invalid_argument("Expected one directory name");
+
+        std::vector<std::string> paths;
+        const auto root = directory + '/';
+        const auto nested = '/' + root;
+        for (const auto& item : mIndex)
+        {
+            const auto& path = item.first.value();
+            if (path.starts_with(root) || path.find(nested) != std::string::npos)
+                paths.emplace_back(path);
+        }
+        return paths;
+    }
+
     void Manager::reset()
     {
+        ++mIndexRevision;
         mIndex.clear();
         mArchives.clear();
     }
@@ -31,10 +56,25 @@ namespace VFS
 
     void Manager::buildIndex()
     {
+        ++mIndexRevision;
         mIndex.clear();
 
+        if (!Diagnostics::StartupTiming::enabled)
+        {
+            for (const auto& archive : mArchives)
+                archive->listResources(mIndex);
+            return;
+        }
+
         for (const auto& archive : mArchives)
+        {
+            const auto start = std::chrono::steady_clock::now();
             archive->listResources(mIndex);
+            const double ms = std::chrono::duration<double, std::milli>(
+                std::chrono::steady_clock::now() - start).count();
+            if (ms >= 100.0)
+                Log(Debug::Info) << "Startup slow VFS merge source: ms=" << ms << " source=" << archive->getDescription();
+        }
     }
 
     Files::IStreamPtr Manager::find(Path::NormalizedView name) const

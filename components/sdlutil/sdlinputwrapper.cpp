@@ -1,5 +1,7 @@
 #include "sdlinputwrapper.hpp"
 
+#include <SDL_hints.h>
+
 #include <components/debug/debuglog.hpp>
 #include <components/settings/values.hpp>
 
@@ -118,10 +120,15 @@ namespace SDLUtil
                 case SDL_KEYDOWN:
                     mKeyboardListener->keyPressed(evt.key);
 
-                    if (!isModifierHeld(KMOD_ALT) && evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
+                    if (evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
                     {
-                        mViewer->getEventQueue()->keyPress(
-                            osgGA::GUIEventAdapter::KEY_F1 + (evt.key.keysym.sym - SDLK_F1));
+                        const auto index = evt.key.keysym.sym - SDLK_F1;
+                        const bool allowed = !isModifierHeld(KMOD_ALT)
+                            && mKeyboardListener->allowGlobalKeyDown(evt.key.keysym.scancode);
+                        if (!evt.key.repeat)
+                            mViewerFunctionKeys.set(index, allowed);
+                        if (allowed && mViewerFunctionKeys.test(index))
+                            mViewer->getEventQueue()->keyPress(osgGA::GUIEventAdapter::KEY_F1 + index);
                     }
 
                     break;
@@ -130,10 +137,13 @@ namespace SDLUtil
                     {
                         mKeyboardListener->keyReleased(evt.key);
 
-                        if (!isModifierHeld(KMOD_ALT) && evt.key.keysym.sym >= SDLK_F1
-                            && evt.key.keysym.sym <= SDLK_F12)
-                            mViewer->getEventQueue()->keyRelease(
-                                osgGA::GUIEventAdapter::KEY_F1 + (evt.key.keysym.sym - SDLK_F1));
+                        if (evt.key.keysym.sym >= SDLK_F1 && evt.key.keysym.sym <= SDLK_F12)
+                        {
+                            const auto index = evt.key.keysym.sym - SDLK_F1;
+                            if (mViewerFunctionKeys.test(index))
+                                mViewer->getEventQueue()->keyRelease(osgGA::GUIEventAdapter::KEY_F1 + index);
+                            mViewerFunctionKeys.reset(index);
+                        }
                     }
 
                     break;
@@ -366,6 +376,16 @@ namespace SDLUtil
         bool success = mAllowGrab && SDL_SetRelativeMouseMode(relative ? SDL_TRUE : SDL_FALSE) == 0;
         if (relative && !success)
             mWrapPointer = true;
+
+#if defined(_WIN32) && SDL_VERSION_ATLEAST(2, 0, 16)
+        // Log only on relative-mode transitions, never for individual key events.
+        const char* keyboardHint = SDL_GetHint(SDL_HINT_GRAB_KEYBOARD);
+        Log(Debug::Info) << "SDL input mode: keyboardGrab=" << int(SDL_GetWindowKeyboardGrab(mSDLWindow))
+                         << " mouseGrab=" << int(SDL_GetWindowMouseGrab(mSDLWindow))
+                         << " relative=" << int(SDL_GetRelativeMouseMode())
+                         << " fullscreen=" << (SDL_GetWindowFlags(mSDLWindow) & SDL_WINDOW_FULLSCREEN_DESKTOP)
+                         << " grabKeyboardHint=" << (keyboardHint ? keyboardHint : "unset");
+#endif
 
         // now remove all mouse events using the old setting from the queue
         SDL_PumpEvents();

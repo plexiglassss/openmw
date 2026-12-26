@@ -13,6 +13,7 @@
 #include "../mwbase/dialoguemanager.hpp"
 #include "../mwbase/environment.hpp"
 #include "../mwbase/inputmanager.hpp"
+#include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/windowmanager.hpp"
 #include "../mwbase/world.hpp"
@@ -283,6 +284,15 @@ namespace MWGui
         return mPtr.getClass().getServices(mPtr);
     }
 
+    bool TradeWindow::checkPlayerSale(const MWWorld::Ptr& item) const
+    {
+        const auto rejection = MWBase::Environment::get().getLuaManager()->getBarterSaleRejection(mPtr, item);
+        if (!rejection)
+            return true;
+        MWBase::Environment::get().getWindowManager()->messageBox(*rejection);
+        return false;
+    }
+
     bool TradeWindow::exit()
     {
         mTradeModel->abort();
@@ -405,6 +415,13 @@ namespace MWGui
             MWBase::Environment::get().getWindowManager()->messageBox("#{sBarterDialog11}");
             return;
         }
+
+        // Revalidate the complete player-sale side before any gold, stolen-item, haggle, disposition,
+        // or item-transfer effects. Leave the entire offer unchanged so the player can withdraw items.
+        // playerBought is deliberately not checked: these rules do not restrict merchant sales.
+        for (const ItemStack& item : merchantBought)
+            if (!checkPlayerSale(item.mBase))
+                return;
 
         MWWorld::Ptr player = MWMechanics::getPlayer();
         int playerGold = player.getClass().getContainerStore(player).count(MWWorld::ContainerStore::sGoldId);

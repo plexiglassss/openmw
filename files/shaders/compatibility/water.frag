@@ -62,6 +62,9 @@ varying vec2 rippleMapUV;
 varying vec4 position;
 varying vec3 passViewPos;
 varying float linearDepth;
+#if @waterDisplacement
+varying vec2 waterWaveSlope;
+#endif
 
 uniform sampler2D normalMap;
 
@@ -71,6 +74,9 @@ uniform float near;
 uniform float far;
 
 uniform float rainIntensity;
+uniform bool waterWindEnabled;
+uniform float waterWindStrength;
+uniform float waterWindTime;
 
 uniform vec2 screenRes;
 
@@ -108,7 +114,8 @@ void main(void)
 
     vec2 screenCoords = gl_FragCoord.xy / screenRes;
 
-    #define waterTimer osg_SimulationTime
+    float waterTimer = waterWindEnabled ? waterWindTime : osg_SimulationTime;
+    float windRoughness = waterWindEnabled ? mix(0.35, 1.20, clamp(waterWindStrength, 0.0, 1.0)) : 1.0;
 
     vec3 normal0 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.05, 0.04, waterTimer, -0.015, -0.005, vec3(0.0,0.0,1.0))).rgb - 1.0;
     vec3 normal1 = 2.0 * texture2D(normalMap,normalCoords(UV, 0.1,  0.08, waterTimer,  0.02,   0.015, normal0)).rgb - 1.0;
@@ -120,7 +127,7 @@ void main(void)
     vec4 rainRipple;
 
     if (rainIntensity > 0.01)
-        rainRipple = rainCombined(position.xy/1000.0, waterTimer) * clamp(rainIntensity, 0.0, 1.0);
+        rainRipple = rainCombined(position.xy/1000.0, osg_SimulationTime) * clamp(rainIntensity, 0.0, 1.0);
     else
         rainRipple = vec4(0.0);
 
@@ -139,7 +146,12 @@ void main(void)
 
     vec3 normal = (normal0 * bigWaves.x + normal1 * bigWaves.y + normal2 * midWaves.x +
                    normal3 * midWaves.y + normal4 * smallWaves.x + normal5 * smallWaves.y + rippleAdd);
+    if (waterWindEnabled)
+        normal.xy = (normal.xy - rippleAdd.xy) * windRoughness + rippleAdd.xy;
     normal = normalize(vec3(-normal.x * bump, -normal.y * bump, normal.z));
+#if @waterDisplacement
+    normal = normalize(vec3(normal.xy - waterWaveSlope * normal.z, normal.z));
+#endif
 
     vec3 sunWorldDir = normalize((gl_ModelViewMatrixInverse * sun.position).xyz);
     vec3 cameraPos = (gl_ModelViewMatrixInverse * vec4(0,0,0,1)).xyz;
@@ -221,7 +233,12 @@ void main(void)
 #if @sunlightScattering
     vec3 scatterNormal = (normal0 * bigWaves.x * 0.5 + normal1 * bigWaves.y * 0.5 + normal2 * midWaves.x * 0.2 +
                           normal3 * midWaves.y * 0.2 + normal4 * smallWaves.x * 0.1 + normal5 * smallWaves.y * 0.1 + rippleAdd);
+    if (waterWindEnabled)
+        scatterNormal.xy = (scatterNormal.xy - rippleAdd.xy) * windRoughness + rippleAdd.xy;
     scatterNormal = normalize(vec3(-scatterNormal.xy * bump, scatterNormal.z));
+#if @waterDisplacement
+    scatterNormal = normalize(vec3(scatterNormal.xy - waterWaveSlope * scatterNormal.z, scatterNormal.z));
+#endif
     float sunHeight = sunWorldDir.z;
     vec3 scatterColour = mix(SCATTER_COLOUR * vec3(1.0, 0.4, 0.0), SCATTER_COLOUR, max(1.0 - exp(-sunHeight * SUN_EXT), 0.0));
     float scatterLambert = max(dot(sunWorldDir, scatterNormal) * 0.7 + 0.3, 0.0);
@@ -242,8 +259,8 @@ void main(void)
 
 #if @wobblyShores
     // wobbly water: hard-fade into refraction texture at extremely low depth, with a wobble based on normal mapping
-    vec3 normalShoreRippleRain = texture2D(normalMap,normalCoords(UV, 2.0, 2.7, -1.0*waterTimer,  0.05,  0.1,  normal3)).rgb - 0.5
-                               + texture2D(normalMap,normalCoords(UV, 2.0, 2.7,      waterTimer,  0.04, -0.13, normal4)).rgb - 0.5;
+    vec3 normalShoreRippleRain = texture2D(normalMap,normalCoords(UV, 2.0, 2.7, -1.0*osg_SimulationTime,  0.05,  0.1,  normal3)).rgb - 0.5
+                               + texture2D(normalMap,normalCoords(UV, 2.0, 2.7,      osg_SimulationTime,  0.04, -0.13, normal4)).rgb - 0.5;
     float viewFactor = mix(abs(viewDir.z), 1.0, 0.2);
     float verticalWaterDepth = realWaterDepth * viewFactor; // an estimate
     float shoreOffset = verticalWaterDepth - (normal2.r + mix(0.0, normalShoreRippleRain.r, rainIntensity) + 0.15)*8.0;

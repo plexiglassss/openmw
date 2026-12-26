@@ -8,6 +8,7 @@
 
 #include <components/sceneutil/rtt.hpp>
 #include <components/sceneutil/statesetupdater.hpp>
+#include <components/sceneutil/swimwake.hpp>
 
 namespace Resource
 {
@@ -38,9 +39,17 @@ namespace MWRender
 
         void emit(const osg::Vec3f pos, float sizeInCellUnits);
 
+        void emitWake(const SceneUtil::SwimWake& wake) { mSwimWakes.push(wake); }
+        void clearWakes() { mSwimWakes.clear(); }
+
         void drawImplementation(osg::RenderInfo& renderInfo) const override;
 
-        void setPaused(bool paused) { mPaused = paused; }
+        void setPaused(bool paused)
+        {
+            mPaused = paused;
+            if (paused)
+                clearWakes();
+        }
 
         void traverse(osg::NodeVisitor& nv) override;
 
@@ -67,6 +76,7 @@ namespace MWRender
 
         size_t mPositionCount = 0;
         std::array<osg::Vec3f, 100> mPositions;
+        SceneUtil::SwimWakeQueue mSwimWakes;
 
         std::array<State, 2> mState;
 
@@ -94,6 +104,9 @@ namespace MWRender
         osg::Texture* getColorTexture() const;
 
         void emit(const osg::Vec3f pos, float sizeInCellUnits);
+
+        void emitWake(const SceneUtil::SwimWake& wake) { mRipples->emitWake(wake); }
+        void clearWakes() { mRipples->clearWakes(); }
 
         void setPaused(bool paused);
 
