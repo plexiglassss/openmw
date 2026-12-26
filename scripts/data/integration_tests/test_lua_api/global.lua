@@ -472,12 +472,6 @@ testing.registerGlobalTest('load script generated apparatuses', function()
     testing.expectEqual(types.Apparatus.records.OMW_Invalid_Apparatus, nil)
 end)
 
-return {
-    engineHandlers = {
-        onUpdate = testing.updateGlobal,
-    },
-    eventHandlers = testing.globalEventHandlers,
-}
 
 -- Dialogue INFO iteration must preserve order and independent cursors.
 testing.registerGlobalTest('dialogue INFO independent iterators', function()
@@ -519,3 +513,10 @@ testing.registerGlobalTest('dialogue INFO independent iterators', function()
         end
     end
 end)
+
+return {
+    engineHandlers = {
+        onUpdate = testing.updateGlobal,
+    },
+    eventHandlers = testing.globalEventHandlers,
+}
