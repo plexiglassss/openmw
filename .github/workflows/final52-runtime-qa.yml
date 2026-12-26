@@ -1,0 +1,85 @@
+name: Final 0.52 isolated gameplay QA
+on:
+  push:
+    branches: [test/0.52-final-runtime-qa-20261226]
+  workflow_dispatch:
+permissions:
+  actions: read
+  contents: read
+jobs:
+  Runtime:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: base
+            package: base
+            artifact: '17925510269'
+            sha256: e9650dddf2ad5f032dd941ef3164b1159507528f9f6118cf43b3a02ef3a17ffe
+          - variant: moc-default
+            package: moc
+            artifact: '17924793253'
+            sha256: 17ad391119c50c294ca7c06d5437eed3f58e4178dd137ff78f9e5a3a903bb297
+          - variant: moc-on
+            package: moc
+            artifact: '17924793253'
+            sha256: 17ad391119c50c294ca7c06d5437eed3f58e4178dd137ff78f9e5a3a903bb297
+    steps:
+      - uses: actions/checkout@v6
+      - name: Download and verify exact previously tested portable package
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force packages,runtime-evidence | Out-Null
+          $uri = "https://api.github.com/repos/${{ github.repository }}/actions/artifacts/${{ matrix.artifact }}/zip"
+          curl.exe --fail --location --silent --show-error -H "Authorization: Bearer $env:GH_TOKEN" $uri --output portable.zip
+          if ($LASTEXITCODE) { throw "Artifact download failed" }
+          if ((Get-FileHash portable.zip -Algorithm SHA256).Hash.ToLowerInvariant() -ne "${{ matrix.sha256 }}") { throw "Unexpected portable package archive bytes" }
+          Expand-Archive portable.zip -DestinationPath "packages/${{ matrix.package }}"
+          $manifest = Get-Content "packages/${{ matrix.package }}/PACKAGE-SHA256.json" -Raw | ConvertFrom-Json -AsHashtable
+          $manifest.files.GetEnumerator() | ForEach-Object {
+            $file = Join-Path "packages/${{ matrix.package }}" $_.Key
+            if ((Get-Item -LiteralPath $file).Length -ne $_.Value.bytes -or (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant() -ne $_.Value.sha256) { throw "Package manifest mismatch: $file" }
+          }
+      - name: Fetch official pinned OpenMW example content
+        shell: pwsh
+        run: |
+          git init example-suite
+          git -C example-suite lfs install --local
+          git -C example-suite remote add origin https://gitlab.com/OpenMW/example-suite.git
+          git -C example-suite fetch --depth=1 origin a1ba6fc9d7315c2158ef4c60349fc4e71b7ca343
+          if ($LASTEXITCODE) { throw "Public example suite fetch failed" }
+          git -C example-suite checkout --detach FETCH_HEAD
+          if ($LASTEXITCODE -or (git -C example-suite rev-parse HEAD) -ne 'a1ba6fc9d7315c2158ef4c60349fc4e71b7ca343') { throw "Wrong public test fixture" }
+          git -C example-suite lfs pull
+          if ($LASTEXITCODE) { throw "Public example suite asset fetch failed" }
+      - name: Deploy a pinned Mesa software renderer into the disposable test copy only
+        shell: pwsh
+        run: |
+          $release = Invoke-RestMethod 'https://api.github.com/repos/pal1000/mesa-dist-win/releases/tags/26.3.0'
+          $asset = @($release.assets | Where-Object name -eq 'mesa3d-26.3.0-release-msvc.7z')
+          if ($asset.Count -ne 1 -or $asset[0].digest -notmatch '^sha256:[0-9a-f]{64}$') { throw "No authenticated release asset digest" }
+          Invoke-WebRequest $asset[0].browser_download_url -OutFile mesa.7z
+          if ((Get-FileHash mesa.7z -Algorithm SHA256).Hash.ToLowerInvariant() -ne $asset[0].digest.Substring(7)) { throw "Mesa release digest mismatch" }
+          $asset[0] | Select-Object id,name,size,digest,browser_download_url | ConvertTo-Json | Set-Content runtime-evidence/mesa-source.json
+          & 7z x mesa.7z -omesa -y
+          if ($LASTEXITCODE) { throw "Mesa extraction failed" }
+          $gl = @(Get-ChildItem mesa -Recurse -Filter opengl32.dll | Where-Object { $_.Directory.Name -eq 'x64' })
+          if ($gl.Count -ne 1) { throw "Expected one x64 WGL library" }
+          Get-ChildItem $gl[0].Directory.FullName -Filter '*.dll' | ForEach-Object {
+            $dst = Join-Path "packages/${{ matrix.package }}" $_.Name
+            if (Test-Path $dst) { throw "Software renderer would overwrite original package file: $dst" }
+            Copy-Item $_.FullName $dst
+          }
+      - name: Run live game integration cases with actual packaged executable
+        shell: pwsh
+        run: python -u custom/final52/runtime-qa.py "${{ matrix.variant }}"
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: isolated-runtime-${{ matrix.variant }}
+          path: runtime-evidence
+          if-no-files-found: warn
