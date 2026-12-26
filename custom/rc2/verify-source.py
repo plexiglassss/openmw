@@ -59,6 +59,27 @@ def verify_final52(head_tree):
                   "Merged source mode changed: " + p)
     check((ROOT / "custom/rc2/source-plan.json").read_bytes()
           == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    launcher_receipt = {}
+    launcher_path = ROOT / "custom/final52/launcher-plan.json"
+    if launcher_path.exists():
+        launcher = json.loads(launcher_path.read_text())
+        anchor = "272880c598bd54c460226afdaa9da7ee55a40d67"
+        check(launcher["baseline"] == anchor, "Unexpected launcher baseline")
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        check((ROOT / "custom/final52/moc-plan.json").read_bytes()
+              == git("show", anchor + ":custom/final52/moc-plan.json"), "Prior MOC plan changed")
+        expected = launcher["candidate_blobs"]
+        changed = {p for p in set(previous) | set(head_tree) if previous.get(p) != head_tree.get(p)}
+        check(changed == set(expected) | {"custom/final52/launcher-plan.json"},
+              "Unexpected launcher delta: " + repr(sorted(changed ^ (set(expected) | {"custom/final52/launcher-plan.json"}))))
+        for p, sha in expected.items():
+            check(head_tree.get(p) == (previous.get(p, ("100644", ""))[0], sha),
+                  "Launcher reviewed blob differs: " + p)
+        launcher_receipt = {"launcher_baseline": anchor,
+            "launcher_source_plan_sha256": hashlib.sha256(launcher_path.read_bytes()).hexdigest(),
+            "launcher_changed_paths": len(changed)}
+        head_tree = previous
     moc_receipt = {}
     moc_path = ROOT / "custom/final52/moc-plan.json"
     if moc_path.exists():
@@ -88,7 +109,7 @@ def verify_final52(head_tree):
               "Post-merge reviewed source differs: " + p)
     return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
             "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "post_merge_paths": len(delta), **moc_receipt}, ours
+            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt}, ours
 
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())

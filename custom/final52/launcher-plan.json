@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "baseline": "272880c598bd54c460226afdaa9da7ee55a40d67",
+  "scope": "Native launcher Performance tab, typed setting read/write, one-shot startup flag, Qt regression and cumulative source binding; no engine/default changes.",
+  "candidate_blobs": {
+    "apps/launcher/CMakeLists.txt": "156f413c80bb9684b49b0f7a64f7e51ffbd6697d",
+    "apps/launcher/maindialog.cpp": "d0e69b4e2bd85a9d237fa731a6c0d7cf3487c618",
+    "apps/launcher/settingspage.cpp": "3d878015711a52eb75fb647aa28fd827adb102b2",
+    "apps/launcher/settingspage.hpp": "c4d73170c56a1a4cddfcf31b3296b38dee092344",
+    "apps/launcher/performancepage.cpp": "cc284a94cc52000d3df8766630ae6f4a1b80bc65",
+    "apps/launcher/performancepage.hpp": "9a4d86c599c7a9931c326cedd78af01c6e5791a3",
+    "apps/launcher/testperformancepage.cpp": "423e3be5fceb077f618877e93af0157ed3400c20",
+    "custom/rc2/verify-source.py": "8166088493e37bbc15f7ec03c331d1f3ea70b355",
+    "custom/rc2/package-sources.py": "d4f34d44a5dbf3d23c41e2c470f05540c5187638",
+    ".github/workflows/push.yml": "8a68e2d072e265d8265cb422a22548b9f0a24eaf"
+  }
+}

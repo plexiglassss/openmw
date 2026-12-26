@@ -7,6 +7,7 @@ set(LAUNCHER
     textslotmsgbox.cpp
     importpage.cpp
     settingspage.cpp
+    performancepage.cpp
 
     utils/cellnameloader.cpp
     utils/profilescombobox.cpp
@@ -25,6 +26,7 @@ set(LAUNCHER_HEADER
     textslotmsgbox.hpp
     importpage.hpp
     settingspage.hpp
+    performancepage.hpp
 
     utils/cellnameloader.hpp
     utils/profilescombobox.hpp
@@ -99,4 +101,13 @@ if (MSVC AND PRECOMPILE_HEADERS_WITH_MSVC)
         <string>
         <vector>
     )
+endif()
+
+
+# Exercise the real launcher widgets without a game installation or display.
+if (BUILD_COMPONENTS_TESTS)
+    add_executable(openmw-launcher-performance-tests
+        testperformancepage.cpp performancepage.cpp performancepage.hpp)
+    set_target_properties(openmw-launcher-performance-tests PROPERTIES AUTOMOC ON)
+    target_link_libraries(openmw-launcher-performance-tests PRIVATE Qt::Widgets Qt::Core)
 endif()

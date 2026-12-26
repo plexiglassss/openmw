@@ -43,6 +43,13 @@ def verify(source_root,evidence_root,commit):
                 or doc.get("moc_source_plan_sha256")!=hashlib.sha256(moc_path.read_bytes()).hexdigest()
                 or doc.get("moc_changed_paths")!=len(moc["candidate_blobs"])+1):
                 raise ValueError("MOC source evidence not bound to this candidate: "+name)
+        launcher_path=source_root/"custom/final52/launcher-plan.json"
+        if launcher_path.exists():
+            launcher=json.loads(launcher_path.read_text())
+            if (doc.get("launcher_baseline")!=launcher["baseline"]
+                or doc.get("launcher_source_plan_sha256")!=hashlib.sha256(launcher_path.read_bytes()).hexdigest()
+                or doc.get("launcher_changed_paths")!=len(launcher["candidate_blobs"])+1):
+                raise ValueError("Launcher source evidence not bound to this candidate: "+name)
         current[name]=doc
     rc1=json.loads((source_root/"custom/rc1/source-plan.json").read_text())
     union=rc1["custom_union"]

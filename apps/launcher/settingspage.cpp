@@ -1,4 +1,7 @@
 #include "settingspage.hpp"
+#include "performancepage.hpp"
+
+#include <utility>
 
 #include <array>
 #include <cmath>
@@ -18,6 +21,28 @@
 
 namespace
 {
+    using PerformanceOption = Launcher::PerformancePage::Option;
+    // Resolve pointers each time: the settings manager may reload and replace its values.
+    auto performanceBindings()
+    {
+        using Binding = std::pair<PerformanceOption, Settings::SettingValue<bool>*>;
+        auto& camera = Settings::camera();
+        return std::array{
+            Binding{ PerformanceOption::Occlusion, &camera.mOcclusionCulling },
+            Binding{ PerformanceOption::Terrain, &camera.mOcclusionCullingTerrain },
+            Binding{ PerformanceOption::AsyncTerrain, &camera.mOcclusionCullingAsyncTerrain },
+            Binding{ PerformanceOption::Planes, &camera.mOcclusionCullingPlanes },
+            Binding{ PerformanceOption::EarlyPlanes, &camera.mOcclusionCullingEarlyPlanes },
+            Binding{ PerformanceOption::SupplementalMeshes, &camera.mOcclusionCullingSupplementalMeshes },
+            Binding{ PerformanceOption::PagedChunks, &camera.mOcclusionCullingPagedChunks },
+            Binding{ PerformanceOption::CameraNearClip, &camera.mOcclusionCullingCameraNearClip },
+            Binding{ PerformanceOption::ShadowCasters, &camera.mOcclusionCullingShadowCasters },
+            Binding{ PerformanceOption::VertexBuffers, &Settings::models().mUseVertexBuffers },
+            Binding{ PerformanceOption::Diagnostics, &camera.mOcclusionCullingDiagnostics },
+            Binding{ PerformanceOption::DebugOverlay, &camera.mOcclusionDebugOverlay },
+        };
+    }
+
     void loadSettingBool(const Settings::SettingValue<bool>& value, QCheckBox& checkbox)
     {
         checkbox.setCheckState(value ? Qt::Checked : Qt::Unchecked);
@@ -108,6 +133,8 @@ Launcher::SettingsPage::SettingsPage(
 {
     setObjectName("SettingsPage");
     setupUi(this);
+    mPerformancePage = new PerformancePage(AdvancedTabWidget);
+    AdvancedTabWidget->addTab(mPerformancePage, tr("Performance"));
 
     for (const std::string& name : Launcher::enumerateOpenALDevices())
     {
@@ -219,6 +246,9 @@ namespace
 
 bool Launcher::SettingsPage::loadSettings()
 {
+    for (const auto& [option, setting] : performanceBindings())
+        loadSettingBool(*setting, mPerformancePage->control(option));
+
     // Game mechanics
     {
         loadSettingBool(Settings::game().mCanLootDuringDeathAnimation, *canLootDuringDeathAnimationCheckBox);
@@ -480,8 +510,16 @@ void Launcher::SettingsPage::populateLoadedConfigs()
     }
 }
 
+QStringList Launcher::SettingsPage::performanceLaunchArguments() const
+{
+    return mPerformancePage->launchArguments();
+}
+
 void Launcher::SettingsPage::saveSettings()
 {
+    for (const auto& [option, setting] : performanceBindings())
+        saveSettingBool(mPerformancePage->control(option), *setting);
+
     // Game mechanics
     {
         saveSettingBool(*canLootDuringDeathAnimationCheckBox, Settings::game().mCanLootDuringDeathAnimation);

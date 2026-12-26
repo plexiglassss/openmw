@@ -15,6 +15,8 @@ namespace Config
 
 namespace Launcher
 {
+    class PerformancePage;
+
     class SettingsPage : public QWidget, private Ui::SettingsPage
     {
         Q_OBJECT
@@ -25,6 +27,7 @@ namespace Launcher
 
         bool loadSettings();
         void saveSettings();
+        QStringList performanceLaunchArguments() const;
 
     public slots:
         void slotLoadedCellsChanged(QStringList cellNames);
@@ -41,6 +44,7 @@ namespace Launcher
 
     private:
         void populateLoadedConfigs();
+        PerformancePage* mPerformancePage = nullptr;
 
         const Files::ConfigurationManager& mCfgMgr;
 

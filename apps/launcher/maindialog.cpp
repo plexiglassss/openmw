@@ -647,7 +647,7 @@ void Launcher::MainDialog::play()
 
     // Launch the game detached
 
-    if (mGameInvoker->startProcess(QLatin1String("openmw"), true))
+    if (mGameInvoker->startProcess(QLatin1String("openmw"), mSettingsPage->performanceLaunchArguments(), true))
         return qApp->quit();
 }
 

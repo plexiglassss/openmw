@@ -401,6 +401,29 @@ jobs:
           -D CMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded -D CMAKE_C_COMPILER_LAUNCHER=sccache
           -D CMAKE_CXX_COMPILER_LAUNCHER=sccache -D CMAKE_EXPORT_COMPILE_COMMANDS=ON
           -D CMAKE_JOB_POOLS=link=1 -D CMAKE_JOB_POOL_LINK=link
+      - name: Exercise actual launcher performance controls
+        if: steps.existing_engine.outputs.reused != 'true' && hashFiles('custom/final52/launcher-plan.json') != ''
+        shell: pwsh
+        run: |
+          cmake --build build --target openmw-launcher-performance-tests
+          if ($LASTEXITCODE) { throw 'Launcher performance test compilation failed' }
+          $qt = (Resolve-Path 'deps/Qt/${{ env.QT_VER }}/msvc2019_64').Path
+          $env:PATH = "$qt/bin;$env:PATH"
+          $env:QT_PLUGIN_PATH = "$qt/plugins"
+          $env:QT_QPA_PLATFORM = 'offscreen'
+          & ./build/openmw-launcher-performance-tests.exe launcher-performance-page.png | Tee-Object -FilePath launcher-performance-tests.log
+          if ($LASTEXITCODE -or !(Select-String -Path launcher-performance-tests.log -Pattern '^PASS: actual Qt' -Quiet)) {
+            throw 'Launcher performance controls test failed'
+          }
+      - name: Upload launcher controls test evidence
+        if: steps.existing_engine.outputs.reused != 'true' && hashFiles('custom/final52/launcher-plan.json') != ''
+        uses: actions/upload-artifact@v6
+        with:
+          name: launcher-performance-native-qa-${{ env.CUMULATIVE_COMMIT }}
+          path: |
+            launcher-performance-tests.log
+            launcher-performance-page.png
+          if-no-files-found: error
       - name: Compile the parallel native engine changes and their tests first
         if: steps.existing_engine.outputs.reused != 'true'
         shell: pwsh
@@ -938,6 +961,10 @@ jobs:
             Copy-Item FORK-NOTES.md install/FORK-NOTES.md
             Copy-Item extern/maskedoc/license.txt install/Intel-MaskedOcclusionCulling-LICENSE.txt
             if ((Get-FileHash install/Intel-MaskedOcclusionCulling-LICENSE.txt).Hash -ne (Get-FileHash extern/maskedoc/license.txt).Hash) { throw 'MOC license copy changed' }
+          }
+          if (Test-Path custom/final52/launcher-plan.json) {
+            Copy-Item custom/final52/launcher-plan.json install/LAUNCHER-SOURCE-PLAN.json
+            Copy-Item launcher-performance-tests.log install/
           }
           Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
           Copy-Item backport-native-verification.json install/
