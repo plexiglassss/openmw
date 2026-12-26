@@ -39,7 +39,26 @@ def run(phase):
     for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
-    text_candidate = final
+    ci_candidate = final
+    ci_base = plan["text_input_ci_base"]
+    check(ci_base == "fe205205da5dffa5346a250021ee46ca86915442", "Unexpected text input CI baseline")
+    subprocess.run(["git", "merge-base", "--is-ancestor", ci_base, "HEAD"], cwd=ROOT, check=True)
+    text_candidate = tree(ci_base)
+    ci_changes = plan["reviewed_text_input_ci_blobs"]
+    check(set(ci_changes) == {
+        "apps/openmw_tests/mwgui/testluauilayout.cpp",
+        "custom/town-performance/verify-layout-parity.py",
+        "custom/rc2/verify-source.py",
+    }, "Unexpected text input CI review scope")
+    changed = {p for p in set(ci_candidate) | set(text_candidate)
+               if ci_candidate.get(p) != text_candidate.get(p)}
+    check(changed == set(ci_changes) | {"custom/rc2/source-plan.json"}, "Unexpected text input CI changes")
+    for path, expected in ci_changes.items():
+        check(ci_candidate.get(path) == (text_candidate[path][0], expected), "Text input CI file mismatch: " + path)
+    prior = json.loads(git("show", ci_base + ":custom/rc2/source-plan.json"))
+    check(plan == {**prior, "text_input_ci_base": ci_base, "reviewed_text_input_ci_blobs": ci_changes},
+          "Historical text input source plan changed")
+    plan = prior
     text_base = plan["text_input_base"]
     check(text_base == "342591ce6b33c01633e5514eb2edf580e504847b", "Unexpected text input cumulative baseline")
     subprocess.run(["git", "merge-base", "--is-ancestor", text_base, "HEAD"], cwd=ROOT, check=True)
@@ -238,7 +257,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = text_candidate
+    final = ci_candidate
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,

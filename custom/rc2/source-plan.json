@@ -464,5 +464,11 @@
     "components/sdlutil/sdlinputwrapper.hpp": "1fb549e0ce52fd64191707a15ba75d50069e3e58",
     "custom/rc2/verify-source.py": "e9c85498d10fcc0a4a6f2dfb945785ae32bafd45",
     "custom/text-input-focus/test-ownership.cpp": "1677fc235d0519fbb04c04fac20fd26bf1c0a9ed"
+  },
+  "text_input_ci_base": "fe205205da5dffa5346a250021ee46ca86915442",
+  "reviewed_text_input_ci_blobs": {
+    "apps/openmw_tests/mwgui/testluauilayout.cpp": "8215349103416e93bdc8399a89a69d5c44b722a1",
+    "custom/town-performance/verify-layout-parity.py": "67daa15a4171b4cc5ce904b9b7dab7a3804b2ddc",
+    "custom/rc2/verify-source.py": "e6391d7725684dc8bd5f205c1551c1a1a9a56a6b"
   }
 }

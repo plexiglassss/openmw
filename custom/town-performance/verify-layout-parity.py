@@ -7,6 +7,13 @@ import math
 import xml.etree.ElementTree as ET
 
 
+TEXT_FOCUS_CASE = "TextFocusDistinguishesEditableAndStaticWidgets"
+TEXT_FOCUS_SNAPSHOTS = (
+    "focus-editors-created",
+    "focus-editable",
+    "focus-text-inserted",
+    "focus-released",
+)
 IMAGE_INHERITANCE_CASE = "ImageTemplatesInheritResourcesAcrossOverridesAndUpdates"
 RC1_CURSOR_CASE = "Rc1CursorsAndLegacyPointersPreservePrecedenceAndInheritance"
 RC1_CURSOR_SNAPSHOTS = (
@@ -25,6 +32,7 @@ IMAGE_INHERITANCE_SNAPSHOTS = (
     "image-unchanged",
 )
 EXPECTED = {
+    TEXT_FOCUS_CASE,
     RC1_CURSOR_CASE,
     MOD_KEYBINDINGS_CASE,
     "StableTemplateHierarchyAndSiblingOrderRepair",
@@ -76,6 +84,11 @@ def read_cases(path, expected_mode):
             raise ValueError("Missing native hierarchy snapshots: " + str(name))
         if properties.get("layout_mode") != expected_mode:
             raise ValueError("Native layout evidence has the wrong process mode: " + str(name))
+        if name == TEXT_FOCUS_CASE:
+            labels = tuple(line[1:-1] for line in properties["layout_snapshots"].splitlines()
+                           if line.startswith("[") and line.endswith("]"))
+            if labels != TEXT_FOCUS_SNAPSHOTS:
+                raise ValueError("Missing or reordered native text focus snapshots: " + path.name)
         if name == IMAGE_INHERITANCE_CASE:
             labels = tuple(line[1:-1] for line in properties["layout_snapshots"].splitlines()
                            if line.startswith("[") and line.endswith("]"))

@@ -1158,6 +1158,7 @@ namespace LuaUi
                 readonly=element {name='readonly',type='LuaTextEdit',layer='LuaUiTest',props={size=vec2(160,30),text='label',readOnly=true}}
                 roots={editable,readonly}; refresh(editable); refresh(readonly)
             )");
+            snapshot("focus-editors-created");
             const auto editable = mLua["editable"].get<std::shared_ptr<Element>>();
             const auto readonly = mLua["readonly"].get<std::shared_ptr<Element>>();
             const auto inner = [](MyGUI::Widget* wrapper) -> MyGUI::EditBox* {
@@ -1177,10 +1178,13 @@ namespace LuaUi
             EXPECT_FALSE(isTextInputFocus(nullptr));
             MyGUI::InputManager::getInstance().setKeyFocusWidget(edit);
             EXPECT_TRUE(isTextInputFocus(MyGUI::InputManager::getInstance().getKeyFocusWidget()));
+            snapshot("focus-editable");
             MyGUI::InputManager::getInstance().injectKeyPress(MyGUI::KeyCode::None, 'x');
             EXPECT_NE(edit->getCaption().asUTF8(), "abc");
+            snapshot("focus-text-inserted");
             MyGUI::InputManager::getInstance().setKeyFocusWidget(nullptr);
             EXPECT_FALSE(isTextInputFocus(MyGUI::InputManager::getInstance().getKeyFocusWidget()));
+            snapshot("focus-released");
         }
 
         TEST_F(LuaUiLayoutTest, RetainedTextEditorsKeepCaretSelectionAndScrollPasses)
