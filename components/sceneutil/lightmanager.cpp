@@ -383,6 +383,8 @@ namespace SceneUtil
             hasLoggedWarnings = true;
         }
 
+        // Initialise the shader define for both lighting paths (FoH, ItsThatNova).
+        setMaxLights(settings.mMaxLights);
         if (settings.mClusteredLighting && mSupportsClustered)
             initClustered();
         else

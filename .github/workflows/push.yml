@@ -1,7 +1,7 @@
-name: OpenMW RC2 - cumulative custom features
+name: OpenMW 0.52 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -929,6 +929,10 @@ jobs:
           Copy-Item atomic-save-windows.log,save-load-content-mapping.json install/
           Copy-Item custom/rc1/README.md install/RC1-PORT-HISTORY.md
           Copy-Item custom/rc2/README.md install/RC2-CUSTOM-BASELINE.md
+          if (Test-Path custom/final52/README.md) {
+            Copy-Item custom/final52/README.md install/FINAL52-CUSTOM-BASELINE.md
+            Copy-Item custom/final52/source-plan.json install/FINAL52-SOURCE-PLAN.json
+          }
           Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
           Copy-Item backport-native-verification.json install/
           Copy-Item custom/loading-frame-copy/README.md install/LOADING-FRAME-COPY.md
@@ -968,7 +972,7 @@ jobs:
           Copy-Item Quest_Guider_Lite_Incremental_Nearby_Queries_v1.0.zip install/
           Copy-Item custom/cell-streaming/SCENERY-CONTINUITY.md install/SCENERY-CONTINUITY.md
           Copy-Item cell-streaming-tests.json,cell-packages-legacy.xml install/
-          "Commit ${{ env.CUMULATIVE_COMMIT }}`nCombined native performance: UI geometry reuse, live compiled magic queries and shared typed cell snapshots; see COMBINED-PERFORMANCE.md`nFour optional mod adapters, TES3 actor neighbours, paging model decoding and same-executable cumulative comparison included`nNative Travel Tooltips, If The Key Fits and Been There, Done That; Options -> Custom -> Tooltips; see SETTINGS-MENU-REPAIR.md and NATIVE-TOOLTIPS.md`nNative world map location icons preserved; no AWM dependency; see NATIVE-MAP-ICONS.md`nLua UI image inheritance repair: actual Image regression required in optimized and legacy modes`nExperimental performance candidates retained: gameplay speedup has not been accepted`nOfficial OpenMW 0.52 RC2 baseline 6faeafe1b60997cb2234b1a0d682f4cd451c77c4 (custom RC1 history preserved)`nRC2 source: rc2-source-manifest.json`nCompiled source: rc2-build-source-manifest.json; lookup optimization is committed`nHistorical cumulative source: town-performance-source-manifest.json`nPreserved combined Continue and native deleveler source ce3d5a2e981999df432cf8df416352cc85842e97`nHistorical feature source manifests retain their original commits`nNative tests use the bundled CI Lua runtime; installed custom replacements, in-game appearance and game FPS remain untested`nComplete standard engine package includes bootstrap and runtime; user modlist configuration and optional FG remain separate" | Set-Content install/CI-ID.txt
+          "Commit ${{ env.CUMULATIVE_COMMIT }}`nCombined native performance: UI geometry reuse, live compiled magic queries and shared typed cell snapshots; see COMBINED-PERFORMANCE.md`nFour optional mod adapters, TES3 actor neighbours, paging model decoding and same-executable cumulative comparison included`nNative Travel Tooltips, If The Key Fits and Been There, Done That; Options -> Custom -> Tooltips; see SETTINGS-MENU-REPAIR.md and NATIVE-TOOLTIPS.md`nNative world map location icons preserved; no AWM dependency; see NATIVE-MAP-ICONS.md`nLua UI image inheritance repair: actual Image regression required in optimized and legacy modes`nExperimental performance candidates retained: gameplay speedup has not been accepted`nOfficial OpenMW baseline: see verified rc2-source-manifest.json (upstream_final when using 0.52 final; earlier RC1/RC2 history preserved)`nRC2 source: rc2-source-manifest.json`nCompiled source: rc2-build-source-manifest.json; lookup optimization is committed`nHistorical cumulative source: town-performance-source-manifest.json`nPreserved combined Continue and native deleveler source ce3d5a2e981999df432cf8df416352cc85842e97`nHistorical feature source manifests retain their original commits`nNative tests use the bundled CI Lua runtime; installed custom replacements, in-game appearance and game FPS remain untested`nComplete standard engine package includes bootstrap and runtime; user modlist configuration and optional FG remain separate" | Set-Content install/CI-ID.txt
           python custom/combined-performance/prepare-package.py install --rc2
           if ($LASTEXITCODE) { throw 'Combined candidate tools, adapters or native verification packaging failed' }
           python custom/cumulative/prepare-upgrade.py install --rc2
@@ -1002,7 +1006,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Final Windows distribution inventory validation failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: openmw-0.52-rc2-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
+          name: openmw-0.52-${{ github.ref_name == 'openmw-0.52-final-custom' && 'final' || 'rc2' }}-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
           path: install/*
           if-no-files-found: error
       - name: Retain compiled companion tools if later packaging verification fails

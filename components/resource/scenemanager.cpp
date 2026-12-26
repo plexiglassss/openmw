@@ -50,6 +50,8 @@
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/conversion.hpp>
 
+#include <components/settings/values.hpp>
+
 #include <components/vfs/manager.hpp>
 #include <components/vfs/pathutil.hpp>
 
@@ -57,6 +59,7 @@
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/depth.hpp>
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/modelvertexbuffers.hpp>
 #include <components/sceneutil/optimizer.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
 #include <components/sceneutil/riggeometry.hpp>
@@ -112,6 +115,13 @@ namespace
             partsys->setInitialBound(box);
         }
     };
+
+    bool isSkyModel(VFS::Path::NormalizedView path)
+    {
+        const auto& models = Settings::models();
+        return path == models.mSkyatmosphere.get() || path == models.mSkyclouds.get()
+            || path == models.mSkynight01.get() || path == models.mSkynight02.get();
+    }
 
     class InitParticlesVisitor : public osg::NodeVisitor
     {
@@ -1395,6 +1405,13 @@ namespace Resource
                 else
                     shareState(loaded);
             }
+            // ModelDrafts and shared-state optimisation are complete, but
+            // nothing has been queued for GPU compile or published to the cache.
+            if (mUseVertexBuffers && !isSkyModel(path))
+            {
+                SceneUtil::UseVertexBuffersVisitor visitor;
+                loaded->accept(visitor);
+            }
             {
                 Diagnostics::Scope timing("model", "template", "compileOrBounds");
                 Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateCompile);
@@ -1680,6 +1697,13 @@ namespace Resource
         tex->setFilter(osg::Texture::MIN_FILTER, mMinFilter);
         tex->setFilter(osg::Texture::MAG_FILTER, mMagFilter);
         tex->setMaxAnisotropy(mMaxAnisotropy);
+    }
+
+    void SceneManager::setUseVertexBuffers(bool use)
+    {
+        // Startup-only option: synchronise against preparation just in case.
+        const std::unique_lock lock(mModelSettingsMutex);
+        mUseVertexBuffers = use;
     }
 
     void SceneManager::setUnRefImageDataAfterApply(bool unref)

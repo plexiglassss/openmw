@@ -28,6 +28,48 @@ def tree(ref):
 def git_blob(data):
     return hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
 
+def verify_final52(head_tree):
+    # This layer is separate from the immutable historical RC2 source plan.
+    path = ROOT / "custom/final52/source-plan.json"
+    if not path.exists():
+        return None, head_tree
+    plan = json.loads(path.read_text())
+    rc2 = "6faeafe1b60997cb2234b1a0d682f4cd451c77c4"
+    upstream = "6624b6b9355a58d3f6f79a629c9694d904dc1b3c"
+    custom = "1247c4844250a0855419e12e57a8e74d996620cd"
+    merge = "4be8ba3b7ee8187b3a00bdca3df16abe2a917642"
+    check([plan[k] for k in ("upstream_rc2", "upstream_final", "custom_rc2", "final_merge")]
+          == [rc2, upstream, custom, merge], "Unexpected 0.52 final source anchors")
+    for revision in (upstream, custom, merge):
+        subprocess.run(["git", "merge-base", "--is-ancestor", revision, "HEAD"], cwd=ROOT, check=True)
+    check(git("show", "-s", "--format=%P", merge).decode().split() == [upstream, custom],
+          "Final release merge parent identity changed")
+    historical, ours, theirs, merged = [tree(x) for x in (rc2, custom, upstream, merge)]
+    upstream_paths = {p for p in set(historical) | set(theirs) if historical.get(p) != theirs.get(p)}
+    actual_merge = {p for p in set(ours) | set(merged) if ours.get(p) != merged.get(p)}
+    recorded = plan["merged_blobs"]
+    check(upstream_paths == set(recorded) and actual_merge == upstream_paths and len(upstream_paths) == 45,
+          "Final release merge did not account for every upstream change")
+    for p in upstream_paths:
+        check(merged[p][1] == recorded[p], "Merged final release file differs: " + p)
+        if historical.get(p) == ours.get(p):
+            check(merged.get(p) == theirs.get(p), "Upstream-only change lost: " + p)
+        else:
+            check(merged.get(p, (None, None))[0] == theirs.get(p, (None, None))[0],
+                  "Merged source mode changed: " + p)
+    check((ROOT / "custom/rc2/source-plan.json").read_bytes()
+          == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    delta = {p for p in set(merged) | set(head_tree) if merged.get(p) != head_tree.get(p)}
+    approved = plan["candidate_blobs"]
+    check(delta == set(approved) | {"custom/final52/source-plan.json"},
+          "Unexpected post-merge final source delta: " + repr(sorted(delta ^ (set(approved) | {"custom/final52/source-plan.json"}))))
+    for p, expected in approved.items():
+        check(head_tree.get(p) == (merged.get(p, ("100644", ""))[0], expected),
+              "Post-merge reviewed source differs: " + p)
+    return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
+            "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "post_merge_paths": len(delta)}, ours
+
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())
     base, custom, upstream = (plan[key] for key in ("upstream_rc1", "custom_rc1", "upstream_rc2"))
@@ -39,7 +81,9 @@ def run(phase):
     for path in ("custom/rc1/source-plan.json", "custom/rc1/source-preservation-inventory.json"):
         check((ROOT/path).read_bytes() == git("show",custom+":"+path), "Historical RC1 source identity changed: "+path)
     old, ours, theirs, final = [tree(x) for x in (base,custom,upstream,"HEAD")]
-    ci_candidate = final
+    head_tree = final
+    final52_receipt, ci_candidate = verify_final52(head_tree)
+    final = ci_candidate
     ci_base = plan["text_input_ci_base"]
     check(ci_base == "fe205205da5dffa5346a250021ee46ca86915442", "Unexpected text input CI baseline")
     subprocess.run(["git", "merge-base", "--is-ancestor", ci_base, "HEAD"], cwd=ROOT, check=True)
@@ -257,7 +301,7 @@ def run(phase):
             check(path in allowed and swim_candidate.get(path, (None, None))[1] == expected_blob,
                   "Swim wake change does not match reviewed blob: " + path)
         final = swim_candidate
-    final = ci_candidate
+    final = head_tree
     for path,(mode,sha) in final.items():
         f=ROOT/path
         check(f.is_file() and not f.is_symlink() and git_blob(f.read_bytes())==sha,
@@ -283,6 +327,8 @@ def run(phase):
             "custom_only_paths_preserved":custom_ok,"upstream_only_paths_preserved":upstream_ok,
             "reviewed_conflicts":plan["integration_conflict_paths"],"overlap_paths":sorted(overlaps),
             "gameplay_tested":False,"meaning":"Source integrity only; native and in-game tests are separate evidence"}
+    if final52_receipt is not None:
+        report.update(final52_receipt)
     target="rc2-build-source-manifest.json" if phase=="build" else "rc2-source-manifest.json"
     (ROOT/target).write_text(json.dumps(report,indent=2)+"\n")
     if phase=="build":

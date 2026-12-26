@@ -4,6 +4,7 @@ import hashlib
 import json
 import importlib.util
 import subprocess
+import xml.etree.ElementTree as ET
 
 def load_rc1(source):
     path=Path(source)/"custom/rc1/package-sources.py"
@@ -26,6 +27,15 @@ def verify(source_root,evidence_root,commit):
             or doc.get("custom_rc1")!=plan["custom_rc1"]
             or doc.get("preserved_ancestry_verified") is not True):
             raise ValueError("RC2 source evidence not bound to this merge: "+name)
+        final_path=source_root/"custom/final52/source-plan.json"
+        if final_path.exists():
+            final=json.loads(final_path.read_text())
+            if (doc.get("upstream_final")!=final["upstream_final"]
+                or doc.get("final_merge")!=final["final_merge"]
+                or doc.get("previous_custom")!=final["custom_rc2"]
+                or doc.get("final_upstream_paths")!=len(final["merged_blobs"])
+                or doc.get("final_source_plan_sha256")!=hashlib.sha256(final_path.read_bytes()).hexdigest()):
+                raise ValueError("Final release evidence not bound to this merge: "+name)
         current[name]=doc
     rc1=json.loads((source_root/"custom/rc1/source-plan.json").read_text())
     union=rc1["custom_union"]
@@ -42,4 +52,19 @@ def verify(source_root,evidence_root,commit):
     return current,historical,json.loads(prior)
 
 def require_rc2_cases(evidence_root):
-    load_rc1(Path(__file__).resolve().parents[2]).require_rc1_cases(evidence_root)
+    source = Path(__file__).resolve().parents[2]
+    load_rc1(source).require_rc1_cases(evidence_root)
+    if (source/"custom/final52/source-plan.json").exists():
+        required = {
+            ("GpuSkinning", "AffineSimdMatchesScalarAndPreservesProjectiveFallback"),
+            ("GpuSkinning", "OptionalModelVertexBuffersSkipDynamicAndSpecialGeometry"),
+            ("LuaScriptsContainerTest", "TimerSetUpByTimerCallbackShouldRunAtNextUpdate"),
+            ("LuaScriptsContainerTest", "GameTimerSchedulingSimulationTimerPreservesNextPassOrdering"),
+        }
+        cases = {(c.get("classname"), c.get("name")): c
+                 for c in ET.parse(Path(evidence_root)/"components-tests.xml").getroot().iter("testcase")}
+        for key in required:
+            case = cases.get(key)
+            if case is None or case.get("status")!="run" or case.get("result")!="completed" or any(
+                    child.tag in {"failure","error","skipped"} for child in case):
+                raise ValueError("Final release native regression missing or failed: " + repr(key))

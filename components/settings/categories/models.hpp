@@ -29,6 +29,7 @@ namespace Settings
         SettingValue<VFS::Path::Normalized> mSkyclouds{ mIndex, "Models", "skyclouds" };
         SettingValue<VFS::Path::Normalized> mSkynight01{ mIndex, "Models", "skynight01" };
         SettingValue<VFS::Path::Normalized> mSkynight02{ mIndex, "Models", "skynight02" };
+        SettingValue<bool> mUseVertexBuffers{ mIndex, "Models", "use vertex buffers" };
     };
 }
 

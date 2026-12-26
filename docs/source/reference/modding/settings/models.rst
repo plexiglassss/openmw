@@ -134,3 +134,14 @@ Models Settings
    :default: meshes/sky_night_02.nif
 
    Sky stars mesh used during night, takes priority over skynight01.
+
+.. omw-setting::
+   :title: use vertex buffers
+   :type: boolean
+   :range: true, false
+   :default: false
+
+   Experimental. Keep the geometry of models in vertex buffers instead of display lists.
+   Some drivers take long to build a display list, which shows as a hitch when new models come into range.
+   Average performance may be better or worse depending on the driver.
+   Takes effect after a restart.

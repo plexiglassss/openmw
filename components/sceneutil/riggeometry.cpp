@@ -8,6 +8,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
+#include "affineskinning.hpp"
 #include "skeleton.hpp"
 #include "util.hpp"
 #include "vertexattributes.hpp"
@@ -576,12 +577,13 @@ namespace SceneUtil
             }
 
             resultMat *= mPoseTransform;
+            const AffineSkinning kernel(resultMat, finiteAffine(resultMat));
 
             for (unsigned short vertex : vertices)
             {
-                (*positionDst)[vertex] = resultMat.preMult((*positionSrc)[vertex]);
+                (*positionDst)[vertex] = kernel.position((*positionSrc)[vertex]);
                 if (normalDst)
-                    (*normalDst)[vertex] = osg::Matrixf::transform3x3((*normalSrc)[vertex], resultMat);
+                    (*normalDst)[vertex] = kernel.direction((*normalSrc)[vertex]);
 
                 // A shader/visitor can discard array storage after the
                 // prepass above. Never write through a null backing pointer.
@@ -595,8 +597,8 @@ namespace SceneUtil
                 if (tangentDst)
                 {
                     const osg::Vec4f& srcTangent = (*tangentSrc)[vertex];
-                    osg::Vec3f transformedTangent = osg::Matrixf::transform3x3(
-                        osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
+                    osg::Vec3f transformedTangent = kernel.direction(
+                        osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()));
                     (*tangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
                 }
                 if (fallbackTangentDst
@@ -610,8 +612,8 @@ namespace SceneUtil
                 if (fallbackTangentDst)
                 {
                     const osg::Vec4f& srcTangent = (*fallbackTangentSrc)[vertex];
-                    osg::Vec3f transformedTangent = osg::Matrixf::transform3x3(
-                        osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()), resultMat);
+                    osg::Vec3f transformedTangent = kernel.direction(
+                        osg::Vec3f(srcTangent.x(), srcTangent.y(), srcTangent.z()));
                     (*fallbackTangentDst)[vertex] = osg::Vec4f(transformedTangent, srcTangent.w());
                 }
             }

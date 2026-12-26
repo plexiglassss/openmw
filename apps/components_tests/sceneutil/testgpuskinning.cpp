@@ -1,3 +1,5 @@
+#include <components/sceneutil/affineskinning.hpp>
+#include <components/sceneutil/modelvertexbuffers.hpp>
 #include <components/sceneutil/riggeometry.hpp>
 #include <components/sceneutil/shadowsbin.hpp>
 #include <components/sceneutil/skeleton.hpp>
@@ -16,6 +18,8 @@
 #include <atomic>
 #include <chrono>
 #include <functional>
+#include <limits>
+#include <cmath>
 #include <thread>
 #include <utility>
 
@@ -102,6 +106,74 @@ namespace
             return cull.captured;
         }
     };
+
+    TEST(GpuSkinning, AffineSimdMatchesScalarAndPreservesProjectiveFallback)
+    {
+        const osg::Matrixf transforms[] = {
+            osg::Matrixf(),
+            osg::Matrixf(2.f, .3f, -.4f, 0.f, -.1f, 3.f, .2f, 0.f,
+                .7f, -.8f, -2.f, 0.f, 5.f, -8.f, 9.f, 1.f),
+            osg::Matrixf::translate(-4.f, 12.f, 1.f),
+            osg::Matrixf::scale(0.f, -2.f, 100.f)
+        };
+        for (const auto& matrix : transforms)
+        {
+            const SceneUtil::AffineSkinning simd(matrix, true);
+            const SceneUtil::AffineSkinning scalar(matrix, false);
+            for (int i = -100; i <= 100; ++i)
+            {
+                const osg::Vec3f input(i * .021f, (i % 13) * -.17f, (i % 17) * .32f);
+                for (int axis = 0; axis < 3; ++axis)
+                {
+                    EXPECT_FLOAT_EQ(simd.position(input)[axis], scalar.position(input)[axis]);
+                    EXPECT_FLOAT_EQ(simd.direction(input)[axis], scalar.direction(input)[axis]);
+                }
+            }
+        }
+        osg::Matrixf projective;
+        projective(0, 3) = .2f;
+        const SceneUtil::AffineSkinning scalar(projective, false);
+        const osg::Vec3f input(1.f, 2.f, 3.f);
+        EXPECT_EQ(scalar.position(input), projective.preMult(input));
+        const osg::Matrixf identity;
+        const SceneUtil::AffineSkinning simd(identity, true);
+        const osg::Vec3f bad(std::numeric_limits<float>::infinity(), 2.f, 3.f);
+        const osg::Vec3f expected = identity.preMult(bad);
+        const osg::Vec3f actual = simd.position(bad);
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            if (std::isnan(expected[axis]))
+                EXPECT_TRUE(std::isnan(actual[axis]));
+            else
+                EXPECT_EQ(actual[axis], expected[axis]);
+        }
+    }
+
+    TEST(GpuSkinning, OptionalModelVertexBuffersSkipDynamicAndSpecialGeometry)
+    {
+        struct SpecialGeometry : osg::Geometry {};
+        osg::ref_ptr<osg::Geometry> plain = new osg::Geometry;
+        osg::ref_ptr<osg::Geometry> dynamic = new osg::Geometry;
+        osg::ref_ptr<osg::Geometry> special = new SpecialGeometry;
+        for (auto* geometry : {plain.get(), dynamic.get(), special.get()})
+        {
+            geometry->setUseVertexBufferObjects(false);
+            geometry->setUseDisplayList(true);
+        }
+        dynamic->setDataVariance(osg::Object::DYNAMIC);
+        osg::ref_ptr<osg::Geode> root = new osg::Geode;
+        root->addDrawable(plain);
+        root->addDrawable(dynamic);
+        root->addDrawable(special);
+        SceneUtil::UseVertexBuffersVisitor visitor;
+        root->accept(visitor);
+        EXPECT_TRUE(plain->getUseVertexBufferObjects());
+        EXPECT_FALSE(plain->getUseDisplayList());
+        EXPECT_FALSE(dynamic->getUseVertexBufferObjects());
+        EXPECT_TRUE(dynamic->getUseDisplayList());
+        EXPECT_FALSE(special->getUseVertexBufferObjects());
+        EXPECT_TRUE(special->getUseDisplayList());
+    }
 
     TEST(GpuSkinning, PreservesCpuPickingAndDeferredPrimitiveBounds)
     {

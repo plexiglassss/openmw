@@ -218,6 +218,10 @@ namespace Resource
         /// contexts, otherwise should be disabled to reduce memory usage.
         void setUnRefImageDataAfterApply(bool unref);
 
+        /// Make the geometry of loaded models use vertex buffers instead of display lists. Set before loading models:
+        /// cached ones are not changed.
+        void setUseVertexBuffers(bool use);
+
         /// @see ResourceManager::updateCache
         void updateCache(double referenceTime) override;
 
@@ -302,6 +306,7 @@ namespace Resource
         bool mSupportsNormalsRT = false;
         bool mWeatherParticleOcclusion = false;
         bool mUnRefImageDataAfterApply = false;
+        bool mUseVertexBuffers = false;
 
         SceneManager(const SceneManager&) = delete;
         void operator=(const SceneManager&) = delete;
