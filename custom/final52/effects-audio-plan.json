@@ -17,6 +17,7 @@
     "components/resource/scenemanager.hpp": "fd7e77d89eb2557a4a2ab485b1d45ccacffab7ca",
     "components/shader/shadermanager.cpp": "7e178cbfbd38afadb46bf329a367cfa903f25954",
     "components/shader/shadermanager.hpp": "7d1bce3bbf037b13dd55f6dd16f6efbffd14b6bc",
+    "custom/performance-tests/test-template-diagnostics.py": "b3395082ba7c57d9a04062701379021253c81769",
     "custom/rc2/package-sources.py": "bbb70b1f7175ee0588c38033ff51256eb60aefde",
     "custom/rc2/verify-source.py": "653c9df771551d2105f6e99415654973d6a492c1"
   }

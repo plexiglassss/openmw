@@ -49,8 +49,15 @@ void require(bool value, const char* message) { if (!value) throw std::runtime_e
 namespace Diagnostics {
     std::atomic<std::promise<void>*> observedWait{nullptr};
     struct Scope {
-        Scope(const char*, const char*, std::string_view phase) {
-            if (phase == "waitForPreparation")
+        static inline std::atomic<unsigned> namedMisses{0};
+        static inline std::atomic<unsigned> namedWaits{0};
+        Scope(std::string_view category, std::string_view source, std::string_view phase) {
+            if (category == "model-asset") {
+                require(source == "meshes/fixture.nif" || source == "meshes/sky_fixture.nif", "missing template attribution");
+                if (phase == "miss") ++namedMisses;
+                if (phase == "waitForPreparation") ++namedWaits;
+            }
+            if (category == "model" && phase == "waitForPreparation")
                 if (auto* signal = observedWait.load()) signal->set_value();
         }
     };
@@ -149,8 +156,10 @@ int main() {
         manager.cache.node = &manager.node;
         Metrics metrics;
         Session capture(metrics);
+        const auto initialMisses = Diagnostics::Scope::namedMisses.load();
         for (int i = 0; i < 10000; ++i)
             require(manager.getTemplate(path).get() == &manager.node, "cached node changed");
+        require(Diagnostics::Scope::namedMisses == initialMisses, "asset miss on cache hit");
         require(metrics.slowTemplateCount == 0 && manager.prepares == 0 && manager.cache.calls == 10000,
             "fast cache hit entered miss diagnostics or producer/recheck path");
     }
@@ -215,6 +224,8 @@ int main() {
         const auto* produced = producer.get();
         const auto* waited = waiter.get();
         Diagnostics::observedWait = nullptr;
+        require(Diagnostics::Scope::namedMisses >= 2 && Diagnostics::Scope::namedWaits == 1,
+            "missing per-path producer or waiter timing");
         require(started && joined && produced == &manager.node && waited == produced && manager.prepares == 1,
             "concurrent actual SingleFlight result or producer count");
         require(producerMetrics.slowTemplateCount == 1
