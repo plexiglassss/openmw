@@ -116,7 +116,9 @@ namespace LuaUtil
             // An interface closure may outlive its script. A delayed first
             // require must never reconstruct an ID after removal.
             const auto id = hiddenData.get<sol::optional<ScriptId>>(ScriptsContainer::sScriptIdKey);
-            if (!id || !id->mContainer)
+            // A present ID with no container supports standalone callbacks.
+            // Removal clears the ID itself, as in Callback::isValid().
+            if (!id)
                 throw std::runtime_error("openmw.async requires an active script");
             return AsyncPackageId{ id->mContainer, id->mIndex, sol::table(hiddenData) };
         };

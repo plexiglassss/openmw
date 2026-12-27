@@ -7,7 +7,7 @@
     "apps/components_tests/lua/testlua.cpp": "15f1b240cbbd8f9cf028500be90211b0bac48eaa",
     "apps/openmw/mwlua/luamanagerimp.cpp": "1069595a446220e54f6f648ab8fe1adb89c2bd29",
     "apps/openmw/mwlua/luamanagerimp.hpp": "38598171c5a545160ab654959a734a794b6c2200",
-    "components/lua/asyncpackage.cpp": "cc5d11008607616fcc4ca1de6bc7ca70bee41000",
+    "components/lua/asyncpackage.cpp": "9631b200d6a204c10b20cd24ff3127d5b2c22ffb",
     "components/lua/luastate.cpp": "97f47f584da6f37b02dc1446cb054e5c140c87eb",
     "components/lua/luastate.hpp": "0d099a091e70676b2135170e419a4b2f5297d40d",
     "components/misc/combinedperformance.hpp": "5bbc22b75d09f4d1141ef215038b5cc04bdc8bfa",
