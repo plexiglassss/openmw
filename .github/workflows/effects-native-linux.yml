@@ -1,4 +1,4 @@
-name: Effects and audio - native Linux gameplay tests
+name: Effects and audio - previous release comparison on native Linux gameplay tests
 on:
   push:
     branches: [test/0.52-effects-native-20261227]
@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          ref: 7d5e080a448fe83e1859062869a064d5ce934037
+          ref: 18ab49419f18893e0f1e52e8a29202836814fee1
       - name: Install native OpenMW build dependencies
         run: |
           sudo apt-get update -qq
@@ -51,14 +51,14 @@ jobs:
           if test -d build-hud-linux/resources; then cp -a build-hud-linux/resources hud-engine-package/; fi
           if test ! -d hud-engine-package/resources; then cp -a files/data hud-engine-package/resources; fi
           printf '%s\n' "$(git rev-parse HEAD)" > hud-engine-package/CUSTOM_ENGINE_COMMIT.txt
-          printf '%s\n' 'perf/0.52-effects-audio-20261227 (fork; not official/stock)' > hud-engine-package/CUSTOM_ENGINE_BRANCH.txt
+          printf '%s\n' 'perf/0.52-scene-lua-20261227 (fork; not official/stock)' > hud-engine-package/CUSTOM_ENGINE_BRANCH.txt
           sha256sum hud-engine-package/openmw > hud-engine-package/SHA256SUMS
           file hud-engine-package/openmw
           ./hud-engine-package/openmw --version
       - name: Archive native Linux custom engine
         uses: actions/upload-artifact@v4
         with:
-          name: openmw-effects-linux-7d5e080a448fe83e1859062869a064d5ce934037
+          name: openmw-effects-linux-18ab49419f18893e0f1e52e8a29202836814fee1
           path: hud-engine-package/
           if-no-files-found: error
           retention-days: 7
