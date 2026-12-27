@@ -17,7 +17,7 @@
 
 namespace
 {
-    constexpr std::size_t MaxPlanesPerMesh = 16;
+    constexpr std::size_t MaxPlanesPerMesh = SceneUtil::OcclusionPlaneSet::MaxPlanes;
     constexpr double PerimeterBand = 0.125;
     constexpr double PerimeterAreaWeight = 4.;
 

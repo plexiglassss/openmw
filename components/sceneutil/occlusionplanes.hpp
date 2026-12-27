@@ -40,6 +40,7 @@ namespace SceneUtil
     {
     public:
         static inline const std::string Name = "occlusion planes";
+        static constexpr std::size_t MaxPlanes = 16;
         static constexpr std::size_t MaxSupplementalTriangles = 24;
 
         OcclusionPlaneSet() { setName(Name); }

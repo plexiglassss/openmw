@@ -50,6 +50,13 @@ def verify(source_root,evidence_root,commit):
                 or doc.get("launcher_source_plan_sha256")!=hashlib.sha256(launcher_path.read_bytes()).hexdigest()
                 or doc.get("launcher_changed_paths")!=len(launcher["candidate_blobs"])+1):
                 raise ValueError("Launcher source evidence not bound to this candidate: "+name)
+        cache_path=source_root/"custom/final52/occlusion-cache-plan.json"
+        if cache_path.exists():
+            cache=json.loads(cache_path.read_text())
+            if (doc.get("occlusion_cache_baseline")!=cache["baseline"]
+                or doc.get("occlusion_cache_source_plan_sha256")!=hashlib.sha256(cache_path.read_bytes()).hexdigest()
+                or doc.get("occlusion_cache_changed_paths")!=len(cache["candidate_blobs"])+1):
+                raise ValueError("Occlusion cache evidence not bound to this candidate: "+name)
         current[name]=doc
     rc1=json.loads((source_root/"custom/rc1/source-plan.json").read_text())
     union=rc1["custom_union"]
@@ -80,6 +87,13 @@ def require_rc2_cases(evidence_root):
                 ("OcclusionCulling", "RasterizationAndFrameReset"),
                 ("OcclusionCulling", "InvalidProjectionWireframeAndGeometryFailOpen"),
                 ("OcclusionCulling", "AsyncTerrainMergesAndClearsBeforeNextFrame"),
+            }
+        if (source/"custom/final52/occlusion-cache-plan.json").exists():
+            required |= {
+                ("OcclusionDiskCacheTest", "GeometryAndEmptyResultsSurviveRestart"),
+                ("OcclusionDiskCacheTest", "ChangedContentMissesWithoutDiscardingOtherMeshes"),
+                ("OcclusionDiskCacheTest", "RejectsStaleCorruptAndTruncatedData"),
+                ("OcclusionDiskCacheTest", "FailedReplacementPreservesPreviousCache"),
             }
         cases = {(c.get("classname"), c.get("name")): c
                  for c in ET.parse(Path(evidence_root)/"components-tests.xml").getroot().iter("testcase")}

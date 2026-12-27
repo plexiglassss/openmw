@@ -2,6 +2,7 @@
 #define GAME_RENDER_OBJECTS_H
 
 #include <atomic>
+#include <filesystem>
 #include <map>
 #include <memory>
 #include <string>
@@ -96,7 +97,7 @@ namespace MWRender
 
         static OcclusionPlaneCache precacheOcclusionPlanes(Resource::ResourceSystem& resources,
             const MWWorld::ESMStore& store, Loading::Listener& listener, const std::atomic_bool& canceled,
-            bool cacheDirectionalArea, bool cacheSupplementalMeshes);
+            bool cacheDirectionalArea, bool cacheSupplementalMeshes, const std::filesystem::path& cacheDirectory);
         void setOcclusionPlaneCache(OcclusionPlaneCache cache);
         osg::ref_ptr<SceneUtil::OcclusionPlaneSet> findOcclusionPlanes(
             const VFS::Path::Normalized& model, const osg::Node& node) const;

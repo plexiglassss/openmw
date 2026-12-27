@@ -966,6 +966,9 @@ jobs:
             Copy-Item custom/final52/launcher-plan.json install/LAUNCHER-SOURCE-PLAN.json
             Copy-Item launcher-performance-tests.log install/
           }
+          if (Test-Path custom/final52/occlusion-cache-plan.json) {
+            Copy-Item custom/final52/occlusion-cache-plan.json install/OCCLUSION-CACHE-SOURCE-PLAN.json
+          }
           Copy-Item custom/053-backports/README.md install/OPENMW-053-BACKPORTS.md
           Copy-Item backport-native-verification.json install/
           Copy-Item custom/loading-frame-copy/README.md install/LOADING-FRAME-COPY.md

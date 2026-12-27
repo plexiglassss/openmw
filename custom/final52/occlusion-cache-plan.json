@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "baseline": "e4fcf9a704888970a2755a20034137c98e5d1e0e",
+  "scope": "Persistent static occlusion cache and cumulative source verification.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "6580199c38a96afa88fa997ca5293f426ae6de29",
+    "apps/components_tests/CMakeLists.txt": "df0b76058b7f674102f63b6998c2684401b1c822",
+    "apps/components_tests/sceneutil/testocclusiondiskcache.cpp": "4c77721a1ab063bf593f49448649fe1eb652ad91",
+    "apps/launcher/performancepage.cpp": "21c64aea15e7347841c508d839e32ad6659e56b4",
+    "apps/openmw/engine.cpp": "8c1f6f51cbe5700c16c3b5d513e71b9c590a487c",
+    "apps/openmw/mwrender/objects.cpp": "5c082cbb0e98f6fdcf3a02cc7fae5227c2f70a41",
+    "apps/openmw/mwrender/objects.hpp": "67bf30372aa5655ede06063631781a62264ca74c",
+    "components/CMakeLists.txt": "ca6b6e0c5199ba166c39ad4440044afe51086374",
+    "components/resource/niffilemanager.cpp": "82e06332485833e868bd44f1574b9dc0f5d078f0",
+    "components/resource/niffilemanager.hpp": "e1663f854acd865c530c3c788022bd75814d9995",
+    "components/sceneutil/occlusiondiskcache.cpp": "7e9f2585efe32c0019da537c1c3eaf83b1af34e3",
+    "components/sceneutil/occlusiondiskcache.hpp": "817ead111f4e5f52f432e2c5c6183dd9d2f6074a",
+    "components/sceneutil/occlusionplanes.cpp": "5aa0dc1661f51872986c79841f301b869f89f520",
+    "components/sceneutil/occlusionplanes.hpp": "d739c040e78339d7a9cd20026f5fed74296958ad",
+    "custom/rc2/package-sources.py": "9a804de3a98509412e00f6989dd902d5e3e9d12b",
+    "custom/rc2/verify-source.py": "abb3227c874be8b75af0644ca72f59b78e73c70f",
+    "files/settings-default.cfg": "d634b5ff9b3d78aeee4c57a0cdb1d0f1cc2a4854"
+  }
+}

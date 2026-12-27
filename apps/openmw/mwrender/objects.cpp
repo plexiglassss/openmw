@@ -7,6 +7,7 @@
 #include <osg/UserDataContainer>
 #include <chrono>
 #include <exception>
+#include <istream>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -30,6 +31,7 @@
 #include <components/resource/niffilemanager.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/sceneutil/lightmanager.hpp>
+#include <components/sceneutil/occlusiondiskcache.hpp>
 #include <components/sceneutil/occlusionplanes.hpp>
 #include <components/sceneutil/positionattitudetransform.hpp>
 #include <components/sceneutil/riggeometryosgaextension.hpp>
@@ -472,7 +474,7 @@ namespace MWRender
 
     OcclusionPlaneCache Objects::precacheOcclusionPlanes(Resource::ResourceSystem& resources,
         const MWWorld::ESMStore& store, Loading::Listener& listener, const std::atomic_bool& canceled,
-        bool cacheDirectionalArea, bool cacheSupplementalMeshes)
+        bool cacheDirectionalArea, bool cacheSupplementalMeshes, const std::filesystem::path& cacheDirectory)
     {
         if (canceled.load(std::memory_order_relaxed))
             return {};
@@ -499,6 +501,24 @@ namespace MWRender
                                                   : "Preparing static occlusion planes");
         listener.setProgressRange(meshes.size());
 
+        const auto cachePath = cacheDirectory / "static-occlusion.bin";
+        const auto previous = [&]() -> SceneUtil::OcclusionDiskCache {
+            if (!cacheDirectory.empty())
+            {
+                try
+                {
+                    return SceneUtil::readOcclusionCache(cachePath, cacheDirectionalArea, cacheSupplementalMeshes);
+                }
+                catch (const std::exception& e)
+                {
+                    Log(Debug::Warning) << "OcclusionPlanes: rebuilding disk cache: " << e.what();
+                }
+            }
+            return {};
+        }();
+        if (!previous.empty())
+            listener.setLabel("Checking cached static occlusion geometry");
+
         enum class Outcome : std::uint8_t
         {
             Pending,
@@ -511,6 +531,8 @@ namespace MWRender
         {
             osg::ref_ptr<SceneUtil::OcclusionPlaneSet> mEntry;
             Outcome mOutcome = Outcome::Pending;
+            std::string mHash;
+            bool mHit = false;
         };
         std::vector<MeshResult> results(meshes.size());
 
@@ -542,7 +564,25 @@ namespace MWRender
                         Nif::NIFFilePtr file;
                         try
                         {
-                            file = nifManager->loadUncached(mesh);
+                            // Hash the winning VFS stream. Timestamps alone cannot distinguish mod overrides,
+                            // replaced archives or loose meshes restored with the same modification date.
+                            Files::IStreamPtr input;
+                            if (!previous.empty())
+                            {
+                                input = vfs->get(mesh);
+                                auto hash = SceneUtil::occlusionFileHash(mesh.value(), *input);
+                                const auto found = previous.find(hash);
+                                if (found != previous.end())
+                                {
+                                    result.mEntry = found->second;
+                                    result.mHash = std::move(hash);
+                                    result.mOutcome = result.mEntry ? Outcome::Cached : Outcome::NoPlanes;
+                                    result.mHit = true;
+                                    readTime += Clock::now() - readStart;
+                                }
+                            }
+                            if (!result.mHit)
+                                file = nifManager->loadUncached(mesh, std::move(input));
                         }
                         catch (const std::exception&)
                         {
@@ -556,6 +596,7 @@ namespace MWRender
                             std::vector<SceneUtil::OcclusionMeshTriangle> supplement;
                             auto planes = SceneUtil::extractOcclusionPlanes(
                                 *file, cacheSupplementalMeshes ? &supplement : nullptr);
+                            result.mHash = file->mHash;
                             if (planes.empty() || file->mHash.empty())
                                 result.mOutcome = Outcome::NoPlanes;
                             else
@@ -621,6 +662,41 @@ namespace MWRender
         if (canceled.load(std::memory_order_relaxed))
             return {};
 
+        // Only publish after all workers finished. Keep one record per distinct content hash,
+        // prune unused entries and avoid rewriting a large snapshot on unchanged launches.
+        std::size_t hits = 0;
+        std::size_t rebuilt = 0;
+        for (const auto& result : results)
+        {
+            if (result.mHit)
+                ++hits;
+            else if (!result.mHash.empty())
+                ++rebuilt;
+        }
+        bool saved = false;
+        if (!cacheDirectory.empty())
+        {
+            try
+            {
+                SceneUtil::OcclusionDiskCache current;
+                current.reserve(hits + rebuilt);
+                for (const auto& result : results)
+                    if (!result.mHash.empty())
+                        current.emplace(result.mHash, result.mEntry);
+                if (!current.empty() && (rebuilt != 0 || current.size() != previous.size())
+                    && !canceled.load(std::memory_order_relaxed))
+                {
+                    SceneUtil::writeOcclusionCache(cachePath, current, cacheSupplementalMeshes);
+                    saved = true;
+                }
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Warning) << "OcclusionPlanes: could not save disk cache: " << e.what();
+            }
+        }
+        Log(Debug::Info) << "OcclusionPlanes: disk cache hits=" << hits << " rebuilt=" << rebuilt
+                         << " saved=" << (saved ? "yes" : "no");
         std::size_t count = 0, missing = 0, failed = 0;
         std::size_t supplementalMeshes = 0, supplementalTriangles = 0;
         OcclusionPlaneCache cache;

@@ -1,6 +1,7 @@
 #ifndef OPENMW_COMPONENTS_RESOURCE_NIFFILEMANAGER_H
 #define OPENMW_COMPONENTS_RESOURCE_NIFFILEMANAGER_H
 
+#include <components/files/istreamptr.hpp>
 #include <components/misc/singleflight.hpp>
 #include <components/nif/niffile.hpp>
 
@@ -33,7 +34,8 @@ namespace Resource
         bool isCached(VFS::Path::NormalizedView name) const;
 
         /// Read the effective VFS file without retaining the parsed records in the resource cache.
-        Nif::NIFFilePtr loadUncached(VFS::Path::NormalizedView name) const;
+        /// An optional already-opened VFS stream must be positioned at the start.
+        Nif::NIFFilePtr loadUncached(VFS::Path::NormalizedView name, Files::IStreamPtr stream = {}) const;
 
         void reportStats(unsigned int frameNumber, osg::Stats* stats) const override;
     };

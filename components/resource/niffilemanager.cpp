@@ -29,11 +29,13 @@ namespace Resource
         return file;
     }
 
-    Nif::NIFFilePtr NifFileManager::loadUncached(VFS::Path::NormalizedView name) const
+    Nif::NIFFilePtr NifFileManager::loadUncached(VFS::Path::NormalizedView name, Files::IStreamPtr stream) const
     {
         auto file = std::make_shared<Nif::NIFFile>(name);
         Nif::Reader reader(*file, mEncoder);
-        reader.parse(mVFS->get(name));
+        if (!stream)
+            stream = mVFS->get(name);
+        reader.parse(std::move(stream));
         return file;
     }
 

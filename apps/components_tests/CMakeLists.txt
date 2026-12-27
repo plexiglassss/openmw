@@ -11,6 +11,7 @@ file(GLOB UNITTEST_SRC_FILES
     sceneutil/testcompilepriority.cpp
     sceneutil/testgpuskinning.cpp
     sceneutil/testocclusionculling.cpp
+    sceneutil/testocclusiondiskcache.cpp
     sceneutil/testwatergeometry.cpp
     sceneutil/testinstancepreparation.cpp
     sceneutil/testrigattachment.cpp

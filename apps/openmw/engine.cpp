@@ -1334,7 +1334,7 @@ bool OMW::Engine::prepareEngine()
         if (!precachePlanes)
             return {};
         return MWRender::Objects::precacheOcclusionPlanes(*mResourceSystem, mWorld->getStore(), asyncListener,
-            canceledPrecache, cacheDirectionalArea, cacheSupplementalMeshes);
+            canceledPrecache, cacheDirectionalArea, cacheSupplementalMeshes, mCfgMgr.getCachePath());
     });
 
     const auto pumpPrecacheQuit = [&] {

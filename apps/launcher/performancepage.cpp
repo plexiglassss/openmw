@@ -49,8 +49,8 @@ namespace Launcher
                "Requires terrain occlusion."));
         addOption(occlusion, Option::Planes, "mocPlanes",
             tr("Building and wall occlusion"),
-            tr("Uses flat opaque faces of static meshes as occluders. Scans static meshes at startup; "
-               "this can noticeably increase startup time with large modlists."));
+            tr("Uses flat, opaque building and wall surfaces to hide objects behind them. The first launch "
+               "prepares a disk cache. Later launches check mesh contents and reuse unchanged geometry."));
         addOption(occlusion, Option::EarlyPlanes, "mocEarlyPlanes",
             tr("Early building occlusion"),
             tr("Prepares those faces before scene culling so they can hide objects processed earlier. "
