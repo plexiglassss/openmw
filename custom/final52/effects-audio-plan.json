@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "baseline": "18ab49419f18893e0f1e52e8a29202836814fee1",
+  "scope": "Retain prepared effects, reduce shader and sound lookups, share PCM safely and trace cold assets.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "05e21fe3ffd6a2b7f3f08ed5154d2068c2084909",
+    "apps/components_tests/CMakeLists.txt": "1956cc31852989fcf68b6b0dd3f88ab947254fe8",
+    "apps/components_tests/misc/testsoundresidency.cpp": "7d001cc3a41b3af0a6fbf28e183b28d2b496439f",
+    "apps/openmw/mwrender/animation.cpp": "2c9483b403f69fb669cdab802ae01fc70151cbe9",
+    "apps/openmw/mwrender/effectmanager.cpp": "095c531d6d6eeb5b5f71b90c33fa748fa6e64c37",
+    "apps/openmw/mwsound/openaloutput.cpp": "e3838dd27066080a9f912b41c6e398d93512d87d",
+    "apps/openmw/mwsound/soundbuffer.cpp": "8f7b331faf515958fda94fb3f7ef9568159b5d39",
+    "apps/openmw/mwsound/soundbuffer.hpp": "888bedeb0dbf8d2069b88881e1283f40e1454501",
+    "components/misc/combinedperformance.hpp": "a27350c25e2dbfaf854353640866339cb586ca02",
+    "components/misc/soundresidency.hpp": "0560a435ff189d4935d8a55814898b3d40fc707f",
+    "components/resource/scenemanager.cpp": "9ed2c08f89695db54ca5df836c3ae80fdb854bdc",
+    "components/resource/scenemanager.hpp": "fd7e77d89eb2557a4a2ab485b1d45ccacffab7ca",
+    "components/shader/shadermanager.cpp": "7e178cbfbd38afadb46bf329a367cfa903f25954",
+    "components/shader/shadermanager.hpp": "7d1bce3bbf037b13dd55f6dd16f6efbffd14b6bc",
+    "custom/rc2/package-sources.py": "bbb70b1f7175ee0588c38033ff51256eb60aefde",
+    "custom/rc2/verify-source.py": "653c9df771551d2105f6e99415654973d6a492c1"
+  }
+}

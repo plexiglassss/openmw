@@ -1,3 +1,5 @@
+#include <components/diagnostics/timing.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include "animation.hpp"
 #include "locationrenderingprofiles.hpp"
 #include "negativelighttracker.hpp"
@@ -1726,17 +1728,16 @@ namespace MWRender
         if (!mObjectRoot.get())
             return;
 
-        // Early out if we already have this effect
-        FindVfxCallbacksVisitor visitor(effectId);
-        mInsert->accept(visitor);
-
-        for (std::vector<UpdateVfxCallback*>::iterator it = visitor.mCallbacks.begin(); it != visitor.mCallbacks.end();
-             ++it)
+        Diagnostics::Scope effectTiming("effect", model, "actor");
+        // One-shot effects never suppress a previous instance. A full traversal
+        // of the actor, equipment and other particle graphs cannot change that.
+        if (loop || !Misc::useEffectResidency())
         {
-            UpdateVfxCallback* callback = *it;
-
-            if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
-                return;
+            FindVfxCallbacksVisitor visitor(effectId);
+            mInsert->accept(visitor);
+            for (const auto* callback : visitor.mCallbacks)
+                if (loop && !callback->mFinished && callback->mParams.mLoop && callback->mParams.mBoneName == bonename)
+                    return;
         }
 
         // Effects are mostly particles, whose bounds occlusion culling cannot rely on (see Objects::insertModel).
@@ -1788,7 +1789,7 @@ namespace MWRender
         parentNode->addChild(trans);
 
         osg::ref_ptr<osg::Node> node
-            = mResourceSystem->getSceneManager()->getInstance(VFS::Path::toNormalized(model), trans);
+            = mResourceSystem->getSceneManager()->getEffectInstance(VFS::Path::toNormalized(model), trans);
 
         if (useAmbientLight)
         {

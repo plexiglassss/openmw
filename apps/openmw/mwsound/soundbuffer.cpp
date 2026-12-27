@@ -4,6 +4,8 @@
 #include "../mwworld/esmstore.hpp"
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/timing.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/esm3/loadsoun.hpp>
 #include <components/esm4/loadsndr.hpp>
 #include <components/esm4/loadsoun.hpp>
@@ -80,38 +82,53 @@ namespace MWSound
 
     SoundBuffer* SoundBufferPool::loadSfx(SoundBuffer* sfx)
     {
+        const auto& path = sfx->getResourceName().value();
         if (sfx->getHandle() != nullptr)
+        {
+            Diagnostics::Scope hit("audio", path, "resident");
             return sfx;
+        }
+        if (!sfx->mResident)
+            sfx->mResident = mResidency.acquire(path, Misc::useSharedSoundBuffers());
+        if (sfx->getHandle() != nullptr)
+        {
+            Diagnostics::Scope hit("audio", path, "shared");
+            return sfx;
+        }
 
+        Diagnostics::Scope miss("audio", path, "load");
         auto [handle, size] = mOutput->loadSound(sfx->getResourceName());
         if (handle == nullptr)
             return {};
-
-        sfx->mHandle = handle;
-
-        mBufferCacheSize += size;
-        if (mBufferCacheSize > mBufferCacheMax)
+        mResidency.loaded(*sfx->mResident, handle, size);
+        if (mResidency.bytes() > mBufferCacheMax)
         {
-            unloadUnused();
-            if (!mUnusedBuffers.empty() && mBufferCacheSize > mBufferCacheMax)
-                Log(Debug::Warning) << "No unused sound buffers to free, using " << mBufferCacheSize << " bytes!";
+            mResidency.trim(mBufferCacheMin, *sfx->mResident, [this](void* h) { mOutput->unloadSound(h); });
+            if (mResidency.bytes() > mBufferCacheMax)
+                Log(Debug::Warning) << "No unused sound buffers to free, using " << mResidency.bytes() << " bytes!";
         }
-        mUnusedBuffers.push_front(sfx);
-
         return sfx;
     }
 
     SoundBuffer* SoundBufferPool::load(const ESM::RefId& soundId)
     {
-        if (mBufferNameMap.empty())
+        if (!mIndexed)
         {
+            Diagnostics::Scope timer("audio", "records", "index");
             const MWWorld::ESMStore* esmstore = MWBase::Environment::get().getESMStore();
-            for (const ESM::Sound& sound : esmstore->get<ESM::Sound>())
-                insertSound(sound.mId, sound);
+            const auto& sounds = esmstore->get<ESM::Sound>();
+            // TES3 sound packs contain thousands of records. Use the store's
+            // existing index on demand, preserving TES3 precedence in mixed games.
+            if (!Misc::useSharedSoundBuffers())
+                for (const ESM::Sound& sound : sounds)
+                    insertSound(sound.mId, sound);
             for (const ESM4::Sound& sound : esmstore->get<ESM4::Sound>())
-                insertSound(sound.mId, sound);
+                if (!sounds.search(sound.mId))
+                    insertSound(sound.mId, sound);
             for (const ESM4::SoundReference& sound : esmstore->get<ESM4::SoundReference>())
-                insertSound(sound.mId, sound);
+                if (!sounds.search(sound.mId))
+                    insertSound(sound.mId, sound);
+            mIndexed = true;
         }
 
         SoundBuffer* sfx;
@@ -143,16 +160,11 @@ namespace MWSound
 
     void SoundBufferPool::clear()
     {
-        for (auto& sfx : mSoundBuffers)
-        {
-            if (sfx.mHandle)
-                mOutput->unloadSound(sfx.mHandle);
-            sfx.mHandle = nullptr;
-        }
-
+        mResidency.clear([this](void* h) { mOutput->unloadSound(h); });
         mBufferFileNameMap.clear();
         mBufferNameMap.clear();
-        mUnusedBuffers.clear();
+        mSoundBuffers.clear();
+        mIndexed = false;
     }
 
     SoundBuffer* SoundBufferPool::insertSound(VFS::Path::NormalizedView fileName)
@@ -219,18 +231,5 @@ namespace MWSound
         SoundBuffer& sfx = mSoundBuffers.emplace_back(std::move(path), volume, min, max);
         mBufferNameMap.emplace(soundId, &sfx);
         return &sfx;
-    }
-
-    void SoundBufferPool::unloadUnused()
-    {
-        while (!mUnusedBuffers.empty() && mBufferCacheSize > mBufferCacheMin)
-        {
-            SoundBuffer* const unused = mUnusedBuffers.back();
-
-            mBufferCacheSize -= mOutput->unloadSound(unused->getHandle());
-            unused->mHandle = nullptr;
-
-            mUnusedBuffers.pop_back();
-        }
     }
 }

@@ -1,3 +1,4 @@
+#include <components/diagnostics/timing.hpp>
 #include "effectmanager.hpp"
 
 #include <osg/PositionAttitudeTransform>
@@ -31,7 +32,8 @@ namespace MWRender
         const osg::Vec3f& worldPosition, float scale, bool isMagicVFX, bool useAmbientLight, std::string_view effectId,
         bool loop)
     {
-        osg::ref_ptr<osg::Node> node = mResourceSystem->getSceneManager()->getInstance(model);
+        Diagnostics::Scope effectTiming("effect", model.value(), "world");
+        osg::ref_ptr<osg::Node> node = mResourceSystem->getSceneManager()->getEffectInstance(model);
 
         node->setNodeMask(Mask_Effect);
 

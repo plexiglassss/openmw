@@ -1,7 +1,7 @@
 #ifndef GAME_SOUND_SOUNDBUFFER_H
 #define GAME_SOUND_SOUNDBUFFER_H
 
-#include <algorithm>
+#include <components/misc/soundresidency.hpp>
 #include <deque>
 #include <unordered_map>
 
@@ -44,7 +44,7 @@ namespace MWSound
 
         const VFS::Path::Normalized& getResourceName() const noexcept { return mResourceName; }
 
-        Sound_Handle getHandle() const noexcept { return mHandle; }
+        Sound_Handle getHandle() const noexcept { return mResident ? mResident->mHandle : nullptr; }
 
         float getVolume() const noexcept { return mVolume; }
 
@@ -57,8 +57,7 @@ namespace MWSound
         float mVolume;
         float mMinDist;
         float mMaxDist;
-        Sound_Handle mHandle = nullptr;
-        std::size_t mUses = 0;
+        Misc::SoundResidency::Entry* mResident = nullptr;
 
         friend class SoundBufferPool;
     };
@@ -87,21 +86,8 @@ namespace MWSound
         // Lookup for a sound by file name, and ensure it's ready for use.
         SoundBuffer* load(VFS::Path::NormalizedView fileName);
 
-        void use(SoundBuffer& sfx)
-        {
-            if (sfx.mUses++ == 0)
-            {
-                const auto it = std::find(mUnusedBuffers.begin(), mUnusedBuffers.end(), &sfx);
-                if (it != mUnusedBuffers.end())
-                    mUnusedBuffers.erase(it);
-            }
-        }
-
-        void release(SoundBuffer& sfx)
-        {
-            if (--sfx.mUses == 0)
-                mUnusedBuffers.push_front(&sfx);
-        }
+        void use(SoundBuffer& sfx) { mResidency.use(*sfx.mResident); }
+        void release(SoundBuffer& sfx) { mResidency.release(*sfx.mResident); }
 
         void clear();
 
@@ -114,16 +100,13 @@ namespace MWSound
         std::unordered_map<VFS::Path::Normalized, SoundBuffer*, VFS::Path::Hash, std::equal_to<>> mBufferFileNameMap;
         std::size_t mBufferCacheMax;
         std::size_t mBufferCacheMin;
-        std::size_t mBufferCacheSize = 0;
-        // NOTE: unused buffers are stored in front-newest order.
-        std::deque<SoundBuffer*> mUnusedBuffers;
+        Misc::SoundResidency mResidency;
+        bool mIndexed = false;
 
         SoundBuffer* insertSound(const ESM::RefId& soundId, const ESM::Sound& sound);
         SoundBuffer* insertSound(const ESM::RefId& soundId, const ESM4::Sound& sound);
         SoundBuffer* insertSound(const ESM::RefId& soundId, const ESM4::SoundReference& sound);
         SoundBuffer* insertSound(VFS::Path::NormalizedView fileName);
-
-        inline void unloadUnused();
     };
 }
 

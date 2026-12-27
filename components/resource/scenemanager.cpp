@@ -1319,6 +1319,7 @@ namespace Resource
         try
         {
             Diagnostics::Scope timing("model", "template", "load");
+            Diagnostics::Scope assetTiming("model-asset", path.value(), "load");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateLoad);
             loaded = load(path, mVFS, mImageManager, mNifFileManager, mBgsmFileManager);
         }
@@ -1332,6 +1333,7 @@ namespace Resource
 
         {
             Diagnostics::Scope timing("model", "template", "filtering");
+            Diagnostics::Scope assetTiming("model-asset", path.value(), "filtering");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateFiltering);
             // set filtering settings
             SetFilterSettingsVisitor setFilterSettingsVisitor(mMinFilter, mMagFilter, mMaxAnisotropy);
@@ -1342,6 +1344,7 @@ namespace Resource
         }
         {
             Diagnostics::Scope timing("model", "template", "shaders");
+            Diagnostics::Scope assetTiming("model-asset", path.value(), "shaders");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateShaders);
             osg::ref_ptr<Shader::ShaderVisitor> shaderVisitor(createShaderVisitor());
             loaded->accept(*shaderVisitor);
@@ -1367,6 +1370,7 @@ namespace Resource
         }
         if (obj)
             return osg::ref_ptr<const osg::Node>(static_cast<osg::Node*>(obj.get()));
+        Diagnostics::Scope coldAsset("model-asset", path.value(), "miss");
         Diagnostics::Loading::TemplateMiss miss(path.value());
         return mPendingTemplates.get(std::string(path.value()), [&]() -> osg::ref_ptr<const osg::Node> {
             const std::shared_lock settingsLock(mModelSettingsMutex);
@@ -1390,6 +1394,7 @@ namespace Resource
                 loaded = prepareCpuTemplate(path, true);
             {
                 Diagnostics::Scope timing("model", "template", "optimizeAndShare");
+                Diagnostics::Scope assetTiming("model-asset", path.value(), "optimizeAndShare");
                 Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateOptimize);
                 if (canOptimize(path.value()))
                 {
@@ -1414,6 +1419,7 @@ namespace Resource
             }
             {
                 Diagnostics::Scope timing("model", "template", "compileOrBounds");
+                Diagnostics::Scope assetTiming("model-asset", path.value(), "compileOrBounds");
                 Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateCompile);
                 if (compile && mIncrementalCompileOperation)
                     SceneUtil::enqueueCompile(*mIncrementalCompileOperation, loaded);
@@ -1428,6 +1434,7 @@ namespace Resource
         }, [&](const auto& future) {
             miss.setReason(Diagnostics::Loading::TemplateMissReason::Waited);
             Diagnostics::Scope timing("model", "template", "waitForPreparation");
+            Diagnostics::Scope assetTiming("model-asset", path.value(), "waitForPreparation");
             Diagnostics::Loading::Timer loading(Diagnostics::Loading::Stage::TemplateWait);
             return future.get();
         });
@@ -1443,12 +1450,39 @@ namespace Resource
         return getInstance(base);
     }
 
+    osg::ref_ptr<osg::Node> SceneManager::getEffectInstance(VFS::Path::NormalizedView path, osg::Group* parent)
+    {
+        Diagnostics::Scope request("effect", path.value(), "instance");
+        if (!Misc::useEffectResidency() || !Misc::useRecentModelReuse())
+            return parent ? getInstance(path, parent) : getInstance(path);
+
+        // Always go through normal lookup and single-flight publication. The small
+        // effect working set should survive bursts of unrelated town geometry.
+        const auto base = getTemplate(path);
+        {
+            const std::shared_lock lock(mModelSettingsMutex);
+            const TemplateKey key{ base, { modelSettingsRevision(), mVFS->getIndexRevision() }, {} };
+            const auto generation = mEffectModels.generation();
+            if (!mEffectModels.get(key))
+            {
+                if (const auto bytes = retainedModelBytes(*base))
+                    mEffectModels.put(key, base, *bytes, generation);
+            }
+        }
+        Diagnostics::Scope cloneTiming("effect", path.value(), "cloneAndAttach");
+        auto cloned = getInstance(base);
+        if (parent)
+            attachTo(cloned, parent);
+        return cloned;
+    }
+
     void SceneManager::clearPreparedModels()
     {
         mRetentionEstimates.clear();
         mRigPlans.clear();
         mActorTemplates.clear();
         mRecentModels.clear();
+        mEffectModels.clear();
     }
 
     std::optional<std::size_t> SceneManager::retainedModelBytes(const osg::Node& source)
@@ -1615,6 +1649,8 @@ namespace Resource
             node->releaseGLObjects(state);
         for (const auto& node : mRecentModels.values())
             node->releaseGLObjects(state);
+        for (const auto& node : mEffectModels.values())
+            node->releaseGLObjects(state);
         mCache->releaseGLObjects(state);
 
         mShaderManager->releaseGLObjects(state);
@@ -1717,6 +1753,7 @@ namespace Resource
         mRigPlans.prune();
         mActorTemplates.prune();
         mRecentModels.prune();
+        mEffectModels.prune();
         mInstanceCache.prune();
         NodeResourceManager<std::string>::updateCache(referenceTime);
 
@@ -1784,6 +1821,7 @@ namespace Resource
         reportPrepared("RigPlan", mRigPlans);
         reportPrepared("ActorTemplate", mActorTemplates);
         reportPrepared("RecentModel", mRecentModels);
+        reportPrepared("EffectModel", mEffectModels);
         reportPrepared("RetentionEstimate", mRetentionEstimates);
     }
 

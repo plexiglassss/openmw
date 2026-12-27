@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/timing.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/thread.hpp>
@@ -1040,7 +1041,11 @@ namespace MWSound
         try
         {
             DecoderPtr decoder = mManager.getDecoder();
-            decoder->open(Misc::ResourceHelpers::correctSoundPath(fname, *decoder->mResourceMgr));
+            {
+                Diagnostics::Scope openTimer("audio", fname.value(), "open");
+                decoder->open(Misc::ResourceHelpers::correctSoundPath(fname, *decoder->mResourceMgr));
+            }
+            Diagnostics::Scope decodeTimer("audio", fname.value(), "decode");
 
             ChannelConfig chans;
             SampleType type;
@@ -1062,6 +1067,7 @@ namespace MWSound
             data.assign(8000, -128);
         }
 
+        Diagnostics::Scope uploadTimer("audio", fname.value(), "upload");
         ALint size;
         ALuint buf = 0;
         alGenBuffers(1, &buf);

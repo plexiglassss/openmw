@@ -139,6 +139,9 @@ namespace Shader
         };
         using ShaderMap = std::map<MapKey, osg::ref_ptr<osg::Shader>, ShaderKeyLess>;
         ShaderMap mShaders;
+        // Stable nodes of the append-only shader map. Hot reload edits shaders
+        // in place. These references are only read or written under mMutex.
+        const ShaderMap::value_type* mRecentShaders[2] = { nullptr, nullptr };
 
         typedef std::map<std::pair<osg::ref_ptr<osg::Shader>, osg::ref_ptr<osg::Shader>>, osg::ref_ptr<osg::Program>>
             ProgramMap;

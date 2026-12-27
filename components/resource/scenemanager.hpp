@@ -178,6 +178,9 @@ namespace Resource
         /// @note Thread safe.
         osg::ref_ptr<osg::Node> getInstance(VFS::Path::NormalizedView path);
 
+        /// Retain the prepared template briefly, never the live effect or its callbacks.
+        osg::ref_ptr<osg::Node> getEffectInstance(VFS::Path::NormalizedView path, osg::Group* parent = nullptr);
+
         /// Instance the given scene template and immediately attach it to a parent node
         /// @see getTemplate
         /// @note Not thread safe, unless parentNode is not part of the main scene graph yet.
@@ -263,6 +266,7 @@ namespace Resource
         BoundedCache<TemplateKey, std::shared_ptr<const SceneUtil::RigAttachmentPlan>> mRigPlans{512, 64 * 1024 * 1024, 60};
         BoundedCache<ActorKey, osg::ref_ptr<const osg::Node>> mActorTemplates{128, 64 * 1024 * 1024, 60};
         BoundedCache<TemplateKey, osg::ref_ptr<const osg::Node>> mRecentModels{256, 128 * 1024 * 1024, 30};
+        BoundedCache<TemplateKey, osg::ref_ptr<const osg::Node>> mEffectModels{ 64, 32 * 1024 * 1024, 90 };
         struct RetentionEstimate
         {
             osg::observer_ptr<const osg::Node> mSource;

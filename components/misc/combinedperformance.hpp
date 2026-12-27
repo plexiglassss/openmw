@@ -73,6 +73,24 @@ namespace Misc
         return useCombinedPerformance() && enabled;
     }
 
+    inline bool useEffectResidency()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_EFFECT_RESIDENCY");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useSharedSoundBuffers()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_SHARED_SOUND_BUFFERS");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useShaderLocality()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_SHADER_LOCALITY");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useSparsePostponedPhysics()
     {
         static const bool enabled = enabledUnlessZero("OPENMW_SPARSE_POSTPONED_PHYSICS");

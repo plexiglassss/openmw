@@ -64,6 +64,13 @@ def verify(source_root,evidence_root,commit):
                 or doc.get("scene_lua_source_plan_sha256")!=hashlib.sha256(scene_path.read_bytes()).hexdigest()
                 or doc.get("scene_lua_changed_paths")!=len(scene["candidate_blobs"])+1):
                 raise ValueError("Scene and Lua evidence not bound to this candidate: "+name)
+        effects_path=source_root/"custom/final52/effects-audio-plan.json"
+        if effects_path.exists():
+            effects=json.loads(effects_path.read_text())
+            if (doc.get("effects_audio_baseline")!=effects["baseline"]
+                or doc.get("effects_audio_source_plan_sha256")!=hashlib.sha256(effects_path.read_bytes()).hexdigest()
+                or doc.get("effects_audio_changed_paths")!=len(effects["candidate_blobs"])+1):
+                raise ValueError("Effects and audio evidence not bound to this candidate: "+name)
         current[name]=doc
     rc1=json.loads((source_root/"custom/rc1/source-plan.json").read_text())
     union=rc1["custom_union"]
@@ -104,6 +111,11 @@ def require_rc2_cases(evidence_root):
             }
         if (source/"custom/final52/scene-lua-plan.json").exists():
             required.add(("LuaStateTest", "ArrivalAsyncIsPrivateAndRequiresOnce"))
+        if (source/"custom/final52/effects-audio-plan.json").exists():
+            required |= {
+                ("SoundResidency", "AliasesStayPinnedUntilLastRelease"),
+                ("SoundResidency", "LegacyIsolationRetryAndEvictionOrder"),
+            }
         cases = {(c.get("classname"), c.get("name")): c
                  for c in ET.parse(Path(evidence_root)/"components-tests.xml").getroot().iter("testcase")}
         for key in required:

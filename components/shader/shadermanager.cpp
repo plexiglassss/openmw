@@ -1,5 +1,7 @@
 #include "shadermanager.hpp"
 
+#include <components/misc/combinedperformance.hpp>
+
 #include <algorithm>
 #include <cassert>
 #include <chrono>
@@ -533,6 +535,17 @@ namespace Shader
         if (getRootPrefix(templateName).empty())
             templateName = "compatibility/" + templateName;
 
+        // Adjacent materials often request the same vertex/fragment pair. Use
+        // exact keys, including all defines, before the two ordered lookups.
+        const bool local = Misc::useShaderLocality();
+        const unsigned int slot = templateName.ends_with(".frag") ? 1u : 0u;
+        if (local)
+        {
+            const auto* recent = mRecentShaders[slot];
+            if (recent && recent->first.first == templateName && recent->first.second == defines)
+                return recent->second;
+        }
+
         // read the template if we haven't already
         TemplateMap::iterator templateIt = mShaderTemplates.find(templateName);
         std::set<std::filesystem::path> insertedPaths;
@@ -585,6 +598,8 @@ namespace Shader
 
             shaderIt = mShaders.insert(std::make_pair(std::make_pair(templateName, defines), shader)).first;
         }
+        if (local)
+            mRecentShaders[slot] = &*shaderIt;
         return shaderIt->second;
     }
 
