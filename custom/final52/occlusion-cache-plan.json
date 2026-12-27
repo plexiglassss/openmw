@@ -13,7 +13,7 @@
     "components/CMakeLists.txt": "ca6b6e0c5199ba166c39ad4440044afe51086374",
     "components/resource/niffilemanager.cpp": "82e06332485833e868bd44f1574b9dc0f5d078f0",
     "components/resource/niffilemanager.hpp": "e1663f854acd865c530c3c788022bd75814d9995",
-    "components/sceneutil/occlusiondiskcache.cpp": "7e9f2585efe32c0019da537c1c3eaf83b1af34e3",
+    "components/sceneutil/occlusiondiskcache.cpp": "3b17ac493180c0cbb7fa1c9cf29142f0d52e1f38",
     "components/sceneutil/occlusiondiskcache.hpp": "817ead111f4e5f52f432e2c5c6183dd9d2f6074a",
     "components/sceneutil/occlusionplanes.cpp": "5aa0dc1661f51872986c79841f301b869f89f520",
     "components/sceneutil/occlusionplanes.hpp": "d739c040e78339d7a9cd20026f5fed74296958ad",

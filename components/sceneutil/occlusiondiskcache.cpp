@@ -3,7 +3,16 @@
 #include <components/files/atomicwrite.hpp>
 #include <components/files/hash.hpp>
 
+// OSG can leave the Windows FAR macro referring to the now-undefined "far" keyword.
+// Let zconf.h supply its own definition without changing it for other headers.
+#ifdef _WIN32
+#pragma push_macro("FAR")
+#undef FAR
+#endif
 #include <zlib.h>
+#ifdef _WIN32
+#pragma pop_macro("FAR")
+#endif
 
 #include <cmath>
 #include <cstdint>
