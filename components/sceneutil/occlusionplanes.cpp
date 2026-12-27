@@ -2,6 +2,7 @@
 
 #include <osg/Matrixd>
 #include <osg/Node>
+#include <osg/ValueObject>
 
 #include <components/misc/osguservalues.hpp>
 #include <components/misc/strings/algorithm.hpp>

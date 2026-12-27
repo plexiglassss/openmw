@@ -16,6 +16,7 @@
     "components/misc/soundresidency.hpp": "0560a435ff189d4935d8a55814898b3d40fc707f",
     "components/resource/scenemanager.cpp": "9ed2c08f89695db54ca5df836c3ae80fdb854bdc",
     "components/resource/scenemanager.hpp": "fd7e77d89eb2557a4a2ab485b1d45ccacffab7ca",
+    "components/sceneutil/occlusionplanes.cpp": "c09617f5ac11a870a7406dfc69da2cab87edc4fc",
     "components/shader/shadermanager.cpp": "7e178cbfbd38afadb46bf329a367cfa903f25954",
     "components/shader/shadermanager.hpp": "7d1bce3bbf037b13dd55f6dd16f6efbffd14b6bc",
     "custom/performance-tests/test-template-diagnostics.py": "b3395082ba7c57d9a04062701379021253c81769",
