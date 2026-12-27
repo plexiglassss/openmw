@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 1
-          ref: e21233e0aa6d552f2532051ee80b956b17b83904
+          ref: 7d5e080a448fe83e1859062869a064d5ce934037
       - name: Install native OpenMW build dependencies
         run: |
           sudo apt-get update -qq
@@ -58,7 +58,7 @@ jobs:
       - name: Archive native Linux custom engine
         uses: actions/upload-artifact@v4
         with:
-          name: openmw-effects-linux-e21233e0aa6d552f2532051ee80b956b17b83904
+          name: openmw-effects-linux-7d5e080a448fe83e1859062869a064d5ce934037
           path: hud-engine-package/
           if-no-files-found: error
           retention-days: 7
