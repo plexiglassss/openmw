@@ -163,7 +163,7 @@ namespace LuaUtil
         // The package can be either a sol::table with an API or a sol::function. If it is a function,
         // it will be evaluated (once per sandbox) the first time when requested. If the package
         // is a table, then `makeReadOnly` is applied to it automatically (but not to other tables it contains).
-        void addCommonPackage(std::string packageName, sol::object package);
+        void addCommonPackage(std::string packageName, sol::object package, bool pureAsyncFactory = false);
 
         // Creates a new sandbox, runs a script, and returns the result
         // (the result is expected to be an interface of the script).
@@ -261,6 +261,7 @@ namespace LuaUtil
         std::size_t mPendingSourceBytes = 0;
         std::map<std::string, sol::object> mCommonPackages;
         std::uint64_t mCommonPackagesRevision = 1;
+        bool mPureAsyncFactory = false;
         std::uint64_t mVfsRevision = 0;
         std::map<std::string, VFS::Path::Normalized, std::less<>> mModulePaths;
         const VFS::Manager* mVFS;

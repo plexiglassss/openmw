@@ -2,6 +2,8 @@
 #define MWLUA_LUAMANAGERIMP_H
 
 #include <filesystem>
+#include <optional>
+#include <utility>
 #include <map>
 #include <set>
 
@@ -284,11 +286,15 @@ namespace MWLua
             std::string mName;
             std::string mTimingSource;
         };
+        // Adjacent exterior cells in the same world still use the same coordinates.
+        using RaySpace = std::optional<std::pair<bool, ESM::RefId>>;
+        RaySpace visualRaySpace() const;
         struct QueuedRay
         {
             osg::Vec3f from, to;
             std::vector<MWWorld::Ptr> ignore;
             LuaUtil::Callback callback;
+            RaySpace space;
             std::size_t count = 1;
         };
         std::vector<QueuedRay> mRenderingRays;

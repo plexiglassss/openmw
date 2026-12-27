@@ -156,6 +156,18 @@ namespace Misc
         return useCombinedPerformance() && enabled;
     }
 
+    inline bool useVisualRaySceneCheck()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_VISUAL_RAY_SCENE_CHECK");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useLazyAsyncPackage()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_LAZY_ASYNC_PACKAGE");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useSharedSandboxPackages()
     {
         static const bool enabled = enabledUnlessZero("OPENMW_SHARED_SANDBOX_PACKAGES");

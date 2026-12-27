@@ -44,6 +44,7 @@
 
 #include "../mwworld/datetimemanager.hpp"
 #include "../mwworld/class.hpp"
+#include "../mwworld/cellstore.hpp"
 #include "../mwworld/esmstore.hpp"
 #include "../mwworld/player.hpp"
 #include "../mwworld/ptr.hpp"
@@ -160,7 +161,7 @@ namespace MWLua
             context.mLua = &mLua;
 
             for (const auto& [name, package] : initCommonPackages(context))
-                mLua.addCommonPackage(name, package);
+                mLua.addCommonPackage(name, package, name == "openmw.async");
 
             for (const auto& [name, package] : initLoadPackages(context))
                 mLoadScripts.addPackage(name, package);
@@ -1134,15 +1135,34 @@ namespace MWLua
         mActionQueue.emplace_back(&mLua, std::move(action), name);
     }
 
+    LuaManager::RaySpace LuaManager::visualRaySpace() const
+    {
+        if (!Misc::useVisualRaySceneCheck() || mPlayer.isEmpty())
+            return std::nullopt;
+        // Activation earlier in this queue can move the player before
+        // the worker refreshes mPlayer. Read the live cell on both sides.
+        const auto player = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        if (!player.isInCell())
+            return std::nullopt;
+        const auto* cell = player.getCell()->getCell();
+        return std::make_pair(cell->isExterior(), cell->getWorldSpace());
+    }
+
     void LuaManager::addRenderingRay(const osg::Vec3f& from, const osg::Vec3f& to,
         std::vector<MWWorld::Ptr> ignore, LuaUtil::Callback callback)
     {
         ++mRayRequests;
+        const auto space = visualRaySpace();
         if (!Misc::useBatchedVisualRays())
         {
-            addAction([this, from, to, ignore = std::move(ignore), cb = std::move(callback)] {
+            addAction([this, from, to, space, ignore = std::move(ignore), cb = std::move(callback)] {
                 MWPhysics::RayCastingResult res;
-                MWBase::Environment::get().getWorld()->castRenderingRay(res, from, to, false, false, false, ignore);
+                if (space == visualRaySpace())
+                    MWBase::Environment::get().getWorld()->castRenderingRay(res, from, to, false, false, false, ignore);
+                else
+                {
+                    Diagnostics::Scope obsolete("render", "ray", "obsoleteSpace");
+                }
                 queueCallback(cb, sol::main_object(mLua.unsafeState(), sol::in_place, res));
             }, "asyncCastRenderingRay");
             return;
@@ -1151,8 +1171,9 @@ namespace MWLua
             throw std::runtime_error("DelayedAction is not allowed to create another DelayedAction");
         const std::size_t next = mRenderingRays.size();
         const bool append = mTailRays && mRenderingRays[*mTailRays].count < 16
+            && mRenderingRays[*mTailRays].space == space
             && mRenderingRays[*mTailRays].from == from && mRenderingRays[*mTailRays].ignore == ignore;
-        mRenderingRays.push_back({ from, to, std::move(ignore), std::move(callback) });
+        mRenderingRays.push_back({ from, to, std::move(ignore), std::move(callback), space });
         if (append)
             ++mRenderingRays[*mTailRays].count;
         else
@@ -1170,6 +1191,15 @@ namespace MWLua
         auto deliver = [&](const QueuedRay& request, const MWPhysics::RayCastingResult& hit) {
             queueCallback(request.callback, sol::main_object(mLua.unsafeState(), sol::in_place, hit));
         };
+        // Return a normal miss for each obsolete request in order. Neither
+        // the ray coordinates nor the ignore list belong to the new scene.
+        if (first.space != visualRaySpace())
+        {
+            Diagnostics::Scope obsolete("render", "ray", "obsoleteSpace");
+            for (std::size_t i = 0; i < first.count; ++i)
+                deliver(mRenderingRays[begin + i], MWPhysics::RayCastingResult{});
+            return;
+        }
         if (first.count == 1)
         {
             MWPhysics::RayCastingResult hit;

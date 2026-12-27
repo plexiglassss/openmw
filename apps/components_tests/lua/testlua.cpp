@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include <components/lua/luastate.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/testing/expecterror.hpp>
 #include <components/testing/util.hpp>
 
@@ -36,6 +37,7 @@ return {
         privateTest = 9
         return rawget(_G, 'privateTest') == 9
     end,
+    asyncToken = function() return require("openmw.async").token end,
     requireMathSin = function(x) return require('math').sin(x) end,
     useCounter = function()
         local counter = require('aaa.counter')
@@ -168,6 +170,44 @@ return {
         EXPECT_EQ(LuaUtil::call(first["useCounter"]).get<int>(), 45);
         EXPECT_EQ(LuaUtil::call(first["checkEnv"]).get<bool>(), true);
         EXPECT_EQ(LuaUtil::call(second["checkEnv"]).get<bool>(), true);
+    }
+
+    TEST_F(LuaStateTest, ArrivalAsyncIsPrivateAndRequiresOnce)
+    {
+        int calls = 0;
+        mLua.protectedCall([&](LuaUtil::LuaView& view) {
+            const auto factory = sol::make_object(mLua.unsafeState(), [&calls](sol::table hidden) {
+                ++calls;
+                return hidden;
+            });
+            mLua.addCommonPackage("openmw.async", factory, true);
+            const VFS::Path::Normalized path(testsPath);
+            LuaUtil::LuaState::PreparedPackages packages;
+            const sol::table a = view.sol().create_table_with("token", 11);
+            const sol::table b = view.sol().create_table_with("token", 92);
+            sol::table one = mLua.runInNewSandbox(path, "one", {}, a, &packages);
+            sol::table two = mLua.runInNewSandbox(path, "two", {}, b, &packages);
+            const bool lazy = Misc::useLazyAsyncPackage() && Misc::useSharedSandboxPackages();
+            EXPECT_EQ(calls, lazy ? 0 : 2);
+            EXPECT_EQ(LuaUtil::call(one["useCounter"]).get<int>(), 43);
+            EXPECT_EQ(calls, lazy ? 0 : 2);
+            EXPECT_EQ(LuaUtil::call(one["asyncToken"]).get<int>(), 11);
+            EXPECT_EQ(LuaUtil::call(one["asyncToken"]).get<int>(), 11);
+            EXPECT_EQ(calls, lazy ? 1 : 2);
+            EXPECT_EQ(LuaUtil::call(two["asyncToken"]).get<int>(), 92);
+            EXPECT_EQ(calls, 2);
+            EXPECT_EQ(LuaUtil::call(two["useCounter"]).get<int>(), 43);
+            // A local override still shadows the common result and keeps
+            // the original factory's eager evaluation order.
+            LuaUtil::LuaState::PreparedPackages overridden;
+            sol::table three = mLua.runInNewSandbox(path, "three", { { "openmw.async", b } }, a, &overridden);
+            EXPECT_EQ(calls, 3);
+            EXPECT_EQ(LuaUtil::call(three["asyncToken"]).get<int>(), 92);
+            mLua.addCommonPackage("openmw.async", factory);
+            sol::table four = mLua.runInNewSandbox(path, "four", {}, b, &packages);
+            EXPECT_EQ(calls, 4);
+            EXPECT_EQ(LuaUtil::call(four["asyncToken"]).get<int>(), 92);
+        });
     }
 
     TEST_F(LuaStateTest, ToString)

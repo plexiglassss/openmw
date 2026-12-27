@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "baseline": "dc7d50f484925247f00f8b4b88674776b4d3cecc",
+  "scope": "Avoid obsolete Lua visual rays across worldspace changes and initialise private async bindings on demand.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "d44c3c83aa61fb52846f1b28d587656878ee0226",
+    "apps/components_tests/lua/testlua.cpp": "15f1b240cbbd8f9cf028500be90211b0bac48eaa",
+    "apps/openmw/mwlua/luamanagerimp.cpp": "1069595a446220e54f6f648ab8fe1adb89c2bd29",
+    "apps/openmw/mwlua/luamanagerimp.hpp": "38598171c5a545160ab654959a734a794b6c2200",
+    "components/lua/asyncpackage.cpp": "cc5d11008607616fcc4ca1de6bc7ca70bee41000",
+    "components/lua/luastate.cpp": "97f47f584da6f37b02dc1446cb054e5c140c87eb",
+    "components/lua/luastate.hpp": "0d099a091e70676b2135170e419a4b2f5297d40d",
+    "components/misc/combinedperformance.hpp": "5bbc22b75d09f4d1141ef215038b5cc04bdc8bfa",
+    "custom/rc2/package-sources.py": "aa5bcaca22f1f5507a66abd91d5f5ba1a0701a38",
+    "custom/rc2/verify-source.py": "cf597f0fe5797995e4be6434a1bd04d490f5669f"
+  }
+}

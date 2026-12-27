@@ -1,5 +1,7 @@
 #include "asyncpackage.hpp"
 
+#include <stdexcept>
+
 #include "util.hpp"
 
 namespace sol
@@ -109,9 +111,14 @@ namespace LuaUtil
             return Callback::make(asyncId, std::move(fn), callbackMeta);
         };
 
-        auto initializer = [](sol::table hiddenData) {
-            ScriptId id = hiddenData[ScriptsContainer::sScriptIdKey];
-            return AsyncPackageId{ id.mContainer, id.mIndex, std::move(hiddenData) };
+        // The first require may be issued from a temporary coroutine.
+        auto initializer = [](sol::main_table hiddenData) {
+            // An interface closure may outlive its script. A delayed first
+            // require must never reconstruct an ID after removal.
+            const auto id = hiddenData.get<sol::optional<ScriptId>>(ScriptsContainer::sScriptIdKey);
+            if (!id || !id->mContainer)
+                throw std::runtime_error("openmw.async requires an active script");
+            return AsyncPackageId{ id->mContainer, id->mIndex, sol::table(hiddenData) };
         };
         return sol::make_object(lua, initializer);
     }

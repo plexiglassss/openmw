@@ -1,7 +1,7 @@
 name: OpenMW 0.52 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom, experimental/0.52-final-foh-moc]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom, experimental/0.52-final-foh-moc, perf/0.52-scene-lua-20261227]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -966,6 +966,7 @@ jobs:
             Copy-Item custom/final52/launcher-plan.json install/LAUNCHER-SOURCE-PLAN.json
             Copy-Item launcher-performance-tests.log install/
           }
+          Copy-Item custom/final52/scene-lua-plan.json install/SCENE-LUA-SOURCE-PLAN.json
           if (Test-Path custom/final52/occlusion-cache-plan.json) {
             Copy-Item custom/final52/occlusion-cache-plan.json install/OCCLUSION-CACHE-SOURCE-PLAN.json
           }

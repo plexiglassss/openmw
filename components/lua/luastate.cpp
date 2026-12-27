@@ -246,14 +246,23 @@ namespace LuaUtil
                 end
                 printGen = function(name) return function(...) return printToLog(name, ...) end end
 
-                function requireGen(env, loaded, loadFn, packages)
+                function requireGen(env, loaded, loadFn, packages, asyncFactory, hidden)
                     return function(packageName)
-                        local p = loaded[packageName]
+                        local p
+                        if loaded then p = loaded[packageName] end
                         if p == nil and packages then p = packages[packageName] end
                         if p == nil then
-                            local loader = loadFn(packageName)
-                            setEnvironment(env, loader)
-                            p = loader(packageName)
+                            if not loaded then loaded = {} end
+                            if asyncFactory and packageName == 'openmw.async' then
+                                -- Only the engine's side-effect-free AsyncPackageId.
+                                -- Both the hidden data and the result are private.
+                                p = asyncFactory(hidden)
+                                asyncFactory, hidden = nil, nil
+                            else
+                                local loader = loadFn(packageName)
+                                setEnvironment(env, loader)
+                                p = loader(packageName)
+                            end
                             loaded[packageName] = p
                         end
                         return p
@@ -263,13 +272,13 @@ namespace LuaUtil
                 -- Only immutable fallback bindings are shared. Each script gets
                 -- fresh globals, private require results and its own print prefix.
                 local sandboxMeta
-                function makeScriptEnvironment(base, name, loaded, packages)
+                function makeScriptEnvironment(base, name, loaded, packages, asyncFactory, hidden)
                     if not sandboxMeta then
                         sandboxMeta = { __index = base, __metatable = false }
                     end
                     local env = { print = printGen(name), _G = false, require = false }
                     env._G = env
-                    env.require = requireGen(env, loaded, loadFromVFS, packages)
+                    env.require = requireGen(env, loaded, loadFromVFS, packages, asyncFactory, hidden)
                     return setmetatable(env, sandboxMeta)
                 end
 
@@ -364,10 +373,12 @@ namespace LuaUtil
         return ro[sol::metatable_key].get<sol::table>()["t"];
     }
 
-    void LuaState::addCommonPackage(std::string packageName, sol::object package)
+    void LuaState::addCommonPackage(std::string packageName, sol::object package, bool pureAsyncFactory)
     {
         if (!package.is<sol::function>())
             package = makeReadOnly(std::move(package));
+        if (packageName == "openmw.async")
+            mPureAsyncFactory = pureAsyncFactory && package.is<sol::function>();
         mCommonPackages.insert_or_assign(std::move(packageName), std::move(package));
         ++mCommonPackagesRevision;
     }
@@ -426,6 +437,18 @@ namespace LuaUtil
         if (prepared && Misc::useSharedSandboxPackages())
         {
             preparePackages(*prepared, packages);
+            // A prepared local script normally has a single pure async factory.
+            // Preserve eager evaluation for any override or additional factory.
+            // Allocate the module table only on the first private require.
+            if (mPureAsyncFactory && Misc::useLazyAsyncPackage() && prepared->mLoaders.size() == 1
+                && prepared->mLoaders.front().mName == "openmw.async" && prepared->mLoaders.front().mPublish
+                && hiddenData.is<sol::table>())
+            {
+                sol::environment env = call(mSol["makeScriptEnvironment"], mSandboxEnv, envName + ":", sol::nil,
+                    prepared->mValues, prepared->mLoaders.front().mFunction, hiddenData).get<sol::environment>();
+                sol::set_environment(env, script);
+                return call(scriptId, script);
+            }
             sol::table loaded = sol::table::create(mSol.lua_state(), 0, static_cast<int>(prepared->mLoaders.size()));
             for (const auto& loader : prepared->mLoaders)
             {
