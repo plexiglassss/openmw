@@ -26,6 +26,14 @@ jobs:
             liblz4-dev libpng-dev libjpeg-dev libluajit-5.1-dev librecast-dev \
             libsqlite3-dev libicu-dev libyaml-cpp-dev libfreetype6-dev libmygui-dev \
             libopenscenegraph-dev libcollada-dom-dev libgl-dev
+      - name: Include the missing OSG template definition on Linux and verify this exact one-line difference
+        run: |
+          f=components/sceneutil/occlusionplanes.cpp
+          test "$(git hash-object "$f")" = 5aa0dc1661f51872986c79841f301b869f89f520
+          sed -i '4a#include <osg/ValueObject>' "$f"
+          test "$(git hash-object "$f")" = c09617f5ac11a870a7406dfc69da2cab87edc4fc
+          test "$(git diff --name-only)" = "$f"
+          git diff > linux-header-only.patch
       - name: Configure custom native Linux engine
         run: |
           cmake -S . -B build-hud-linux -G Ninja \
@@ -47,6 +55,7 @@ jobs:
       - name: Package custom engine and its matching resources
         run: |
           mkdir -p hud-engine-package
+          cp linux-header-only.patch hud-engine-package/
           cp build-hud-linux/openmw hud-engine-package/openmw
           if test -d build-hud-linux/resources; then cp -a build-hud-linux/resources hud-engine-package/; fi
           if test ! -d hud-engine-package/resources; then cp -a files/data hud-engine-package/resources; fi
