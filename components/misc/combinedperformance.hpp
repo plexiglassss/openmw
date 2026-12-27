@@ -73,6 +73,12 @@ namespace Misc
         return useCombinedPerformance() && enabled;
     }
 
+    inline bool useDirectPcm()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_DIRECT_PCM");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useEffectResidency()
     {
         static const bool enabled = enabledUnlessZero("OPENMW_EFFECT_RESIDENCY");

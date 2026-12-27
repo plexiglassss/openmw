@@ -13,6 +13,9 @@
 
 #include <components/debug/debuglog.hpp>
 #include <components/diagnostics/timing.hpp>
+#include <components/misc/combinedperformance.hpp>
+#include <components/misc/pcmwave.hpp>
+#include "headcache.hpp"
 #include <components/misc/constants.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/thread.hpp>
@@ -1040,19 +1043,41 @@ namespace MWSound
 
         try
         {
-            DecoderPtr decoder = mManager.getDecoder();
+            const auto resource = Misc::ResourceHelpers::correctSoundPath(fname, *mManager.mVFS);
+            if (Misc::useDirectPcm() && resource.extension() == VFS::Path::ExtensionView("wav"))
             {
-                Diagnostics::Scope openTimer("audio", fname.value(), "open");
-                decoder->open(Misc::ResourceHelpers::correctSoundPath(fname, *decoder->mResourceMgr));
+                Diagnostics::Scope pcmTimer("audio", fname.value(), "readPcm");
+                try
+                {
+                    std::shared_ptr<const HeadBuffer> head;
+                    if (mManager.mHeadCache)
+                        head = mManager.mHeadCache->lookup(resource);
+                    auto input = head ? makeHeadStream(std::move(head), *mManager.mVFS) : mManager.mVFS->get(resource);
+                    int channels = 0;
+                    if (input && Misc::readPcmWave(*input, data, srate, channels))
+                        format = channels == 1 ? AL_FORMAT_MONO16 : AL_FORMAT_STEREO16;
+                }
+                catch (const std::exception&)
+                {
+                    // An unsuccessful probe is not a failed sound. Use the
+                    // standard decoder and its original reporting below.
+                }
             }
-            Diagnostics::Scope decodeTimer("audio", fname.value(), "decode");
-
-            ChannelConfig chans;
-            SampleType type;
-            decoder->getInfo(&srate, &chans, &type);
-            format = getALFormat(chans, type);
-            if (format)
-                decoder->readAll(data);
+            if (format == AL_NONE)
+            {
+                DecoderPtr decoder = mManager.getDecoder();
+                {
+                    Diagnostics::Scope openTimer("audio", fname.value(), "open");
+                    decoder->open(resource);
+                }
+                Diagnostics::Scope decodeTimer("audio", fname.value(), "decode");
+                ChannelConfig chans;
+                SampleType type;
+                decoder->getInfo(&srate, &chans, &type);
+                format = getALFormat(chans, type);
+                if (format)
+                    decoder->readAll(data);
+            }
         }
         catch (std::exception& e)
         {

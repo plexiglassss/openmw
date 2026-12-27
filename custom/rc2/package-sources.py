@@ -115,6 +115,7 @@ def require_rc2_cases(evidence_root):
             required |= {
                 ("SoundResidency", "AliasesStayPinnedUntilLastRelease"),
                 ("SoundResidency", "LegacyIsolationRetryAndEvictionOrder"),
+                ("PcmWave", "ReadSimpleAndRejectUnsupportedWithoutPublishing"),
             }
         cases = {(c.get("classname"), c.get("name")): c
                  for c in ET.parse(Path(evidence_root)/"components-tests.xml").getroot().iter("testcase")}
