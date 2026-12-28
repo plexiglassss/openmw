@@ -472,12 +472,6 @@ testing.registerGlobalTest('load script generated apparatuses', function()
     testing.expectEqual(types.Apparatus.records.OMW_Invalid_Apparatus, nil)
 end)
 
-return {
-    engineHandlers = {
-        onUpdate = testing.updateGlobal,
-    },
-    eventHandlers = testing.globalEventHandlers,
-}
 
 -- Dialogue INFO iteration must preserve order and independent cursors.
 testing.registerGlobalTest('dialogue INFO independent iterators', function()
@@ -519,3 +513,27 @@ testing.registerGlobalTest('dialogue INFO independent iterators', function()
         end
     end
 end)
+
+testing.registerGlobalTest('effects and playback', function()
+    local player = initPlayer()
+    testing.expectEqual(core.sound.isEnabled(), true)
+    for i=1,2 do
+        local path='sound/playback'..i..'.wav'
+        for repeatIndex=1,2 do
+            core.sound.playSoundFile3d(path,player,{loop=true,volume=0.25})
+            coroutine.yield()
+            testing.expectEqual(core.sound.isSoundFilePlaying(path,player),true)
+            core.sound.stopSoundFile3d(path,player)
+            coroutine.yield()
+            testing.expectEqual(core.sound.isSoundFilePlaying(path,player),false)
+        end
+    end
+    testing.runLocalTest(player,'playback effects')
+end)
+
+return {
+    engineHandlers = {
+        onUpdate = testing.updateGlobal,
+    },
+    eventHandlers = testing.globalEventHandlers,
+}
