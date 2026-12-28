@@ -11,7 +11,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument("variant", choices=["baseline","candidate","rollback"])
 variant=parser.parse_args().variant
 exe=root/"packages"/"playtest"/"openmw.exe"
-expected="b8a7873742befd2e9f5649f8ca9ac6698be6ffb17016a4421596d6b3787fdbf6"
+expected="42b6b6cc2b131343d119e5ba7646cdfb352f275844c34c01266ad0754102a670"
 assert hashlib.file_digest(exe.open("rb"),"sha256").hexdigest()==expected
 suite=root/"example-suite"
 cfg=suite/"settings.cfg"
@@ -63,7 +63,7 @@ try:
         env=dict(os.environ,GALLIUM_DRIVER="llvmpipe",LIBGL_ALWAYS_SOFTWARE="1",PYTHONUTF8="1")
         env["ALSOFT_DRIVERS"]="null"
         if variant=="rollback":
-            for suffix in ("EFFECT_RESIDENCY","SHADER_LOCALITY","SHARED_SOUND_BUFFERS","DIRECT_PCM"):
+            for suffix in ("BLOCKING_TERRAIN_FIRST","INDIVIDUAL_SCENERY","WARM_MODEL_ESTIMATES"):
                 env["OPENMW_"+suffix]="0"
         if n==0:
             env["OPENMW_TIMING_FILE"]=str(dest/"timings.csv")
@@ -92,10 +92,15 @@ try:
             row["routes"]=routes
             row["effects"]=len(fx)
             fg=routes["playback2"]
-            direct=(variant=="candidate")
+            direct=True
             routes_ok=(("readPcm" in fg)==direct and ("decode" in fg)!=direct and "upload" in fg
                 and "decode" in routes["playback1"] and "upload" in routes["playback1"] and bool(fx))
             row["passed_nonzero"] &= routes_ok
+            samples = {k: sum(int(t["calls"]) for t in timers if t["category"]=="thread-sample" and t["callback"]==k) for k in ("wall","cpu")}
+            samples["playerFrame"] = sum(int(t["calls"]) for t in timers if t["category"]=="lua-sync" and t["callback"]=="playerFrame")
+            samples["insert"] = sum(int(t["calls"]) for t in timers if t["category"]=="model-asset" and t["callback"].startswith("insert"))
+            row["streaming"] = samples
+            row["passed_nonzero"] &= samples["wall"]==samples["cpu"] and min(samples.values())>0
         print(json.dumps(row),flush=True)
         report["cases"].append(row)
         (out/f"{variant}-report.json").write_text(json.dumps(report,indent=2))

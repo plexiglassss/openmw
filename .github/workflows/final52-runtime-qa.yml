@@ -1,7 +1,7 @@
-name: Effects and PCM playback - isolated 0.52 gameplay QA
+name: Streaming and Lua timings - isolated 0.52 gameplay QA
 on:
   push:
-    branches: [test/0.52-effects-runtime-qa-20261227]
+    branches: [test/0.52-streaming-runtime-20261228]
   workflow_dispatch:
 permissions:
   actions: read
@@ -16,12 +16,12 @@ jobs:
         include:
           - variant: candidate
             package: playtest
-            artifact: '18010475123'
-            sha256: 471617f08ed53e410f2a69265b21986c25c9d8c956a0c6401ed7f519dde0f18b
+            artifact: '18038936957'
+            sha256: e7fb103e877283a29656e5e8e84481a0347846cd86b0ba965e05520e7d24e8dc
           - variant: rollback
             package: playtest
-            artifact: '18010475123'
-            sha256: 471617f08ed53e410f2a69265b21986c25c9d8c956a0c6401ed7f519dde0f18b
+            artifact: '18038936957'
+            sha256: e7fb103e877283a29656e5e8e84481a0347846cd86b0ba965e05520e7d24e8dc
     steps:
       - uses: actions/checkout@v6
       - name: Download and verify exact previously tested portable package
