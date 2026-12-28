@@ -12,6 +12,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <iomanip>
 #include <future>
 #include <string_view>
 #include <system_error>
@@ -143,7 +144,41 @@ namespace
                             " was observed on the main thread; a copied snapshot may precede cancellation)";
     }
 
-    void reportPostLoadFrame(Diagnostics::PostLoad::Stamp stamp, bool completed)
+    // Loading screens can advance the viewer several times within one engine frame.
+    // The draw thread can still be drawing the previous view when the main thread
+    // enters renderingTraversals(). Record overlap, not a sum or a GPU wait estimate.
+    struct PostLoadRender
+    {
+        osgViewer::Viewer* mViewer = nullptr;
+        unsigned mEngineFrame = 0;
+        unsigned mRenderFrame = 0;
+        double mBegin = 0;
+        double mEnd = 0;
+
+        std::string describe() const
+        {
+            std::ostringstream text;
+            text << std::setprecision(12) << " engineViewerFrame=" << mEngineFrame
+                 << " renderViewerFrame=" << mRenderFrame << " renderBeginS=" << mBegin << " renderEndS=" << mEnd;
+            osg::Stats* camera = mViewer->getCamera() ? mViewer->getCamera()->getStats() : nullptr;
+            double cull = 0;
+            if (camera && camera->getAttribute(mRenderFrame, "Cull traversal time taken", cull))
+                text << " cameraCullMs=" << cull * 1000;
+            // Read only published samples. Never wait for a pending graphics query.
+            double begin = 0, end = 0;
+            if (camera && mRenderFrame > 0
+                && camera->getAttribute(mRenderFrame - 1, "Draw traversal begin time", begin)
+                && camera->getAttribute(mRenderFrame - 1, "Draw traversal end time", end) && end >= begin)
+            {
+                const double overlap = std::max(0.0, std::min(end, mEnd) - std::max(begin, mBegin));
+                text << " priorDrawViewerFrame=" << mRenderFrame - 1 << " priorDrawMs=" << (end - begin) * 1000
+                     << " priorDrawOverlapMs=" << overlap * 1000;
+            }
+            return text.str();
+        }
+    };
+
+    void reportPostLoadFrame(Diagnostics::PostLoad::Stamp stamp, bool completed, const PostLoadRender& render)
     {
         using namespace Diagnostics::PostLoad;
         if (!capture().active())
@@ -165,7 +200,8 @@ namespace
             Log(Debug::Info) << "Post-load frame: sample=" << report->epoch << " frame=" << report->frames
                              << " partial=" << report->partial << " completed=" << report->completed
                              << " frameMs=" << report->frameMs << " sinceLoadEndMs=" << report->elapsedMs
-                             << metricsText(report->frame);
+                             << metricsText(report->frame)
+                             << (render.mViewer && completed ? render.describe() : std::string{});
         if (report->firstCompleted)
             Log(Debug::Info) << "Post-load first completed engine frame: sinceLoadEndMs=" << report->elapsedMs
                              << " partial=" << report->partial
@@ -183,7 +219,8 @@ namespace
     {
         Diagnostics::PostLoad::Stamp mStart = Diagnostics::PostLoad::capture().begin();
         bool mCompleted = false;
-        ~PostLoadFrameReport() { reportPostLoadFrame(mStart, mCompleted); }
+        PostLoadRender mRender;
+        ~PostLoadFrameReport() { reportPostLoadFrame(mStart, mCompleted, mRender); }
     };
 
     void checkSDLError(int ret)
@@ -723,7 +760,17 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Render);
         Diagnostics::ThreadSample sample("renderTraversal");
+        PostLoadRender& render = postLoadFrame.mRender;
+        if (Diagnostics::enabled() && Diagnostics::PostLoad::capture().active())
+        {
+            render.mViewer = mViewer.get();
+            render.mEngineFrame = frameNumber;
+            render.mRenderFrame = mViewer->getFrameStamp()->getFrameNumber();
+            render.mBegin = timer->delta_s(mViewer->getStartTick(), timer->tick());
+        }
         mViewer->renderingTraversals();
+        if (render.mViewer)
+            render.mEnd = timer->delta_s(mViewer->getStartTick(), timer->tick());
     }
 
     {

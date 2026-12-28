@@ -121,6 +121,11 @@ namespace LuaUtil
         // Adds package that will be available (via `require`) for all scripts in the container.
         // Automatically applies LuaUtil::makeReadOnly to the package.
         void addPackage(std::string packageName, sol::main_object package);
+        void setSharedLocalPackages(std::shared_ptr<LuaState::SharedPackages> shared)
+        {
+            mSharedLocalPackages = std::move(shared);
+            mPreparedPackages = {};
+        }
 
         // Gets script with given id from ScriptsConfiguration, finds the source in the virtual file system, starts as a
         // new script, adds it to the container, and calls onInit for this script. Returns `true` if the script was
@@ -339,6 +344,7 @@ namespace LuaUtil
         const UserdataSerializer* mSavedDataDeserializer = nullptr;
 
         std::map<std::string, sol::main_object> mAPI;
+        std::shared_ptr<LuaState::SharedPackages> mSharedLocalPackages;
         LuaState::PreparedPackages mPreparedPackages;
         struct LoadedData
         {

@@ -239,6 +239,7 @@ namespace MWLua
         LuaUtil::LuaState mLua;
         LuaUi::ResourceManager mUiResourceManager;
         std::map<std::string, sol::object> mLocalPackages;
+        std::shared_ptr<LuaUtil::LuaState::SharedPackages> mSharedLocalPackages;
         std::map<std::string, sol::object> mPlayerPackages;
 
         LoadScripts mLoadScripts{ &mLua };

@@ -135,8 +135,8 @@ namespace LuaUtil
 
         try
         {
-            sol::object scriptOutput
-                = mLua.runInNewSandbox(path, debugName, mAPI, script.mHiddenData, &mPreparedPackages);
+            sol::object scriptOutput = mLua.runInNewSandbox(
+                path, debugName, mAPI, script.mHiddenData, &mPreparedPackages, mSharedLocalPackages.get());
             if (scriptOutput == sol::nil)
                 return true;
             sol::object engineHandlers = sol::nil, eventHandlers = sol::nil;

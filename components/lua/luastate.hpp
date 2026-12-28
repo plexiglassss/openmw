@@ -5,6 +5,7 @@
 
 #include <filesystem>
 #include <map>
+#include <memory>
 #include <typeinfo>
 
 #include <sol/sol.hpp>
@@ -140,6 +141,17 @@ namespace LuaUtil
             std::vector<Loader> mLoaders;
             std::uint64_t mCommonRevision = 0;
         };
+        // One immutable binding layer per local API set. The prepared lookup is
+        // rebuilt if a common package is replaced. Existing environments retain
+        // their previous metatable and see exactly their original bindings.
+        struct SharedPackages
+        {
+            std::map<std::string, sol::main_object> mBindings;
+            PreparedPackages mPrepared;
+            sol::main_table mLookup;
+        };
+        std::shared_ptr<SharedPackages> shareLocalPackages(const std::map<std::string, sol::object>& packages);
+
         explicit LuaState(const VFS::Manager* vfs, const ScriptsConfiguration* conf,
             const LuaStateSettings& settings = LuaStateSettings{});
         LuaState(const LuaState&) = delete;
@@ -175,7 +187,8 @@ namespace LuaUtil
         //         (once per sandbox) with the argument 'hiddenData' the first time when requested.
         sol::protected_function_result runInNewSandbox(const VFS::Path::Normalized& path,
             const std::string& envName = "unnamed", const std::map<std::string, sol::main_object>& packages = {},
-            const sol::main_object& hiddenData = sol::nil, PreparedPackages* prepared = nullptr);
+            const sol::main_object& hiddenData = sol::nil, PreparedPackages* prepared = nullptr,
+            SharedPackages* shared = nullptr);
 
         void dropScriptCache()
         {
@@ -221,7 +234,8 @@ namespace LuaUtil
 #endif
         void updateVfsRevision();
         VFS::Path::Normalized resolveModulePath(std::string_view name);
-        void preparePackages(PreparedPackages& result, const std::map<std::string, sol::main_object>& packages);
+        void preparePackages(PreparedPackages& result, const std::map<std::string, sol::main_object>& packages,
+            SharedPackages* shared = nullptr);
         static void countHook(lua_State* state, lua_Debug* ar);
         static void* trackingAllocator(void* ud, void* ptr, size_t osize, size_t nsize);
 

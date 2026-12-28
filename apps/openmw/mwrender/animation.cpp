@@ -642,6 +642,21 @@ namespace MWRender
         return mKeyframes->mTextKeys;
     }
 
+    // Local to one actor and one synchronous directory scan. No entries survive
+    // a skeleton rebuild, equipment change, another actor, or a VFS reload.
+    struct Animation::SourceBatch
+    {
+        struct Binding
+        {
+            std::string mBone;
+            std::string mController;
+            size_t mMask;
+        };
+
+        std::unordered_map<std::string, Binding> mBindings;
+        bool mAssigned = false;
+    };
+
     void Animation::loadAdditionalAnimations(
         VFS::Path::NormalizedView model, const std::string& baseModel, VFS::Path::NormalizedView directory)
     {
@@ -655,11 +670,14 @@ namespace MWRender
             return;
         animationPath.replace(0, animations.size(), directory.value());
 
+        static const bool enabled = Misc::enabledUnlessZero("OPENMW_BATCH_ACTOR_KF");
+        const bool reuse = enabled && Misc::useActorPreparation() && mPtr.getClass().isActor();
+        SourceBatch batch;
         constexpr VFS::Path::ExtensionView kf("kf");
         for (const VFS::Path::Normalized& name :
             mResourceSystem->getVFS()->getRecursiveDirectoryIterator(animationPath))
             if (name.extension() == kf)
-                addSingleAnimSource(name, baseModel);
+                addSingleAnimSource(name, baseModel, reuse ? &batch : nullptr);
     }
 
     void Animation::addAnimSource(std::string_view model, const std::string& baseModel)
@@ -679,7 +697,7 @@ namespace MWRender
     }
 
     std::shared_ptr<Animation::AnimSource> Animation::addSingleAnimSource(
-        VFS::Path::NormalizedView kfname, const std::string& baseModel)
+        VFS::Path::NormalizedView kfname, const std::string& baseModel, SourceBatch* batch)
     {
         if (!mResourceSystem->getVFS()->exists(kfname))
             return nullptr;
@@ -698,7 +716,27 @@ namespace MWRender
         for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
              it != controllerMap.end(); ++it)
         {
-            std::string bonename = Misc::StringUtils::lowerCase(it->first);
+            // Only the node resolution and blend-mask walk are shared. Each KF
+            // still owns fresh controllers and uses its original insertion order.
+            const auto bind = [&](const std::string& bone, size_t mask) {
+                osg::ref_ptr<SceneUtil::KeyframeController> cloned
+                    = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
+                cloned->setSource(mAnimationTimePtr[mask]);
+                animsrc->mControllerMap[mask].emplace(bone, std::move(cloned));
+            };
+            if (batch)
+            {
+                const auto match = batch->mBindings.find(it->first);
+                // Collada tracks targeting the same bone can have different
+                // controller names, which also participate in mask selection.
+                if (match != batch->mBindings.end() && match->second.mController == it->second->getName())
+                {
+                    bind(match->second.mBone, match->second.mMask);
+                    continue;
+                }
+            }
+
+            const std::string bonename = Misc::StringUtils::lowerCase(it->first);
             NodeMap::const_iterator found = nodeMap.find(bonename);
             if (found == nodeMap.end())
             {
@@ -707,16 +745,11 @@ namespace MWRender
                 continue;
             }
 
-            osg::Node* node = found->second;
-
-            size_t blendMask = detectBlendMask(node, it->second->getName());
-
-            // clone the controller, because each Animation needs its own ControllerSource
-            osg::ref_ptr<SceneUtil::KeyframeController> cloned
-                = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
-            cloned->setSource(mAnimationTimePtr[blendMask]);
-
-            animsrc->mControllerMap[blendMask].insert(std::make_pair(bonename, cloned));
+            const size_t blendMask = detectBlendMask(found->second.get(), it->second->getName());
+            if (batch)
+                batch->mBindings.insert_or_assign(
+                    it->first, SourceBatch::Binding{ bonename, it->second->getName(), blendMask });
+            bind(bonename, blendMask);
         }
 
         mAnimSources.push_back(animsrc);
@@ -725,8 +758,16 @@ namespace MWRender
         for (const std::string& group : mAnimSources.back()->getTextKeys().getGroups())
             mSupportedAnimations.insert(group);
 
-        SceneUtil::AssignControllerSourcesVisitor assignVisitor(mAnimationTimePtr[0]);
-        mObjectRoot->accept(assignVisitor);
+        // This visitor only fills unset sources on the live graph. Loading
+        // another KF populates a detached map and adds no callbacks to it.
+        // Run on the first accepted file, even when every bone was missing.
+        if (!batch || !batch->mAssigned)
+        {
+            SceneUtil::AssignControllerSourcesVisitor assignVisitor(mAnimationTimePtr[0]);
+            mObjectRoot->accept(assignVisitor);
+            if (batch)
+                batch->mAssigned = true;
+        }
 
         // Determine the movement accumulation bone if necessary
         if (!mAccumRoot)

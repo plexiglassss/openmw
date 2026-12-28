@@ -1,4 +1,5 @@
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/threadsample.hpp>
 #include <components/diagnostics/streaming.hpp>
 #include "luamanagerimp.hpp"
 #include <array>
@@ -214,6 +215,7 @@ namespace MWLua
             mMenuScripts.addPackage(
                 "openmw.storage", LuaUtil::LuaStorage::initMenuPackage(view, &mGlobalStorage, &mPlayerStorage));
             mLocalPackages["openmw.storage"] = LuaUtil::LuaStorage::initLocalPackage(view, &mGlobalStorage);
+            mSharedLocalPackages = mLua.shareLocalPackages(mLocalPackages);
             mPlayerPackages["openmw.storage"]
                 = LuaUtil::LuaStorage::initPlayerPackage(view, &mGlobalStorage, &mPlayerStorage);
 
@@ -508,7 +510,18 @@ namespace MWLua
         for (int i = 0; i < 5; ++i)
         {
             Diagnostics::Scope timing("gc", "Lua", "fullCollection");
-            lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
+            if (Diagnostics::enabled())
+            {
+                // Preserve all five sweeps and the original aggregate. These nested
+                // timings identify late passes without assuming converged byte counts
+                // imply that finalizers or weak tables have finished processing.
+                static constexpr std::array<std::string_view, 5> passes{
+                    "clearGc1", "clearGc2", "clearGc3", "clearGc4", "clearGc5" };
+                Diagnostics::ThreadSample sample(passes[i]);
+                lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
+            }
+            else
+                lua_gc(mLua.unsafeState(), LUA_GCCOLLECT, 0);
         }
     }
 
@@ -920,8 +933,13 @@ namespace MWLua
             if (!autoStartConf)
                 autoStartConf = mConfiguration.sharedLocalConf(type, ptr.getCellRef().getRefId(), getId(ptr));
             scripts->setSharedAutoStartConf(std::move(autoStartConf));
-            for (const auto& [name, package] : mLocalPackages)
-                scripts->addPackage(name, package);
+            if (mSharedLocalPackages)
+                scripts->setSharedLocalPackages(mSharedLocalPackages);
+            else
+            {
+                for (const auto& [name, package] : mLocalPackages)
+                    scripts->addPackage(name, package);
+            }
         }
         scripts->setSerializer(mLocalSerializer.get());
 

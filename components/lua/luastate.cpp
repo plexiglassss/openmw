@@ -383,11 +383,56 @@ namespace LuaUtil
         ++mCommonPackagesRevision;
     }
 
-    void LuaState::preparePackages(PreparedPackages& result, const std::map<std::string, sol::main_object>& packages)
+    std::shared_ptr<LuaState::SharedPackages> LuaState::shareLocalPackages(
+        const std::map<std::string, sol::object>& packages)
+    {
+        static const bool enabled = Misc::enabledUnlessZero("OPENMW_LOCAL_PACKAGE_BINDINGS");
+        if (!enabled || !Misc::useSharedSandboxPackages())
+            return {};
+        auto result = std::make_shared<SharedPackages>();
+        for (const auto& [name, package] : packages)
+        {
+            // Only the engine's common local API set belongs here. Preserve the
+            // original per-container path if a private binding is ever added.
+            if (name == "openmw.self" || name == "openmw.interfaces" || !package.is<sol::userdata>())
+                return {};
+            result->mBindings.emplace(name, package);
+        }
+        return result;
+    }
+
+    void LuaState::preparePackages(PreparedPackages& result, const std::map<std::string, sol::main_object>& packages,
+        SharedPackages* shared)
     {
         if (result.mCommonRevision == mCommonPackagesRevision)
             return;
         PreparedPackages next;
+        if (shared)
+        {
+            if (shared->mPrepared.mCommonRevision != mCommonPackagesRevision)
+            {
+                PreparedPackages base;
+                preparePackages(base, shared->mBindings);
+                sol::table lookup = sol::table::create(mSol.lua_state(), 0, 1);
+                lookup[sol::meta_method::index] = base.mValues;
+                shared->mLookup = std::move(lookup);
+                shared->mPrepared = std::move(base);
+            }
+            // This path is used only by ScriptsContainer, whose addPackage
+            // accepts read-only userdata. Self and interfaces stay private.
+            // Never put loaded modules, async results or globals in the base.
+            next.mValues = sol::table::create(mSol.lua_state(), 0, static_cast<int>(packages.size()));
+            for (const auto& [key, value] : packages)
+                next.mValues[key] = value;
+            next.mValues[sol::metatable_key] = shared->mLookup;
+            next.mLoaders = shared->mPrepared.mLoaders;
+            for (auto& loader : next.mLoaders)
+                if (packages.find(loader.mName) != packages.end())
+                    loader.mPublish = false;
+            next.mCommonRevision = mCommonPackagesRevision;
+            result = std::move(next);
+            return;
+        }
         next.mValues = sol::table(mSol, sol::create);
         for (const auto& [key, value] : mCommonPackages)
         {
@@ -416,7 +461,7 @@ namespace LuaUtil
 
     sol::protected_function_result LuaState::runInNewSandbox(const VFS::Path::Normalized& path,
         const std::string& envName, const std::map<std::string, sol::main_object>& packages,
-        const sol::main_object& hiddenData, PreparedPackages* prepared)
+        const sol::main_object& hiddenData, PreparedPackages* prepared, SharedPackages* shared)
     {
         Diagnostics::Scope timing("lua-load", path.value(), "sandbox");
         // TODO
@@ -436,7 +481,7 @@ namespace LuaUtil
         };
         if (prepared && Misc::useSharedSandboxPackages())
         {
-            preparePackages(*prepared, packages);
+            preparePackages(*prepared, packages, shared);
             // A prepared local script normally has a single pure async factory.
             // Preserve eager evaluation for any override or additional factory.
             // Allocate the module table only on the first private require.

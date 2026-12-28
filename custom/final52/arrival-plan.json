@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "baseline": "bfeee0501f4ea484531368ea45762edd88fe4bb6",
+  "scope": "Optimize actor animation setup and local Lua script attachment. Record post-load rendering and wait diagnostics. Preserve earlier engine changes and the reviewed P4 shader.",
+  "candidate_blobs": {
+    ".github/workflows/arrival-native-linux.yml": "8c12ae43699ff28487bd0a720bdc53da1b048dfe",
+    ".github/workflows/push.yml": "ff49119a365113f01620db4f24bcd9ed4f8da30e",
+    "apps/openmw/engine.cpp": "0b2086d20e31dd964e5e9e6cf8e380723710bdac",
+    "apps/openmw/mwlua/luamanagerimp.cpp": "c649ff3e375cf3d0be835bb1894119807841e44a",
+    "apps/openmw/mwlua/luamanagerimp.hpp": "d449bffe3ec6f37ad6fc84a7adeaf31ab669503b",
+    "apps/openmw/mwrender/animation.cpp": "df3975ced8c456d88fb9ee02ad40ff0263667108",
+    "apps/openmw/mwrender/animation.hpp": "fad48619124fb13b4fc90e78018877dd995140e9",
+    "components/lua/luastate.cpp": "74f6728eb94dd9ee483b0bf1d34bf48af6638cb8",
+    "components/lua/luastate.hpp": "33155c5c5be82500dae91efa1c7d7d7a228cf058",
+    "components/lua/scriptscontainer.cpp": "d58fc41c6e441549096c086c172bedaea80f40ff",
+    "components/lua/scriptscontainer.hpp": "c227dbd232276b87675ad02db586aa54e88dad19",
+    "custom/rc2/verify-source.py": "924e82121a19cdc0a36abe3cb713f27ef92508e9",
+    "custom/rc2/verify-startup-package.py": "6f82fbb3722cc288b4b1e467c6f9f76fe2275c35"
+  }
+}
