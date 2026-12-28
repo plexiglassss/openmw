@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "baseline": "3b6aa9bd74dc85c25fddbf484e1778f998b9aaa8",
+  "scope": "Allow navigation workers to progress during loading draws. Reuse exact script matches on saved cells. Avoid superseded world map clears during restore and profile post-load frame phases. Preserve existing gameplay, save format and prior performance layers.",
+  "candidate_blobs": {
+    ".github/workflows/gameplay-native-linux.yml": "587cb868d92e29c17536c88d23e58ab9517ec618",
+    ".github/workflows/push.yml": "f31a03ecc07d67e31fa8febb9e345665a468f46a",
+    "apps/openmw/engine.cpp": "b1d1112145ebf5d63a81800407cff3539b6e1ec4",
+    "apps/openmw/mwlua/luamanagerimp.cpp": "e23ace865af628cda95562f58e8613623ec328b0",
+    "apps/openmw/mwrender/globalmap.cpp": "faf8510146556a4e39b688e56c6d1ef4f3917e82",
+    "apps/openmw/mwworld/worldimp.cpp": "862d491e6b0a4afaad35a117102c296a22265b24",
+    "components/detournavigator/asyncnavmeshupdater.cpp": "64446c2904ade9776feabc7c5add90bfc8b1fd5f",
+    "components/lua/scriptscontainer.cpp": "6ff3b7fcd2b6aa10e380668078014d25054fb47e",
+    "custom/rc2/verify-source.py": "f879d31dc166b6ff03bca7bdda4ff3d2e5d1d116"
+  }
+}

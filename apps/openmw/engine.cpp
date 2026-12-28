@@ -617,6 +617,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::State> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::State);
+            Diagnostics::ThreadSample sample("frameState");
             mStateManager->update(frametime);
         }
 
@@ -625,6 +626,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::Script> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::MWScript);
+            Diagnostics::ThreadSample sample("frameMWScript");
 
             if (mStateManager->getState() != MWBase::StateManager::State_NoGame)
             {
@@ -655,6 +657,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::Mechanics> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::Mechanics);
+            Diagnostics::ThreadSample sample("frameMechanics");
 
             if (mStateManager->getState() != MWBase::StateManager::State_NoGame)
             {
@@ -673,6 +676,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::Physics> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::Physics);
+            Diagnostics::ThreadSample sample("framePhysics");
 
             if (mStateManager->getState() != MWBase::StateManager::State_NoGame)
             {
@@ -684,6 +688,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::World> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::World);
+            Diagnostics::ThreadSample sample("frameWorld");
 
             if (mStateManager->getState() != MWBase::StateManager::State_NoGame)
             {
@@ -695,6 +700,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::Gui> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::Gui);
+            Diagnostics::ThreadSample sample("frameGui");
             mWindowManager->update(frametime);
         }
     }
@@ -705,6 +711,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Maintenance);
+        Diagnostics::ThreadSample sample("frameMaintenance");
         const bool reportResource = stats->collectStats("resource");
 
         if (reportResource)
@@ -748,6 +755,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     {
         ScopedProfile<UserStatsType::Focus> profile(statsEpoch, frameNumber, frameStats);
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Focus);
+        Diagnostics::ThreadSample sample("frameFocus");
         mWorld->updateFocusObject();
     }
 

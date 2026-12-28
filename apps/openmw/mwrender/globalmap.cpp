@@ -16,6 +16,7 @@
 #include <osgDB/WriteFile>
 
 #include <components/files/memorystream.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
 #include <components/settings/values.hpp>
 
@@ -102,11 +103,14 @@ namespace
     class CameraUpdateGlobalCallback : public SceneUtil::NodeCallback<CameraUpdateGlobalCallback, osg::Camera*>
     {
     public:
-        CameraUpdateGlobalCallback(MWRender::GlobalMap* parent)
+        CameraUpdateGlobalCallback(MWRender::GlobalMap* parent, bool blank)
             : mRendered(false)
+            , mBlank(blank)
             , mParent(parent)
         {
         }
+
+        bool pendingBlank() const { return mBlank && !mRendered; }
 
         void operator()(osg::Camera* node, osg::NodeVisitor* nv)
         {
@@ -127,6 +131,7 @@ namespace
 
     private:
         bool mRendered;
+        bool mBlank;
         MWRender::GlobalMap* mParent;
     };
 
@@ -451,7 +456,8 @@ namespace MWRender
         else
             camera->setClearMask(GL_NONE);
 
-        camera->setUpdateCallback(new CameraUpdateGlobalCallback(this));
+        const bool blank = clear && !texture && !cpuCopy && x == 0 && y == 0 && width == mWidth && height == mHeight;
+        camera->setUpdateCallback(new CameraUpdateGlobalCallback(this, blank));
 
         camera->setRenderTargetImplementation(osg::Camera::FRAME_BUFFER_OBJECT, osg::Camera::PIXEL_BUFFER_RTT);
         camera->attach(osg::Camera::COLOR_BUFFER, mOverlayTexture);
@@ -739,6 +745,27 @@ namespace MWRender
             mOverlayImage = image;
 
             mRestoreCamera = requestOverlayTextureUpdate(0, 0, mWidth, mHeight, std::move(texture), true, false);
+
+            // The exact-size restore clears the entire overlay before drawing it. During loading
+            // the scene can be masked, leaving a blank pass queued for the very same first view.
+            // Only retire that pass on the scene owner, after its replacement has been attached.
+            // Never touch an already traversed camera, exploration or a resized map readback.
+            static const bool enabled = Misc::enabledUnlessZero("OPENMW_RELOAD_MAP_CLEAR");
+            bool skippedBlank = false;
+            if (enabled && Misc::useCombinedPerformance() && mActiveCameras.size() == 2
+                && mActiveCameras.back().get() == mRestoreCamera && mPendingImageDest.empty())
+            {
+                osg::Camera* blank = mActiveCameras.front().get();
+                const auto* callback = dynamic_cast<const CameraUpdateGlobalCallback*>(blank->getUpdateCallback());
+                if (callback && callback->pendingBlank())
+                {
+                    removeCamera(blank);
+                    mActiveCameras.erase(mActiveCameras.begin());
+                    skippedBlank = true;
+                }
+            }
+            Log(Debug::Info) << "Save load world map redraw: skippedBlank=" << skippedBlank
+                             << " pixels=" << std::int64_t(mWidth) * mHeight;
         }
         else
         {

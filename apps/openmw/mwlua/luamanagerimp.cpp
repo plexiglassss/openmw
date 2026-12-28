@@ -291,15 +291,18 @@ namespace MWLua
             mQueuedAutoStartedScripts.clear();
         }
 
-        std::erase_if(mActiveLocalScripts, [](const LuaUtil::ScriptsContainerWeakPtr& ptr) {
-            LocalScripts* l = asLocal(ptr);
-            return l == nullptr || l->getPtrOrEmpty().isEmpty() || l->getPtrOrEmpty().mRef->isDeleted();
-        });
+        {
+            Diagnostics::Scope timing("lua-arrival", "LuaManager", "activeBookkeeping");
+            std::erase_if(mActiveLocalScripts, [](const LuaUtil::ScriptsContainerWeakPtr& ptr) {
+                LocalScripts* l = asLocal(ptr);
+                return l == nullptr || l->getPtrOrEmpty().isEmpty() || l->getPtrOrEmpty().mRef->isDeleted();
+            });
 
-        mGlobalScripts.statsNextFrame();
-        forEachActive(mActiveLocalScripts, [](LocalScripts* scripts) { scripts->statsNextFrame(); });
+            mGlobalScripts.statsNextFrame();
+            forEachActive(mActiveLocalScripts, [](LocalScripts* scripts) { scripts->statsNextFrame(); });
 
-        mLuaEvents.finalizeEventBatch();
+            mLuaEvents.finalizeEventBatch();
+        }
 
         MWWorld::DateTimeManager& timeManager = *MWBase::Environment::get().getWorld()->getTimeManager();
         const double realTime = LuaUtil::getRealTime();
@@ -308,15 +311,21 @@ namespace MWLua
         const double simulationTime = timeManager.getSimulationTime();
         const double gameTime = timeManager.getGameTime();
 
-        // Always process real-time timers (runs even when paused), but only process game/simulation timers when not
-        // paused
-        mMenuScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
-        mGlobalScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
-        forEachActive(mActiveLocalScripts,
-            [&](LocalScripts* scripts) { scripts->processTimers(simulationTime, gameTime, realTime, timersPaused); });
+        {
+            Diagnostics::Scope timing("lua-arrival", "LuaManager", "timersAndLazyRestore");
+            // Always process real-time timers (runs even when paused), but only process game/simulation timers when not
+            // paused
+            mMenuScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
+            mGlobalScripts.processTimers(simulationTime, gameTime, realTime, timersPaused);
+            forEachActive(mActiveLocalScripts,
+                [&](LocalScripts* scripts) { scripts->processTimers(simulationTime, gameTime, realTime, timersPaused); });
+        }
 
-        // Run event handlers for events that were sent before `finalizeEventBatch`.
-        mLuaEvents.callEventHandlers();
+        {
+            Diagnostics::Scope timing("lua-arrival", "LuaManager", "dispatchLuaEvents");
+            // Run event handlers for events that were sent before `finalizeEventBatch`.
+            mLuaEvents.callEventHandlers();
+        }
 
         mLua.protectedCall([&](LuaUtil::LuaView& lua) {
             // Run queued callbacks

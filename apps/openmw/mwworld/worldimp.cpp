@@ -1,5 +1,6 @@
 #include <components/diagnostics/startuptiming.hpp>
 #include <components/diagnostics/loading.hpp>
+#include <components/diagnostics/timing.hpp>
 #include "worldimp.hpp"
 
 #include <components/diagnostics/mwscript.hpp>
@@ -1635,17 +1636,27 @@ namespace MWWorld
         if (mPlayerInJail && !mGoToJail && !MWBase::Environment::get().getWindowManager()->containsMode(MWGui::GM_Jail))
             mPlayerInJail = false;
 
-        updateWeather(duration, paused);
-
-        updateNavigator();
+        {
+            Diagnostics::Scope weather("scene", "world", "updateWeather");
+            updateWeather(duration, paused);
+        }
+        {
+            Diagnostics::Scope navigator("scene", "world", "updateNavigator");
+            updateNavigator();
+        }
 
         mPlayer->update();
 
         mPhysics->debugDraw();
 
-        mWorldScene->update(duration);
-
-        mRendering->update(duration, paused);
+        {
+            Diagnostics::Scope scene("scene", "world", "updateScene");
+            mWorldScene->update(duration);
+        }
+        {
+            Diagnostics::Scope rendering("scene", "world", "updateRendering");
+            mRendering->update(duration, paused);
+        }
 
         updateSoundListener();
 
@@ -1658,6 +1669,7 @@ namespace MWWorld
 
         if (mWorldScene->hasCellLoaded())
         {
+            Diagnostics::Scope navigation("scene", "arrival", "waitNavigation");
             mNavigator->wait(DetourNavigator::WaitConditionType::requiredTilesPresent,
                 MWBase::Environment::get().getWindowManager()->getLoadingScreen());
             mWorldScene->resetCellLoaded();

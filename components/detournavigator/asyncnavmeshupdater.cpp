@@ -8,7 +8,9 @@
 #include "version.hpp"
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/timing.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/strings/conversion.hpp>
 #include <components/misc/thread.hpp>
 
@@ -34,12 +36,23 @@ namespace DetourNavigator
             return std::abs(lhs.x() - rhs.x()) + std::abs(lhs.y() - rhs.y());
         }
 
+        bool useNavigationProgressUnlock()
+        {
+            static const bool enabled = Misc::enabledUnlessZero("OPENMW_NAV_PROGRESS_UNLOCK");
+            return Misc::useCombinedPerformance() && enabled;
+        }
+
         bool isAbsentTileTooClose(const TilePosition& position, int distance,
             const std::set<std::tuple<AgentBounds, TilePosition>>& pushedTiles,
             const std::set<std::tuple<AgentBounds, TilePosition>>& presentTiles,
             const Misc::ScopeGuarded<std::set<std::tuple<AgentBounds, TilePosition>>>& processingTiles)
         {
+            const bool distanceFirst = useNavigationProgressUnlock();
             const auto isAbsentAndCloserThan = [&](const std::tuple<AgentBounds, TilePosition>& v) {
+                // Distant requests cannot block arrival. Avoid searching the resident set for each one.
+                if (distanceFirst)
+                    return getManhattanDistance(position, std::get<1>(v)) < distance
+                        && presentTiles.find(v) == presentTiles.end();
                 return presentTiles.find(v) == presentTiles.end()
                     && getManhattanDistance(position, std::get<1>(v)) < distance;
             };
@@ -395,16 +408,32 @@ namespace DetourNavigator
         if (!isAbsentTileTooClose(playerPosition, maxDistanceToPlayer, mPushed, mPresentTiles, mProcessingTiles)
             || mJobs.empty())
             return;
+        // Progress callbacks (including loadingOn/Off) may draw an entire frame. Let workers
+        // dequeue and finish jobs meanwhile. Only local progress snapshots escape the lock.
+        const bool unlockForProgress = listener != nullptr && useNavigationProgressUnlock();
+        if (unlockForProgress)
+            lock.unlock();
         const Loading::ScopedLoad load(listener);
         if (listener != nullptr)
         {
+            Diagnostics::Scope progress("scene", "arrival", "navigationProgress");
             listener->setLabel("#{OMWEngine:BuildingNavigationMesh}");
             listener->setProgressRange(maxProgress);
         }
-        while (!mDone.wait_for(lock, std::chrono::milliseconds(20), isDone))
+        const auto waitForTiles = [&] {
+            Diagnostics::Scope poll("scene", "arrival", "navigationPoll");
+            if (!unlockForProgress)
+                return mDone.wait_for(lock, std::chrono::milliseconds(20), isDone);
+            // Always check the original predicate under mMutex before sleeping, including
+            // when the last required job finished during a draw and we missed its signal.
+            std::unique_lock<std::mutex> pollLock(mMutex);
+            return mDone.wait_for(pollLock, std::chrono::milliseconds(20), isDone);
+        };
+        while (!waitForTiles())
         {
             if (listener == nullptr)
                 continue;
+            Diagnostics::Scope progress("scene", "arrival", "navigationProgress");
             if (maxProgress < jobsLeft)
             {
                 maxProgress = jobsLeft;

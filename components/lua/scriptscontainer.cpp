@@ -1,5 +1,6 @@
 #include "scriptscontainer.hpp"
 
+#include <algorithm>
 #include <cmath>
 
 #include "scripttracker.hpp"
@@ -15,6 +16,43 @@ namespace
     {
         std::string_view mInitData;
         const ESM::LuaScript* mSavedData;
+    };
+
+    // At save-file import the IDs still need remapping. Once stored in a container
+    // they are already current. Only an exact ordered match can bypass merging.
+    bool matchesPlan(const LuaUtil::SharedScriptIds& plan, const std::vector<ESM::LuaScript>& saved,
+        const LuaUtil::ScriptsConfiguration* remap = nullptr)
+    {
+        static const bool enabled = Misc::enabledUnlessZero("OPENMW_SAVED_SCRIPT_RESTORE");
+        if (!enabled || !Misc::useCombinedPerformance() || !plan || plan->size() != saved.size() || saved.empty())
+            return false;
+        return std::equal(plan->begin(), plan->end(), saved.begin(), [remap](const auto& entry, const auto& script) {
+            return remap ? remap->mapId(script.mScriptId) == entry.first : script.mScriptId == entry.first;
+        });
+    }
+
+    struct RestorePlan
+    {
+        // Keep the immutable plan alive across callbacks. Per-object state and
+        // timers always come from this object's save, never from another object.
+        LuaUtil::SharedScriptIds mMatched;
+        std::map<int, ScriptInfo> mMerged;
+
+        template <class F>
+        void forEach(const std::vector<ESM::LuaScript>& saved, F&& visit) const
+        {
+            if (mMatched)
+            {
+                std::size_t index = 0;
+                for (const auto& [id, init] : *mMatched)
+                    visit(id, ScriptInfo{ init, &saved[index++] });
+            }
+            else
+            {
+                for (const auto& [id, info] : mMerged)
+                    visit(id, info);
+            }
+        }
     };
 }
 
@@ -86,6 +124,10 @@ namespace LuaUtil
     void ScriptsContainer::addAutoStartedScripts()
     {
         if (getAutoStartConf().empty())
+            return;
+        // addScript would only find existing IDs, leaving this object unloaded.
+        if (const auto* saved = std::get_if<UnloadedData>(&mData);
+            saved && matchesPlan(mAutoStartScripts, saved->mScripts))
             return;
         mLua.protectedCall([&](LuaView& view) {
             for (const auto& [scriptId, data] : getAutoStartConf())
@@ -499,34 +541,42 @@ namespace LuaUtil
         removeAllScripts();
         const ScriptsConfiguration& cfg = mLua.getConfiguration();
 
-        std::map<int, ScriptInfo> scripts;
-        for (const auto& [scriptId, initData] : getAutoStartConf())
-            scripts[scriptId] = { initData, nullptr };
-        for (const ESM::LuaScript& s : data.mScripts)
+        const bool matched = matchesPlan(mAutoStartScripts, data.mScripts, &cfg);
+        RestorePlan plan;
+        if (matched)
+            plan.mMatched = mAutoStartScripts;
+        else
         {
-            std::optional<int> scriptId = cfg.mapId(s.mScriptId);
-            if (!scriptId)
+            auto& scripts = plan.mMerged;
+            for (const auto& [scriptId, initData] : getAutoStartConf())
+                scripts[scriptId] = { initData, nullptr };
+            for (const ESM::LuaScript& s : data.mScripts)
             {
-                Log(Debug::Verbose) << "Ignoring " << mNamePrefix << "[" << s.mScriptId << "]; script not registered";
-                continue;
+                std::optional<int> scriptId = cfg.mapId(s.mScriptId);
+                if (!scriptId)
+                {
+                    Log(Debug::Verbose) << "Ignoring " << mNamePrefix << "[" << s.mScriptId << "]; script not registered";
+                    continue;
+                }
+                auto it = scripts.find(*scriptId);
+                if (it != scripts.end())
+                    it->second.mSavedData = &s;
+                else if (cfg.isCustomScript(*scriptId))
+                    scripts[*scriptId] = { cfg[*scriptId].mInitializationData, &s };
+                else
+                    Log(Debug::Verbose) << "Ignoring " << mNamePrefix << "[" << cfg[*scriptId].mScriptPath
+                                        << "]; this script is not allowed here";
             }
-            auto it = scripts.find(*scriptId);
-            if (it != scripts.end())
-                it->second.mSavedData = &s;
-            else if (cfg.isCustomScript(*scriptId))
-                scripts[*scriptId] = { cfg[*scriptId].mInitializationData, &s };
-            else
-                Log(Debug::Verbose) << "Ignoring " << mNamePrefix << "[" << cfg[*scriptId].mScriptPath
-                                    << "]; this script is not allowed here";
         }
 
         mLua.protectedCall([&](LuaView& view) {
             UnloadedData& container = ensureUnloaded(view);
 
-            for (const auto& [scriptId, scriptInfo] : scripts)
-            {
+            if (matched)
+                container.mScripts.reserve(data.mScripts.size());
+            plan.forEach(data.mScripts, [&](int scriptId, const ScriptInfo& scriptInfo) {
                 if (scriptInfo.mSavedData == nullptr)
-                    continue;
+                    return;
                 ESM::LuaScript& script = container.mScripts.emplace_back(*scriptInfo.mSavedData);
                 script.mScriptId = scriptId;
                 if (!script.mData.empty())
@@ -559,7 +609,7 @@ namespace LuaUtil
                         it = script.mTimers.erase(it);
                     }
                 }
-            }
+            });
         });
     }
 
@@ -576,7 +626,7 @@ namespace LuaUtil
         const ScriptsConfiguration& cfg = mLua.getConfiguration();
 
         // Fresh actors start the same immutable, already ordered attachment plan.
-        // Saved objects still merge per-instance script state in its original order.
+        // Saved objects restore per-instance state in the same ID order below.
         if (savedScripts.empty())
         {
             mLua.protectedCall([&](LuaView& view) {
@@ -593,16 +643,24 @@ namespace LuaUtil
 
         else
         {
-            std::map<int, ScriptInfo> scripts;
-            for (const auto& [scriptId, initData] : getAutoStartConf())
-                scripts[scriptId] = { initData, nullptr };
-            for (const ESM::LuaScript& s : savedScripts)
+            const bool matched = matchesPlan(mAutoStartScripts, savedScripts);
+            Diagnostics::Scope timing("lua-arrival", "ScriptsContainer", matched ? "restoreMatched" : "restoreMerged");
+            RestorePlan plan;
+            if (matched)
+                plan.mMatched = mAutoStartScripts;
+            else
             {
-                auto it = scripts.find(s.mScriptId);
-                if (it != scripts.end())
-                    it->second.mSavedData = &s;
-                else if (cfg.isCustomScript(s.mScriptId))
-                    scripts[s.mScriptId] = { cfg[s.mScriptId].mInitializationData, &s };
+                auto& scripts = plan.mMerged;
+                for (const auto& [scriptId, initData] : getAutoStartConf())
+                    scripts[scriptId] = { initData, nullptr };
+                for (const ESM::LuaScript& s : savedScripts)
+                {
+                    auto it = scripts.find(s.mScriptId);
+                    if (it != scripts.end())
+                        it->second.mSavedData = &s;
+                    else if (cfg.isCustomScript(s.mScriptId))
+                        scripts[s.mScriptId] = { cfg[s.mScriptId].mInitializationData, &s };
+                }
             }
 
             mLua.protectedCall([&](LuaView& view) {
@@ -611,16 +669,15 @@ namespace LuaUtil
 
                 const double currentRealTime = getRealTime();
 
-                for (const auto& [scriptId, scriptInfo] : scripts)
-                {
+                plan.forEach(savedScripts, [&](int scriptId, const ScriptInfo& scriptInfo) {
                     std::optional<sol::function> onInit, onLoad;
                     if (!addScript(view, scriptId, onInit, onLoad))
-                        continue;
+                        return;
                     if (scriptInfo.mSavedData == nullptr)
                     {
                         if (onInit)
                             callOnInit(view, scriptId, *onInit, scriptInfo.mInitData);
-                        continue;
+                        return;
                     }
                     if (onLoad)
                     {
@@ -666,7 +723,7 @@ namespace LuaUtil
                             printError(scriptId, "can not load timer", e);
                         }
                     }
-                }
+                });
             });
         }
 
