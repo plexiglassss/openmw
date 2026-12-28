@@ -923,6 +923,8 @@ namespace Shader
             { "fallbackReconstructNormalZ", "0" },
             { "fallbackTangent", "0" },
             { "locationProfileAvailable", "1" },
+            // Stay conservative until the world has read its complete set of profiles.
+            { "profileMayForcePPL", "1" },
             { "clamp", "1" },
             { "preLightEnv", "0" },
             { "radialFog", "0" },

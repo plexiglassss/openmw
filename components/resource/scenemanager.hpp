@@ -276,7 +276,7 @@ namespace Resource
             std::optional<std::size_t> mBytes;
         };
         BoundedCache<TemplateKey, std::shared_ptr<const RetentionEstimate>> mRetentionEstimates{ 512, 256 * 1024, 60.0 };
-        std::optional<std::size_t> retainedModelBytes(const osg::Node& source);
+        std::optional<std::size_t> retainedModelBytes(const osg::Node& source, bool allowEffectParticles = false);
         void clearPreparedModels();
         void retainConsumedModel(const osg::Node* base);
         osg::ref_ptr<osg::Node> prepareCpuTemplate(VFS::Path::NormalizedView path, bool useErrorMarker);

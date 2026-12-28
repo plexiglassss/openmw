@@ -702,6 +702,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::SceneGraph);
+        Diagnostics::ThreadSample sample("sceneGraph");
         mViewer->eventTraversal();
         mViewer->updateTraversal();
     }
@@ -721,6 +722,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Render);
+        Diagnostics::ThreadSample sample("renderTraversal");
         mViewer->renderingTraversals();
     }
 

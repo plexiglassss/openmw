@@ -3,9 +3,13 @@
 
 #include "lib/light/locationrenderingprofile.glsl"
 
-// A profile may independently turn forced per-pixel lighting on or off at
-// runtime, so both paths are present in a profile-capable object program.
+// Omit per-pixel lighting only when no reachable material or profile can
+// select it. A global force-PPL change already rebuilds shader definitions.
+#if @forcePPL || @profileMayForcePPL || @normalMap || @specularMap || @fallbackNormalMap || @fallbackSpecularMap
 #define HAS_PIXEL_LIGHTING 1
+#else
+#define HAS_PIXEL_LIGHTING 0
+#endif
 #define HAS_VERTEX_LIGHTING 1
 
 bool useOrdinaryNormalMap()
@@ -50,8 +54,12 @@ bool useFallbackSpecularMap()
 
 bool useObjectPerPixelLighting()
 {
+#if HAS_PIXEL_LIGHTING
     return useLocationProfileForcePerPixelLighting() || useOrdinaryNormalMap() || useFallbackNormalMap()
         || useOrdinarySpecularMap() || useFallbackSpecularMap();
+#else
+    return false;
+#endif
 }
 
 bool useObjectNormalMap()

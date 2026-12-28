@@ -277,6 +277,7 @@ def base_defines() -> dict[str, str]:
         "maxLights": "8",
         "distorionRTRatio": "1",
         "locationProfileAvailable": "1",
+        "profileMayForcePPL": "1",
         "disableNormals": "1",
         "numViews": "1",
     })
@@ -285,6 +286,14 @@ def base_defines() -> dict[str, str]:
 
 cases: list[tuple[str, dict[str, str]]] = [
     ("base-vertex", {}),
+    ("fixed-vertex", {"profileMayForcePPL": "0"}),
+    ("fixed-vertex-soft-particle", {"profileMayForcePPL": "0", "particle": "1", "softParticles": "1",
+                                    "diffuseMap": "1", "additiveBlending": "1"}),
+    ("fixed-vertex-shadows", {"profileMayForcePPL": "0", "shadows_enabled": "1",
+                              "perspectiveShadowMaps": "1", "limitShadowMapDistance": "1"}),
+    ("pixel-via-global", {"profileMayForcePPL": "0", "forcePPL": "1"}),
+    ("pixel-via-normal", {"profileMayForcePPL": "0", "normalMap": "1", "normalMapUV": "1"}),
+    ("pixel-via-specular", {"profileMayForcePPL": "0", "specularMap": "1", "specularMapUV": "1"}),
     ("forced-pixel", {"forcePPL": "1"}),
     ("automatic-normal", {"normalMap": "1", "normalMapUV": "1", "autoNormalMap": "1"}),
     ("automatic-specular", {"specularMap": "1", "specularMapUV": "2", "autoSpecularMap": "1"}),

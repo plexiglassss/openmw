@@ -1469,7 +1469,8 @@ namespace Resource
             const auto generation = mEffectModels.generation();
             if (!mEffectModels.get(key))
             {
-                if (const auto bytes = retainedModelBytes(*base))
+                static const bool allowParticles = Misc::enabledUnlessZero("OPENMW_EFFECT_PARTICLE_TEMPLATES");
+                if (const auto bytes = retainedModelBytes(*base, allowParticles))
                     mEffectModels.put(key, base, *bytes, generation);
             }
         }
@@ -1489,16 +1490,20 @@ namespace Resource
         mEffectModels.clear();
     }
 
-    std::optional<std::size_t> SceneManager::retainedModelBytes(const osg::Node& source)
+    std::optional<std::size_t> SceneManager::retainedModelBytes(const osg::Node& source, bool allowEffectParticles)
     {
         // The caller holds the settings read lock and owns source. A weak reference
         // avoids pinning rejected oversized graphs and distinguishes reused addresses.
-        const TemplateKey key{ &source, { modelSettingsRevision(), mVFS->getIndexRevision() }, {} };
+        // A negative preload estimate must not prevent effect retention. Conversely,
+        // an effect estimate must never admit particles to generic model caches.
+        const TemplateKey key{ &source, { modelSettingsRevision(), mVFS->getIndexRevision() },
+            allowEffectParticles ? "particles" : "" };
         const auto generation = mRetentionEstimates.generation();
         if (const auto estimate = mRetentionEstimates.get(key))
             if (estimate->mSource.get() == &source)
                 return estimate->mBytes;
-        const auto bytes = SceneUtil::estimateRetainedSceneBytes(source);
+        const auto bytes = allowEffectParticles ? SceneUtil::estimateRetainedEffectBytes(source)
+                                               : SceneUtil::estimateRetainedSceneBytes(source);
         auto estimate = std::make_shared<const RetentionEstimate>(RetentionEstimate{ &source, bytes });
         mRetentionEstimates.put(key, std::move(estimate), sizeof(RetentionEstimate) + sizeof(TemplateKey) + 128,
             generation);

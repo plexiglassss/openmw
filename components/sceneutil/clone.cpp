@@ -1,6 +1,8 @@
 #include "clone.hpp"
 
+#include <algorithm>
 #include <set>
+#include <typeinfo>
 
 #include <osg/StateSet>
 
@@ -11,6 +13,7 @@
 #include <osgParticle/ParticleProcessor>
 #include <osgParticle/ParticleSystemUpdater>
 
+#include <components/nifosg/particle.hpp>
 #include <components/sceneutil/controller.hpp>
 #include <components/sceneutil/morphgeometry.hpp>
 #include <components/sceneutil/riggeometry.hpp>
@@ -21,13 +24,14 @@
 namespace SceneUtil
 {
 
-    std::optional<std::size_t> estimateInstanceBytes(const osg::Node& root)
+    static std::optional<std::size_t> estimateInstanceBytesImpl(const osg::Node& root, bool allowEffectParticles)
     {
         class Estimate : public osg::NodeVisitor
         {
         public:
-            Estimate()
+            explicit Estimate(bool allowParticles)
                 : osg::NodeVisitor(TRAVERSE_ALL_CHILDREN)
+                , mAllowParticles(allowParticles)
             {
                 setNodeMaskOverride(~0u);
             }
@@ -90,19 +94,41 @@ namespace SceneUtil
                         if (target.getOffsets())
                             mBytes += 2 * std::size_t(target.getOffsets()->getTotalDataSize()) + 128;
                 }
+                else if (mAllowParticles && typeid(value) == typeid(NifOsg::ParticleSystem))
+                {
+                    // Only the immutable NIF source is retained. Its initial particles
+                    // are copied into independent systems at spawn. A running emitter's
+                    // quota does not allocate particles on the source template.
+                    const auto& system = static_cast<const NifOsg::ParticleSystem&>(value);
+                    const int count = std::max(system.numParticles(), system.getEstimatedMaxNumOfParticles());
+                    if (system.numParticles() < 0 || count > 65535)
+                    {
+                        mSupported = false;
+                        return;
+                    }
+                    // Allow for particle array capacity, emitter/program metadata
+                    // and overhead. SceneFootprint separately charges textures.
+                    mBytes += 65536 + 2 * std::size_t(count) * sizeof(osgParticle::Particle);
+                }
                 else
-                    mSupported = false; // Includes particles and third-party dynamic drawable implementations.
+                    mSupported = false;
             }
+            const bool mAllowParticles;
             std::size_t mBytes = 0;
             bool mSupported = true;
-        } estimate;
+        } estimate(allowEffectParticles);
         const_cast<osg::Node&>(root).accept(estimate);
         if (!estimate.mSupported)
             return {};
         return estimate.mBytes;
     }
 
-    std::optional<std::size_t> estimateRetainedSceneBytes(const osg::Node& root)
+    std::optional<std::size_t> estimateInstanceBytes(const osg::Node& root)
+    {
+        return estimateInstanceBytesImpl(root, false);
+    }
+
+    static std::optional<std::size_t> estimateRetainedBytes(const osg::Node& root, bool allowEffectParticles)
     {
         // Each source root is charged once, even when many derived nodes hold the
         // same TemplateRef. Internal drawable geometry also carries texture state.
@@ -144,13 +170,23 @@ namespace SceneUtil
             sources.mPending.pop_back();
             if (!roots.insert(node).second)
                 continue;
-            const auto instance = estimateInstanceBytes(*node);
+            const auto instance = estimateInstanceBytesImpl(*node, allowEffectParticles);
             if (!instance)
                 return {};
             bytes += *instance + sources.mFootprint.measure(*const_cast<osg::Node*>(node));
             const_cast<osg::Node*>(node)->accept(sources);
         }
         return bytes;
+    }
+
+    std::optional<std::size_t> estimateRetainedSceneBytes(const osg::Node& root)
+    {
+        return estimateRetainedBytes(root, false);
+    }
+
+    std::optional<std::size_t> estimateRetainedEffectBytes(const osg::Node& root)
+    {
+        return estimateRetainedBytes(root, true);
     }
 
     CopyOp::CopyOp()

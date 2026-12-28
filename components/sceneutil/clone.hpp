@@ -26,6 +26,10 @@ namespace SceneUtil
     // allowance. Unknown drawable layouts are not admitted to additional caches.
     std::optional<std::size_t> estimateRetainedSceneBytes(const osg::Node& node);
 
+    // For immutable effect templates only. NIF particles remain ineligible
+    // for speculative instance preparation and ordinary model retention.
+    std::optional<std::size_t> estimateRetainedEffectBytes(const osg::Node& node);
+
     /// @par Defines the cloning behaviour we need:
     /// * Assigns updated ParticleSystem pointers on cloned emitters and programs.
     /// * Deep copies RigGeometry and MorphGeometry so they can animate without affecting clones.

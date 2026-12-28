@@ -6,8 +6,12 @@
 #include <components/resource/boundedcache.hpp>
 
 #include <osg/Group>
+#include <osg/Texture2D>
 #include <osg/ValueObject>
 #include <osgParticle/ParticleSystem>
+#include <osgParticle/ParticleSystemUpdater>
+
+#include <components/nifosg/particle.hpp>
 
 #include <gtest/gtest.h>
 
@@ -16,6 +20,88 @@
 
 namespace
 {
+    TEST(EffectTemplateRetention, NifParticlesAreAllowedOnlyForImmutableEffects)
+    {
+        osg::ref_ptr<NifOsg::ParticleSystem> particles = new NifOsg::ParticleSystem;
+        particles->setQuota(4);
+        osg::ref_ptr<osg::Group> source = new osg::Group;
+        source->addChild(particles);
+        const auto empty = SceneUtil::estimateRetainedEffectBytes(*source);
+        ASSERT_TRUE(empty);
+        ASSERT_NE(particles->createParticle(nullptr), nullptr);
+        const auto populated = SceneUtil::estimateRetainedEffectBytes(*source);
+        ASSERT_TRUE(populated);
+        EXPECT_GE(*populated, *empty + sizeof(osgParticle::Particle));
+        EXPECT_FALSE(SceneUtil::estimateInstanceBytes(*source));
+        EXPECT_FALSE(SceneUtil::estimateRetainedSceneBytes(*source));
+        particles->setEstimatedMaxNumOfParticles(65536);
+        EXPECT_FALSE(SceneUtil::estimateRetainedEffectBytes(*source));
+        particles->setEstimatedMaxNumOfParticles(0);
+        ASSERT_TRUE(SceneUtil::estimateRetainedEffectBytes(*source));
+
+        // A hidden source containing a foreign dynamic drawable rejects
+        // the whole graph, even if all visible particles were supported.
+        osg::ref_ptr<osg::Group> hidden = new osg::Group;
+        hidden->setNodeMask(0);
+        hidden->addChild(new osgParticle::ParticleSystem);
+        SceneUtil::addTemplateRef(*source, hidden);
+        EXPECT_FALSE(SceneUtil::estimateRetainedEffectBytes(*source));
+    }
+
+    TEST(EffectTemplateRetention, ExistingBudgetAndLifetimeStillApply)
+    {
+        constexpr std::size_t budget = 32 * 1024 * 1024;
+        Resource::BoundedCache<int, osg::ref_ptr<const osg::Node>> cache(64, budget, 90);
+        osg::ref_ptr<osg::Group> source = new osg::Group;
+        source->addChild(new NifOsg::ParticleSystem);
+        const auto small = SceneUtil::estimateRetainedEffectBytes(*source);
+        ASSERT_TRUE(small);
+        ASSERT_TRUE(cache.put(1, source, *small, cache.generation(), 0));
+        EXPECT_EQ(cache.get(1, 40).get(), source.get());
+        EXPECT_FALSE(cache.get(1, 131));
+        for (unsigned unit = 0; unit < 8; ++unit)
+            source->getOrCreateStateSet()->setTextureAttribute(unit, new osg::Texture2D);
+        const auto large = SceneUtil::estimateRetainedEffectBytes(*source);
+        ASSERT_TRUE(large);
+        EXPECT_GT(*large, budget);
+        EXPECT_FALSE(cache.put(2, source, *large, cache.generation(), 132));
+    }
+
+    TEST(EffectTemplateRetention, SpawnsHaveIndependentParticleSystemsAndUpdaters)
+    {
+        osg::ref_ptr<NifOsg::ParticleSystem> particles = new NifOsg::ParticleSystem;
+        particles->setQuota(4);
+        ASSERT_NE(particles->createParticle(nullptr), nullptr);
+        osg::ref_ptr<osgParticle::ParticleSystemUpdater> updater = new osgParticle::ParticleSystemUpdater;
+        updater->addParticleSystem(particles);
+        osg::ref_ptr<osg::Group> source = new osg::Group;
+        source->addChild(updater);
+        source->addChild(particles);
+        ASSERT_TRUE(SceneUtil::estimateRetainedEffectBytes(*source));
+        SceneUtil::CopyOp first, second;
+        osg::ref_ptr<osg::Group> a = static_cast<osg::Group*>(source->clone(first));
+        osg::ref_ptr<osg::Group> b = static_cast<osg::Group*>(source->clone(second));
+        auto* pa = dynamic_cast<NifOsg::ParticleSystem*>(a->getChild(1));
+        auto* pb = dynamic_cast<NifOsg::ParticleSystem*>(b->getChild(1));
+        auto* ua = dynamic_cast<osgParticle::ParticleSystemUpdater*>(a->getChild(0));
+        auto* ub = dynamic_cast<osgParticle::ParticleSystemUpdater*>(b->getChild(0));
+        ASSERT_NE(pa, nullptr);
+        ASSERT_NE(pb, nullptr);
+        ASSERT_NE(ua, nullptr);
+        ASSERT_NE(ub, nullptr);
+        ASSERT_NE(pa, pb);
+        ASSERT_NE(pa, particles.get());
+        ASSERT_NE(pb, particles.get());
+        ASSERT_NE(ua, ub);
+        EXPECT_EQ(ua->getParticleSystem(0), pa);
+        EXPECT_EQ(ub->getParticleSystem(0), pb);
+        EXPECT_EQ(updater->getParticleSystem(0), particles.get());
+        ASSERT_NE(pa->createParticle(nullptr), nullptr);
+        EXPECT_EQ(pa->numParticles(), 2);
+        EXPECT_EQ(pb->numParticles(), 1);
+        EXPECT_EQ(particles->numParticles(), 1);
+    }
+
     TEST(ActorRetainedMemory, IncludesHiddenRigMorphAndRetainedSourceArrays)
     {
         osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;

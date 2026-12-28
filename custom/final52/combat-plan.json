@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "baseline": "6c2f222cf7adba51981731c5ab0a8d9e0dbda324",
+  "scope": "Specialize object lighting when per-pixel shading is unreachable, retain immutable NIF particle effect sources and trace scene and render CPU time.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "ff54e910e144642da574f10a30dfbd284400b37b",
+    "apps/components_tests/sceneutil/testinstancepreparation.cpp": "6fcdc008b029b41ac8bd40b735b2e5c992a03958",
+    "apps/openmw/engine.cpp": "14ed7dcd0f41f4440e9263b95de667c03da822b3",
+    "apps/openmw/mwrender/renderingmanager.cpp": "3628b8721be172902d931e21fa866478269f45c6",
+    "components/resource/scenemanager.cpp": "5f168e734b7d31a1785f249dd0e35db196e22e70",
+    "components/resource/scenemanager.hpp": "e5dd71e3de104202adb0bb0a529d632184124235",
+    "components/sceneutil/clone.cpp": "a0420be06dc3d50221619d752a5c232ff6671540",
+    "components/sceneutil/clone.hpp": "6bb203b9735a44951ce6d0c63ee95ec3845ef1a7",
+    "components/shader/shadermanager.cpp": "3f1dba7757eb80f01a7b3c436c21f7df70bae061",
+    "custom/rc2/verify-source.py": "1b2dd4266c41e38f387f32ea89649195072fb28f",
+    "files/shaders/lib/light/objectlighting.glsl": "02892d55bfaeac4a78ba1beafb5fd2e76da482c0",
+    "scripts/test_location_rendering_shaders.py": "10f2ca88fdf331c0114a442e81f51bc985a96534"
+  }
+}

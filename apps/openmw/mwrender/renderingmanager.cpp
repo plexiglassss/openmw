@@ -58,6 +58,7 @@
 #include <components/sceneutil/workqueue.hpp>
 #include <components/sceneutil/writescene.hpp>
 
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/constants.hpp>
 
 #include <components/vfs/manager.hpp>
@@ -829,6 +830,23 @@ namespace MWRender
         mLocationRenderingProfiles.load(file, activeContent);
 
         const auto& profiles = mLocationRenderingProfiles.profiles();
+
+        // Use all loaded rules, including those for other cells and while the option is off.
+        // A future transition or toggle must never require a different compiled program.
+        const bool allowSpecialization = Misc::useCombinedPerformance()
+            && Misc::enabledUnlessZero("OPENMW_SPECIALIZE_OBJECT_LIGHTING");
+        const bool mayForcePixel = !allowSpecialization
+            || std::any_of(profiles.begin(), profiles.end(),
+                [](const auto& profile) { return profile.mShaders.mForcePerPixelLighting; });
+        auto& shaderManager = mResourceSystem->getSceneManager()->getShaderManager();
+        auto defines = shaderManager.getGlobalDefines();
+        const char* pixelMode = mayForcePixel ? "1" : "0";
+        if (defines["profileMayForcePPL"] != pixelMode)
+        {
+            defines["profileMayForcePPL"] = pixelMode;
+            shaderManager.setGlobalDefines(defines);
+        }
+
         const bool profileUsesNormalMaps = std::any_of(profiles.begin(), profiles.end(), [](const auto& profile) {
             return profile.mShaders.mAutoUseObjectNormalMaps;
         });
