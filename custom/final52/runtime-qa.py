@@ -11,7 +11,7 @@ parser=argparse.ArgumentParser()
 parser.add_argument("variant", choices=["baseline","candidate","rollback"])
 variant=parser.parse_args().variant
 exe=root/"packages"/"playtest"/"openmw.exe"
-expected="491a12dcb21c93e2bc402884be402bffdf788508d9ea74e812e5908b36b4cb09"
+expected="b8a7873742befd2e9f5649f8ca9ac6698be6ffb17016a4421596d6b3787fdbf6"
 assert hashlib.file_digest(exe.open("rb"),"sha256").hexdigest()==expected
 suite=root/"example-suite"
 cfg=suite/"settings.cfg"

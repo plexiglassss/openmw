@@ -14,10 +14,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - variant: baseline
+          - variant: candidate
             package: playtest
-            artifact: '17998519487'
-            sha256: c4f2ff873f1ff8016640baf9e3f1d7449e244aaa89581cacf1e65a0dfabcef70
+            artifact: '18010475123'
+            sha256: 471617f08ed53e410f2a69265b21986c25c9d8c956a0c6401ed7f519dde0f18b
+          - variant: rollback
+            package: playtest
+            artifact: '18010475123'
+            sha256: 471617f08ed53e410f2a69265b21986c25c9d8c956a0c6401ed7f519dde0f18b
     steps:
       - uses: actions/checkout@v6
       - name: Download and verify exact previously tested portable package
