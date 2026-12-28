@@ -6,7 +6,7 @@
     ".github/workflows/arrival-native-linux.yml": "8c12ae43699ff28487bd0a720bdc53da1b048dfe",
     ".github/workflows/push.yml": "ff49119a365113f01620db4f24bcd9ed4f8da30e",
     "apps/openmw/engine.cpp": "0b2086d20e31dd964e5e9e6cf8e380723710bdac",
-    "apps/openmw/mwlua/luamanagerimp.cpp": "c649ff3e375cf3d0be835bb1894119807841e44a",
+    "apps/openmw/mwlua/luamanagerimp.cpp": "f84e2390029026ce247f971a170e9ae889a6947e",
     "apps/openmw/mwlua/luamanagerimp.hpp": "d449bffe3ec6f37ad6fc84a7adeaf31ab669503b",
     "apps/openmw/mwrender/animation.cpp": "df3975ced8c456d88fb9ee02ad40ff0263667108",
     "apps/openmw/mwrender/animation.hpp": "fad48619124fb13b4fc90e78018877dd995140e9",

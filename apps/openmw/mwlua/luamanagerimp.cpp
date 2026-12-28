@@ -1,5 +1,4 @@
 #include <components/diagnostics/timing.hpp>
-#include <components/diagnostics/threadsample.hpp>
 #include <components/diagnostics/streaming.hpp>
 #include "luamanagerimp.hpp"
 #include <array>
@@ -57,6 +56,9 @@
 #include "playerscripts.hpp"
 #include "types/types.hpp"
 #include "userdataserializer.hpp"
+
+// Keep the Windows timing header after the renderer declarations that use near/far.
+#include <components/diagnostics/threadsample.hpp>
 
 namespace MWLua
 {
