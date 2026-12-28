@@ -419,8 +419,8 @@ jobs:
               Copy-Item -LiteralPath $src -Destination $item.path -Force
             }
           }
-          cmake --build build --target qm-files
-          if ($LASTEXITCODE) { throw 'Translation build failed' }
+          cmake --build build --target qm-files get-version
+          if ($LASTEXITCODE) { throw 'Translation or version resource build failed' }
           git fetch origin ${{ github.sha }}
           if ($LASTEXITCODE) { throw 'Missing packaging checker' }
           python -c "import hashlib,pathlib,subprocess; b=subprocess.check_output(['git','show','${{ github.sha }}:custom/rc2/verify-startup-package.py']); assert hashlib.sha256(b).hexdigest()=='680a141acc292acea81442cc0e3af0363ba27c8993faaccefbb97e1eddf2085e'; pathlib.Path('custom/rc2/verify-combat-package.py').write_bytes(b)"
