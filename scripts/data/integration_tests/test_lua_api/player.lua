@@ -512,6 +512,21 @@ testing.registerLocalTestStep('equipped weapon damages a stationary target',
         attributes.agility(self).base = agility
     end)
 
+testing.registerLocalTestStep('playback effects', function()
+    local anim=require('openmw.animation')
+    local model=types.Weapon.records['basic_dagger1h'].model
+    testing.expectEqual(type(model),'string')
+    for pass=1,2 do
+        anim.addVfx(self,model,{loop=true,vfxId='playbackLoop'})
+        anim.addVfx(self,model,{loop=true,vfxId='playbackLoop'})
+        anim.addVfx(self,model,{loop=false,vfxId='playbackOnce'})
+        for frame=1,5 do coroutine.yield() end
+        anim.removeVfx(self,'playbackLoop')
+        anim.removeVfx(self,'playbackOnce')
+        for frame=1,5 do coroutine.yield() end
+    end
+end)
+
 return {
     engineHandlers = {
         onFrame = testing.updateLocal,
