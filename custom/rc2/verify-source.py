@@ -59,6 +59,28 @@ def verify_final52(head_tree):
                   "Merged source mode changed: " + p)
     check((ROOT / "custom/rc2/source-plan.json").read_bytes()
           == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    streaming_receipt = {}
+    streaming_plan = "custom/final52/streaming-plan.json"
+    streaming_path = ROOT / streaming_plan
+    if streaming_path.exists():
+        streaming = json.loads(streaming_path.read_text())
+        anchor = "7d5e080a448fe83e1859062869a064d5ce934037"
+        check(streaming["baseline"] == anchor, "Unexpected streaming baseline")
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected = streaming["candidate_blobs"]
+        changed = {p for p in set(previous) | set(head_tree) if previous.get(p) != head_tree.get(p)}
+        check(not any(p.startswith("custom/final52/") and p.endswith("-plan.json") for p in expected),
+              "Streaming layer must preserve all earlier plans")
+        check(changed == set(expected) | {streaming_plan},
+              "Unexpected streaming delta: " + repr(sorted(changed ^ (set(expected) | {streaming_plan}))))
+        for p, sha in expected.items():
+            check(head_tree.get(p) == (previous.get(p, ("100644", ""))[0], sha),
+                  "Streaming reviewed blob differs: " + p)
+        streaming_receipt = {"streaming_baseline": anchor,
+            "streaming_source_plan_sha256": hashlib.sha256(streaming_path.read_bytes()).hexdigest(),
+            "streaming_changed_paths": len(changed)}
+        head_tree = previous
     effects_receipt = {}
     effects_plan = "custom/final52/effects-audio-plan.json"
     effects_path = ROOT / effects_plan
@@ -175,7 +197,7 @@ def verify_final52(head_tree):
               "Post-merge reviewed source differs: " + p)
     return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
             "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt}, ours
+            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt}, ours
 
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())
