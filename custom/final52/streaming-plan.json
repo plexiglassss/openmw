@@ -16,6 +16,7 @@
     "components/misc/streamingpolicy.hpp": "b2e10c46785e07051b756628f437f61b62eeb1d4",
     "components/resource/scenemanager.cpp": "3148ff3a5ce8e686d778976a26ace55205e015a1",
     "components/resource/scenemanager.hpp": "ce2970c69059fcac32f522cb0fab9af4fdb9e899",
+    "custom/performance-tests/test-preload.py": "69a78a289855b6885cf11c7e40b71d9b551acb0d",
     "custom/rc2/verify-source.py": "ded8d69db30b38da5d00bd605d2d5ade498cebcc"
   }
 }

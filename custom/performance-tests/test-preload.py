@@ -53,6 +53,7 @@ struct Manager {
 }
 namespace Misc {
 bool useCellRenderPreparation() {return true;}
+bool warmModelEstimates(){return true;}
 bool sliced=true;bool useSlicedCellPreload(){return sliced;}
 std::string_view getFileName(const Normalized& p) { auto v=p.view(); return v.substr(v.find_last_of('/')+1); }
 namespace ResourceHelpers {
@@ -74,10 +75,18 @@ struct SceneManager {
  const VFS::Manager* getVFS() {return &vfs;}
  bool getCachedTemplate(const Normalized&) {return false;}
  int cacheInstance(const Normalized&, bool) { ++renderClones; return 7; }
- int getTemplate(const Normalized& path) {
+ bool room=true,failEstimate=false;
+ int estimates=0;
+ bool hasSceneryRoom()const{return room;}
+ void warmRetentionEstimate(int){++estimates;if(failEstimate)throw std::runtime_error("optional estimate failed");}
+ struct TemplateToken {
+  operator int()const{return 1;}
+  int operator*()const{return 1;}
+ };
+ TemplateToken getTemplate(const Normalized& path) {
   requestedTemplates.insert(path.value());
   ++attempts; if(failOnce){failOnce=false;throw std::runtime_error("expected failure");}
-  ++templates; return 1;
+  ++templates; return {};
  }
 } scene;
 struct Bullet {
@@ -106,12 +115,13 @@ std::vector<int> mInstanceTickets;
 std::set<int> mPreloadedObjects;
 std::set<int> mPreloadedOwnedObjects; // RC1 owns non-OSG resources separately; routing doubles remain integer tokens.
 struct BaseWork {virtual ~BaseWork()=default;virtual void doWork(){};virtual bool doWorkSlice(){return true;}};
-struct PreloadWork:BaseWork {
+struct PreloadWork:BaseWork { explicit PreloadWork(bool scenery=false){mSceneryBegin=scenery?0:mInstanceMeshes.size();}
 '''
 tests = r'''
 };
-void run() { mTiming=std::make_shared<SceneUtil::PreparationSample>();mCollisionScales.resize(mMeshes.size(),1.f); PreloadWork work;work.doWork(); }
+void run(bool scenery=false) { mTiming=std::make_shared<SceneUtil::PreparationSample>();mCollisionScales.resize(mMeshes.size(),1.f); PreloadWork work(scenery);work.doWork(); }
 void reset() {
+ scene.room=true;scene.failEstimate=false;scene.estimates=0;
  corrections=actorCorrections=templates=instances=shapes=keys=attempts=0;
  scene.vfs.checks=0; requestedTemplates.clear(); mAbort=false; failOnce=false; abortOnInstance=false; abortOnKey=false; failKeyOnce=false;
  mTiming=std::make_shared<SceneUtil::PreparationSample>();
@@ -121,6 +131,14 @@ void reset() {
  scene.vfs.files={"meshes/a.nif","meshes/xanim.nif","meshes/xanim.kf"};
 }
 int main() {
+ reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;run(true);
+ assert(scene.estimates==1 && instances==1 && renderClones==1);
+ reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;scene.room=false;run(true);
+ assert(instances==1 && renderClones==0 && scene.estimates==1);
+ reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;scene.room=false;scene.failEstimate=true;run();
+ assert(instances==1 && renderClones==1 && scene.estimates==1);
+ reset();mMeshes={NormalizedView("a.nif")};abortOnInstance=true;run();
+ assert(instances==1 && scene.estimates==0);
  reset();mMeshes={NormalizedView("a.nif"),NormalizedView("alias.nif"),NormalizedView("a.nif")};
  mCollisionScales={0.75f,1.5f,2.f};run();
  assert((preparedScales==std::vector<float>{0.75f,1.5f,2.f}) && templates==1 && instances==3);
