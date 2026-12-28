@@ -41,9 +41,30 @@ if final_plan_path.exists():
         reviewed_updates[installed] = hashlib.sha256(new).hexdigest()
     if (root / "FINAL52-SOURCE-PLAN.json").read_bytes() != final_plan_path.read_bytes():
         raise SystemExit("Packaged final plan differs from verified source")
+# This shader has a reviewed P4 replacement. Verify the baseline, source,
+# installed plan and resulting file independently. Preserve all other pins.
+custom_updates = {}
+combat_plan = final_plan_path.with_name("combat-plan.json")
+if combat_plan.is_file():
+    source = "files/shaders/lib/light/objectlighting.glsl"
+    target = "resources/shaders/lib/light/objectlighting.glsl"
+    plan = json.loads(combat_plan.read_bytes())
+    original = "dc08f6ef7bc013fe3509583b685d2cbd2166686e60558c37f99f8255724054d8"
+    replacement = "0ae57678abc0102cf5facffc677e44904a4a7ef517d39b0c7d9932c139c9e2f4"
+    anchor = "6c2f222cf7adba51981731c5ab0a8d9e0dbda324"
+    old = subprocess.check_output(["git", "show", anchor + ":" + source], cwd=source_root)
+    new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+    blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+    if (plan.get("baseline") != anchor or baseline["stable_sha256"][target] != original
+        or hashlib.sha256(old).hexdigest() != original or hashlib.sha256(new).hexdigest() != replacement
+        or plan["candidate_blobs"][source] != blob
+        or (root / "COMBAT-SOURCE-PLAN.json").read_bytes() != combat_plan.read_bytes()
+        or (root / target).read_bytes() != new):
+        raise SystemExit("Unreviewed combat shader, baseline or plan")
+    custom_updates[target] = replacement
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
-    expected = reviewed_updates.get(name, digest)
+    expected = custom_updates.get(name, reviewed_updates.get(name, digest))
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -56,7 +77,8 @@ for name, expected in baseline["adapter_manifests"].items():
         raise SystemExit("Adapter manifest changed beyond new revision registration: " + name)
 report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_artifact": baseline["artifact"],
           "baseline_archive_sha256": baseline["archive_sha256"], "candidate_commit": commit,
-          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates),
+          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates),
+          "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),
           "scope": "File inventory and stable tool/resource bytes; new executable behavior covered by cumulative tests"}
