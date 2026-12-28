@@ -136,6 +136,9 @@ namespace Resource
         /// Look up an already published template without loading or joining pending preparation.
         osg::ref_ptr<const osg::Node> getCachedTemplate(VFS::Path::NormalizedView path) const;
 
+        bool hasSceneryRoom() const;
+        void warmRetentionEstimate(const osg::Node& source);
+
         /// Decode the uncached NIF inputs of one bounded paging batch.
         void prepareNifInputs(std::span<const VFS::Path::NormalizedView> paths, Misc::NativeJobPool& jobs,
             const std::atomic_bool* abort = nullptr);

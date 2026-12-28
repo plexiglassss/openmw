@@ -8,6 +8,8 @@
 
 #include <components/diagnostics/loading.hpp>
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/streaming.hpp>
+#include <components/misc/streamingpolicy.hpp>
 #include <components/misc/combinedperformance.hpp>
 #include <components/misc/nativejobpool.hpp>
 
@@ -1444,9 +1446,11 @@ namespace Resource
     {
         const auto base = getTemplate(path);
         {
+            Diagnostics::AssetObservation retention(path.value(), "retainConsumed");
             const std::shared_lock settingsLock(mModelSettingsMutex);
             retainConsumedModel(base);
         }
+        Diagnostics::AssetObservation instance(path.value(), "instanceOrClone");
         return getInstance(base);
     }
 
@@ -1499,6 +1503,19 @@ namespace Resource
         mRetentionEstimates.put(key, std::move(estimate), sizeof(RetentionEstimate) + sizeof(TemplateKey) + 128,
             generation);
         return bytes;
+    }
+
+    bool SceneManager::hasSceneryRoom() const
+    {
+        return mInstanceCache.getStats().mSize < Misc::scenerySoftLimit;
+    }
+
+    void SceneManager::warmRetentionEstimate(const osg::Node& source)
+    {
+        const std::shared_lock settingsLock(mModelSettingsMutex);
+        // Shares the same weak-source, model-settings and VFS revision
+        // checks used at consumption. Oversized or unsupported graphs stay out.
+        static_cast<void>(retainedModelBytes(source));
     }
 
     void SceneManager::retainConsumedModel(const osg::Node* base)

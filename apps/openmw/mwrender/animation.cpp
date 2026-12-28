@@ -1,4 +1,5 @@
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/streaming.hpp>
 #include <components/misc/combinedperformance.hpp>
 #include "animation.hpp"
 #include "locationrenderingprofiles.hpp"
@@ -1623,15 +1624,16 @@ namespace MWRender
         {
             osg::ref_ptr<osg::Node> created
                 = getModelInstance(mResourceSystem, model, baseonly, inject, defaultSkeleton);
-            mInsert->addChild(created);
+            Diagnostics::AssetObservation attach(model, "attachModel");
             mObjectRoot = created->asGroup();
             if (!mObjectRoot)
             {
-                mInsert->removeChild(created);
+                // Wrap a drawable before publishing the final root. Avoid
+                // adding, removing and re-adding a temporary child to the live graph.
                 mObjectRoot = new osg::Group;
                 mObjectRoot->addChild(created);
-                mInsert->addChild(mObjectRoot);
             }
+            mInsert->addChild(mObjectRoot);
             osg::ref_ptr<SceneUtil::Skeleton> skel = dynamic_cast<SceneUtil::Skeleton*>(mObjectRoot.get());
             if (skel)
                 mSkeleton = skel.get();

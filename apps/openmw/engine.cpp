@@ -110,6 +110,7 @@
 #include "mwstate/statemanagerimp.hpp"
 
 #include "profile.hpp"
+#include <components/diagnostics/threadsample.hpp>
 
 namespace
 {
@@ -526,6 +527,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         // must not be collected from this point on.
         {
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::GcWait);
+            Diagnostics::ThreadSample sample("finishGc");
             mLuaWorker->finishGc();
         }
 
@@ -570,6 +572,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::LuaSync);
             // Should be called after input manager update and before any change to the game world.
             // It applies to the game world queued changes from the previous frame.
+            Diagnostics::ThreadSample sample("luaSync");
             mLuaManager->synchronizedUpdate();
         }
 
@@ -723,6 +726,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
 
     {
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::LuaFinish);
+        Diagnostics::ThreadSample sample("finishUpdate");
         mLuaWorker->finishUpdate(statsEpoch, frameNumber, frameStats);
     }
 

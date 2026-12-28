@@ -57,6 +57,7 @@ file(GLOB UNITTEST_SRC_FILES
     lua/testpureworker.cpp
     misc/testresourcehelpers.cpp
     misc/testsoundresidency.cpp
+    misc/teststreamingpolicy.cpp
     misc/teststringops.cpp
 
     nifloader/testbulletnifloader.cpp

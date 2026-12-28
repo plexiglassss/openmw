@@ -24,6 +24,8 @@
 #include <components/esm3/readerscache.hpp>
 #include <components/loadinglistener/reporter.hpp>
 #include <components/misc/combinedperformance.hpp>
+#include <components/misc/streamingpolicy.hpp>
+#include <components/settings/values.hpp>
 #include <components/misc/constants.hpp>
 #include <components/misc/framestats.hpp>
 #include <components/misc/pathhelpers.hpp>
@@ -121,6 +123,14 @@ namespace MWWorld
             // bounded instance budget for objects that still get individual scene nodes.
             if (!mExterior || (ptr.getType() != ESM::REC_STAT && ptr.getType() != ESM::REC_STAT4))
                 mInstances.insert(mInstances.end(), mOut.begin() + start, mOut.end());
+            else if (mPrepareScenery)
+            {
+                // Keep normal actors and interactive objects first. Only snapshot
+                // model paths, never Ptr or mutable record data for the worker.
+                for (std::size_t i = start; i < mOut.size() && mScenery.size() < Misc::sceneryPerCell; ++i)
+                    if (!mOut[i].empty())
+                        mScenery.push_back(mOut[i]);
+            }
 
             // New actors have no runtime inventory yet. Inspect base records only:
             // do not create custom data, auto-equip, spawn, or advance the game's RNG.
@@ -167,6 +177,8 @@ namespace MWWorld
         const ESMStore& mStore;
         PreloadDependencyOptions mOptions;
         EquipmentPreloadOptions& mEquipment;
+        bool mPrepareScenery;
+        std::vector<VFS::Path::NormalizedView>& mScenery;
         std::size_t mCandidateRecordsLeft = 128;
         std::set<ESM::RefId> mPredictedActors;
         std::set<ESM::RefId> mPredictedLists;
@@ -409,12 +421,25 @@ namespace MWWorld
             std::vector<VFS::Path::NormalizedView> meshes, instanceMeshes, animationMeshes;
             EquipmentPreloadOptions equipment{
                 Settings::game().mWeaponSheathing, Settings::game().mShieldSheathing, {} };
+            std::vector<VFS::Path::NormalizedView> scenery;
+            const auto& terrainSettings = Settings::terrain();
+            const bool prepareScenery = Misc::prepareIndividualScenery()
+                && Misc::canPrepareScenery(mIsExterior, preloadInstances, terrainSettings.mDistantTerrain,
+                    Settings::groundcover().mEnabled && mCellLocation.mWorldspace == ESM::Cell::sDefaultWorldspaceId,
+                    terrainSettings.mObjectPaging, terrainSettings.mObjectPagingActiveGrid);
             ListModelsVisitor visitor{ meshes, instanceMeshes, animationMeshes, mCollisionScales, mIsExterior,
-                *MWBase::Environment::get().getESMStore(), options, equipment };
+                *MWBase::Environment::get().getESMStore(), options, equipment, prepareScenery, scenery };
             cell->forEachConst(visitor);
             // The worker must not retain views into mutable records or settings.
             mMeshes = snapshotPreloadModels(meshes);
             mInstanceMeshes = snapshotPreloadModels(instanceMeshes);
+            mSceneryBegin = mInstanceMeshes.size();
+            if (!scenery.empty())
+            {
+                auto extra = snapshotPreloadModels(scenery);
+                for (auto& path : extra)
+                    mInstanceMeshes.emplace_back(std::move(path));
+            }
             mAnimationMeshes = snapshotPreloadModels(animationMeshes);
             mSheathedMeshes = snapshotPreloadModels(equipment.mSheathedModels);
         }
@@ -520,9 +545,16 @@ namespace MWWorld
                     if (mPreloadInstances && Misc::useCellRenderPreparation()
                         && mInstanceCursor < mInstanceMeshes.size())
                     {
+                        const bool scenery = mInstanceCursor >= mSceneryBegin;
+                        if (scenery && !mSceneManager->hasSceneryRoom())
+                        {
+                            mStage = Stage::AnimationRoots;
+                            return;
+                        }
                         const auto& path = mInstanceMeshes[mInstanceCursor];
                         const auto variant = mInstanceVariant;
-                        if (++mInstanceVariant == 2)
+                        // A plain static has no animation redirect. Keep both variants for ordinary objects.
+                        if (scenery || ++mInstanceVariant == 2)
                         {
                             mInstanceVariant = 0;
                             ++mInstanceCursor;
@@ -674,7 +706,8 @@ namespace MWWorld
                 ++mTiming->mAssets;
                 mTiming->mColdAssets += !mSceneManager->getCachedTemplate(mesh);
             }
-            mPreloadedObjects.insert(mSceneManager->getTemplate(mesh));
+            auto base = mSceneManager->getTemplate(mesh);
+            mPreloadedObjects.insert(base);
             if (collision)
             {
                 if (mPreloadInstances)
@@ -683,10 +716,24 @@ namespace MWWorld
                     mPreloadedOwnedObjects.insert(mBulletShapeManager->getShape(mesh));
             }
             mLoadedMeshes.emplace(mesh);
+            // Compute the immutable graph estimate ahead of the main-thread
+            // consumer. No upload and no additional ownership or cache admission.
+            if (Misc::warmModelEstimates() && !mAbort && mLoadedMeshes.size() <= 128)
+            {
+                try
+                {
+                    mSceneManager->warmRetentionEstimate(*base);
+                }
+                catch (const std::exception&)
+                {
+                    // Optional estimate. A consumer can retry on demand.
+                }
+            }
         }
 
         Stage mStage = Stage::Terrain;
         std::size_t mMeshCursor = 0, mInstanceCursor = 0, mAnimationCursor = 0;
+        std::size_t mSceneryBegin = 0;
         std::size_t mMeshVariant = 0, mInstanceVariant = 0, mSheathedCursor = 0;
         std::map<VFS::Path::NormalizedView, std::array<VFS::Path::Normalized, 2>> mResolvedMeshes;
         std::set<VFS::Path::Normalized> mLoadedMeshes, mAnimationPaths, mAnimationRoots, mAnimationDirectories;
@@ -1242,7 +1289,13 @@ namespace MWWorld
             Loading::Reporter::WaitStats wait;
             const bool waitRequested = !mTerrainPreloadItem->isDone();
             if (waitRequested)
+            {
+                // A blocked destination request should not wait behind every
+                // cell queued for that same destination. Running jobs stay put.
+                if (Misc::prioritizeBlockingTerrain() && mWorkQueue)
+                    mWorkQueue->promoteWorkItem(mTerrainPreloadItem, true);
                 mTerrainPreloadItem->wait(listener, wait);
+            }
             mTerrainPreloadItem->reportTimings(wait, waitRequested);
         }
     }

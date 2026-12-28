@@ -7,6 +7,7 @@
 #include <components/diagnostics/exteriorarrival.hpp>
 #include <components/diagnostics/loading.hpp>
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/streaming.hpp>
 #include <components/esm4/loadcell.hpp>
 #include <components/esm4/loaddoor.hpp>
 
@@ -168,10 +169,27 @@ namespace
             Diagnostics::Scope phase("scene-object", "insert", "rendering");
             Diagnostics::Loading::Timer detail(Diagnostics::Loading::Stage::CellRendering);
             ESM::RefNum refnum = ptr.getCellRef().getRefNum();
-            if (!refnum.hasContentFile() || !std::binary_search(pagedRefs.begin(), pagedRefs.end(), refnum))
-                ptr.getClass().insertObjectRendering(ptr, model, rendering);
-            else
-                ptr.getRefData().setBaseNode(pagedNode);
+            const bool paged = refnum.hasContentFile() && std::binary_search(pagedRefs.begin(), pagedRefs.end(), refnum);
+            {
+                const char* stage = "insertObject";
+                if (Diagnostics::enabled())
+                {
+                    if (paged)
+                        stage = "insertPaged";
+                    else if (ptr.getClass().isActor())
+                        stage = "insertActor";
+                    else if (ptr.getType() == ESM::REC_STAT || ptr.getType() == ESM::REC_STAT4)
+                        stage = "insertStatic";
+                    else if (ptr.getType() == ESM::REC_DOOR || ptr.getType() == ESM::REC_DOOR4)
+                        stage = "insertDoor";
+                }
+                Diagnostics::AssetObservation measured(model.value(), stage);
+                if (paged)
+                    ptr.getRefData().setBaseNode(pagedNode);
+                else
+                    ptr.getClass().insertObjectRendering(ptr, model, rendering);
+            }
+            Diagnostics::AssetObservation orientation(model.value(), "setRotation");
             setNodeRotation(ptr, rendering, rotation);
         }
 

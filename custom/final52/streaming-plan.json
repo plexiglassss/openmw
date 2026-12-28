@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "baseline": "7d5e080a448fe83e1859062869a064d5ce934037",
+  "scope": "Blocking terrain priority, unpaged scenery instances, worker graph estimates, direct final attachment and opt-in insertion and thread timings.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "f4237774f6b335d6715a055fb143fd3d46961e49",
+    "apps/components_tests/CMakeLists.txt": "2bf17b875ea3eceef53b2cc55a3d9f08f7b9b608",
+    "apps/components_tests/misc/teststreamingpolicy.cpp": "9dd22d703e019483b097c3ec05d66f3064400c35",
+    "apps/openmw/engine.cpp": "6c74a4ca2a6a8d93f666fa88cf99e6913e82abb3",
+    "apps/openmw/mwlua/luamanagerimp.cpp": "378525cc2e95e9da0996a5fd50ced51b9cb90205",
+    "apps/openmw/mwrender/animation.cpp": "471fd17f1182385d18542a2ee8f1fbe2035a867e",
+    "apps/openmw/mwworld/cellpreloader.cpp": "ebc7f8abc16bf16eee6f83a4d10af1ed00382d66",
+    "apps/openmw/mwworld/scene.cpp": "62fc763d3ef371527d39754a838eb9768fbd98b6",
+    "components/diagnostics/streaming.hpp": "64de3762de43552d61d21292e17394d915d80780",
+    "components/diagnostics/threadsample.hpp": "1856cdf98aaf066e102c843c5676098d80e7064e",
+    "components/misc/streamingpolicy.hpp": "b2e10c46785e07051b756628f437f61b62eeb1d4",
+    "components/resource/scenemanager.cpp": "3148ff3a5ce8e686d778976a26ace55205e015a1",
+    "components/resource/scenemanager.hpp": "ce2970c69059fcac32f522cb0fab9af4fdb9e899"
+  }
+}

@@ -1,4 +1,5 @@
 #include <components/diagnostics/timing.hpp>
+#include <components/diagnostics/streaming.hpp>
 #include "luamanagerimp.hpp"
 #include <array>
 #include <components/misc/combinedperformance.hpp>
@@ -411,10 +412,19 @@ namespace MWLua
             float frameDuration = MWBase::Environment::get().getWorld()->getTimeManager()->isPaused()
                 ? 0.f
                 : MWBase::Environment::get().getFrameDuration();
-            mInputActions.update(frameDuration);
-            mMenuScripts.onFrame(frameDuration);
+            {
+                Diagnostics::AssetObservation input("LuaManager", "inputActions", "lua-sync");
+                mInputActions.update(frameDuration);
+            }
+            {
+                Diagnostics::AssetObservation menu("LuaManager", "menuFrame", "lua-sync");
+                mMenuScripts.onFrame(frameDuration);
+            }
             if (playerScripts)
+            {
+                Diagnostics::AssetObservation player("LuaManager", "playerFrame", "lua-sync");
                 playerScripts->onFrame(frameDuration);
+            }
         }
 
         for (const auto& [message, mode] : mUIMessages)
