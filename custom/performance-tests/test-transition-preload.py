@@ -28,6 +28,7 @@ code=r'''
 #include <components/sceneutil/preloadretention.hpp>
 #include <components/misc/constants.hpp>
 #include <string>
+#include <atomic>
 #include <tuple>
 #include <algorithm>
 #include <cassert>
@@ -49,7 +50,7 @@ struct CellStore {enum State {State_Unloaded,State_Preloaded,State_Loaded};State
  State getState(){return state;}bool isExterior(){return exterior;}Cell* getCell(){return &info;}};
 using PreloadItemCell=CellStore;
 namespace MWWorld {using CellStore=::CellStore;}
-struct PreloadItem {std::shared_ptr<SceneUtil::PreparationSample> mTiming;
+struct PreloadItem {std::atomic_bool mRouteGraphics{false};std::shared_ptr<SceneUtil::PreparationSample> mTiming;
  bool aborted=false;bool leading=false;
  template<class... Args> explicit PreloadItem(Args&&... args)
    : leading(std::get<sizeof...(Args)-1>(std::forward_as_tuple(args...))) {} void abort(){aborted=true;}};
@@ -66,7 +67,7 @@ struct CellPreloader {
  using PreloadMap=std::map<const CellStore*,PreloadEntry>;PreloadMap mPreloadCells;
  std::size_t mMaxCacheSize=9;int mAdded=0,mEvicted=0,mCostRetentions=0,mPriorityEvictions=0,mAdmissionRejected=0;
  std::size_t getMaxCacheSize(){return mMaxCacheSize;}std::size_t getCacheSize(){return mPreloadCells.size();}
- void preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority=SceneUtil::PreloadPriority::Speculative,bool leading=false);
+ void preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority=SceneUtil::PreloadPriority::Speculative,bool leading=false,bool routeGraphics=false);
 };
 struct WorldModel {std::map<std::pair<int,int>,CellStore> cells;int lookups=0;
  CellStore& getExterior(ESM::ExteriorCellLocation p){++lookups;auto& c=cells[{p.x,p.y}];c.info={p.x,p.y};return c;}};
@@ -79,7 +80,7 @@ struct Scene {World mWorld;Rendering mRendering;CellPreloader* mPreloader;int mH
 template<class F> void iterateOverCellsAround(int x,int y,int r,F f){for(int a=x-r;a<=x+r;++a)for(int b=y-r;b<=y+r;++b)f(a,b);}
 void sortCellsToLoad(int x,int y,std::vector<std::pair<int,int>>& cells){
  std::stable_sort(cells.begin(),cells.end(),[=](auto a,auto b){return std::abs(a.first-x)+std::abs(a.second-y)<std::abs(b.first-x)+std::abs(b.second-y);});}
-void CellPreloader::preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority,bool leading)
+void CellPreloader::preload(CellStore& cell,double timestamp,SceneUtil::PreloadPriority priority,bool leading,bool routeGraphics)
 '''
 code=code.replace('PREPARATION_SECONDS_BODY',extract(preload_header,'double preparationSeconds() const'))
 code+=extract(preload,'void CellPreloader::preload(')
@@ -93,8 +94,11 @@ int main(int argc,char** argv){
  borders.preload(side,4.,SceneUtil::PreloadPriority::ExteriorBorder);
  assert(borders.mPreloadCells.at(&near).mWorkItem->leading);
  assert(!borders.mPreloadCells.at(&side).mWorkItem->leading);
+ borders.preload(near,4.05,SceneUtil::PreloadPriority::ExteriorBorder,false,true);
+ assert(borders.mPreloadCells.at(&near).mWorkItem->mRouteGraphics);
  borders.preload(near,4.1,SceneUtil::PreloadPriority::ExteriorBorder,false);
  assert(borders.queue.jobs==2 && borders.mPreloadCells.at(&near).mWorkItem->leading);
+ assert(!borders.mPreloadCells.at(&near).mWorkItem->mRouteGraphics);
  CellPreloader p;Scene scene;scene.mPreloader=&p;CellStore center;
  scene.preloadCellWithSurroundings(center);assert(p.queue.jobs==9 && p.getCacheSize()==9);
  for(auto& [cell,e]:p.mPreloadCells){(void)cell;assert(e.mTiming && e.mTiming==e.mWorkItem->mTiming);}

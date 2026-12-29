@@ -22,6 +22,24 @@ preamble = r'''
 #include <memory>
 #include <optional>
 #include <iostream>
+#include <atomic>
+#include <unordered_set>
+#include <iterator>
+#include <mutex>
+#include <list>
+namespace osg {struct Node {};}
+namespace osgUtil {
+struct IncrementalCompileOperation {
+ struct CompileSet {std::shared_ptr<osg::Node> _subgraphToCompile;};
+ using CompileSets=std::list<std::shared_ptr<CompileSet>>;
+ std::mutex lock;
+ CompileSets items;
+ std::mutex* getToCompiledMutex(){return &lock;}
+ CompileSets& getToCompile(){return items;}
+};
+}
+osgUtil::IncrementalCompileOperation testQueue;
+const auto testRoute=std::make_shared<osg::Node>();
 using VFS::Path::Normalized;
 using VFS::Path::NormalizedView;
 int corrections=0, actorCorrections=0, templates=0, instances=0, shapes=0, keys=0, attempts=0;
@@ -73,6 +91,7 @@ std::ostream& operator<<(std::ostream& os,const CellLocation&) {return os;}
 std::atomic_bool mAbort{false};
 std::shared_ptr<SceneUtil::PreparationSample> mTiming;
 struct SceneManager {
+ osgUtil::IncrementalCompileOperation* getIncrementalCompileOperation(){return &testQueue;}
  VFS::Manager vfs;
  const VFS::Manager* getVFS() {return &vfs;}
  bool getCachedTemplate(const Normalized&) {return false;}
@@ -82,6 +101,7 @@ struct SceneManager {
  bool hasSceneryRoom()const{return room;}
  void warmRetentionEstimate(int){++estimates;if(failEstimate)throw std::runtime_error("optional estimate failed");}
  struct TemplateToken {
+  const osg::Node* get()const{return testRoute.get();}
   operator int()const{return 1;}
   int operator*()const{return 1;}
  };
@@ -117,7 +137,7 @@ std::vector<int> mInstanceTickets;
 std::set<int> mPreloadedObjects;
 std::set<int> mPreloadedOwnedObjects; // RC1 owns non-OSG resources separately; routing doubles remain integer tokens.
 struct BaseWork {virtual ~BaseWork()=default;virtual void doWork(){};virtual bool doWorkSlice(){return true;}};
-struct PreloadWork:BaseWork { explicit PreloadWork(bool scenery=false){mSceneryBegin=scenery?0:mInstanceMeshes.size();}
+struct PreloadWork:BaseWork { std::atomic_bool mRouteGraphics{false}; explicit PreloadWork(bool scenery=false){mSceneryBegin=scenery?0:mInstanceMeshes.size();}
 '''
 tests = r'''
 };
@@ -134,6 +154,19 @@ void reset() {
  scene.vfs.files={"meshes/a.nif","meshes/xanim.nif","meshes/xanim.kf"};
 }
 int main() {
+ // Keep the oldest request first, move a pending route match ahead of
+ // unrelated work and preserve all three requests.
+ {
+  using Request=osgUtil::IncrementalCompileOperation::CompileSet;
+  auto a=std::make_shared<Request>(),b=std::make_shared<Request>(),c=std::make_shared<Request>();
+  c->_subgraphToCompile=testRoute;
+  testQueue.items={a,b,c};
+  reset();mMeshes={NormalizedView("a.nif")};mCollisionScales={1.f};
+  PreloadWork work;work.mRouteGraphics=true;work.doWork();
+  assert(testQueue.items.size()==3 && testQueue.items.front()==a
+    && *std::next(testQueue.items.begin())==c && testQueue.items.back()==b);
+  testQueue.items.clear();
+ }
  // Leading border jobs reserve the extra scenery pass until animations finish.
  reset();mLeading=true;mPreloadAdditionalAnimations=true;
  mMeshes.assign(96,NormalizedView("a.nif"));mInstanceMeshes=mMeshes;

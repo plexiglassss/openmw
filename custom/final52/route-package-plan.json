@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "baseline": "0151dee735e4eecec0504088a0763b138beb3bbf",
+  "scope": "Extend isolated tests with route queue, prediction refresh and paging state. No engine changes.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "74cfce5ea3fdcec6abd5eb81e6fbf1d2510bc785",
+    "custom/cell-streaming/test-scenery-handover.py": "ea0f984515a80906b92f775b704984df0e74a00e",
+    "custom/performance-tests/test-preload.py": "89ea5b7d24ba3e9fd380f6891ed5fc243d06b28b",
+    "custom/performance-tests/test-transition-preload.py": "2d8c55e602529753fca88ed96072d841fba6f52d",
+    "custom/rc2/verify-source.py": "0d8d7de239b6ccd6e1ba3a24777eb921f66af02c"
+  }
+}
