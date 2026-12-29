@@ -1,0 +1,115 @@
+name: P12 isolated graphics regression
+on:
+  push:
+    branches: [test/0.52-route-graphics-20261229]
+  workflow_dispatch:
+env:
+  CUMULATIVE_COMMIT: ${{ github.sha }}
+permissions:
+  contents: read
+jobs:
+  GLRegression:
+    if: github.head_ref != 'fix/windows-package-20261106'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.CUMULATIVE_COMMIT }}
+      - name: Install headless GL test dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgl-dev libegl-dev libegl1 libgl1-mesa-dri libopenscenegraph-dev libgtest-dev libyaml-cpp-dev g++
+      - name: Parse the actual Lumenaire output with the production shared-profile reader
+        run: |
+          g++ -std=c++20 -O2 -pthread -I. custom/automatic-lighting/verify-generated-profile.cpp \
+            apps/openmw/mwrender/locationrenderingprofiles.cpp components/debug/debuglog.cpp \
+            components/files/conversion.cpp -lyaml-cpp -o verify-generated-profile
+          ./verify-generated-profile custom/automatic-lighting/fixtures/location-rendering.yaml
+      - name: Exercise production scenery handover and detached static preparation
+        run: |
+          g++ -std=c++20 -O2 -pthread -Wall -Wextra -Werror -I. custom/performance-tests/loading.cpp -o loading-diagnostics-test
+          ./loading-diagnostics-test
+          python3 custom/performance-tests/test-template-diagnostics.py --output template-diagnostics-linux.json
+          python3 custom/cell-streaming/test-scenery-handover.py
+          python3 custom/cell-streaming/test-static-preload.py
+          python3 custom/cell-streaming/test-batch-planning.py
+          python3 custom/terrain-preparation/test-planning.py
+          python3 custom/terrain-preparation/test-chunks.py
+          python3 custom/performance-tests/test-transition-preload.py
+      - name: Verify complete scenery handover with actual graphics compilation
+        run: |
+          g++ -std=c++20 -O2 -pthread -I. custom/cell-streaming/scenery-graphics.cpp \
+            components/sceneutil/compilepriority.cpp components/sceneutil/gameplaycompile.cpp components/terrain/buffercache.cpp -losgUtil -losg -lOpenThreads \
+            -lGL -lEGL -lgtest_main -lgtest -o scenery-graphics-tests
+          LIBGL_ALWAYS_SOFTWARE=1 ./scenery-graphics-tests --gtest_output=xml:scenery-native-gl-tests.xml
+          python3 custom/terrain-preparation/verify-tests.py --graphics scenery-native-gl-tests.xml --output terrain-gl-verification.json
+      - name: Reproduce and verify loading progress and framebuffer retention
+        run: python3 custom/frame-generation/tests/frame_contents_gl.py /usr/include
+      - name: Verify frame-numbered loading and save captures on actual OSG and Mesa
+        run: python3 custom/loading-frame-copy/test-frame-copy.py --graphics --output loading-frame-copy-gl.json
+      - name: Exercise location rendering shaders on Mesa
+        run: python3 scripts/test_location_rendering_shaders.py
+      - name: Compare production GPU skinning shaders with CPU deformation
+        run: python3 scripts/test_gpu_skinning.py
+      - name: Exercise native rig lifecycle and actual OSG draw fallbacks
+        run: |
+          g++ -std=c++20 -O2 -ffunction-sections -fdata-sections -pthread -I. \
+            custom/gpu-skinning/tests/render.cpp components/sceneutil/riggeometry.cpp \
+            components/sceneutil/skeleton.cpp components/sceneutil/shadowsbin.cpp components/debug/debuglog.cpp \
+            -Wl,--gc-sections -losgUtil -losg -lOpenThreads -lGL -lEGL -lgtest_main -lgtest -o gpu-skinning-render-tests
+          ./gpu-skinning-render-tests --gtest_output=xml:gpu-skinning-native-gl-tests.xml
+      - uses: actions/upload-artifact@v6
+        with:
+          name: location-rendering-shaders-${{ env.CUMULATIVE_COMMIT }}
+          path: |
+            loading-frame-copy-gl.json
+            location-rendering-shader-tests.json
+            gpu-skinning-gl-tests.json
+            gpu-skinning-native-gl-tests.xml
+            scenery-native-gl-tests.xml
+            scenery-handover-tests.json
+            static-resource-preload-tests.json
+            batch-planning-tests.json
+            terrain-planning-tests.json
+            terrain-chunk-tests.json
+            terrain-gl-verification.json
+          if-no-files-found: error
+  FrameGeneration:
+    if: github.head_ref != 'fix/windows-package-20261106'
+    needs: GLRegression
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ env.CUMULATIVE_COMMIT }}
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Configure and build modified Frame Generation
+        shell: pwsh
+        run: |
+          cmake -S custom/frame-generation -B fg-build -A x64 -DCMAKE_POLICY_VERSION_MINIMUM=3.5
+          if ($LASTEXITCODE) { throw "FG configure failed" }
+          cmake --build fg-build --config Release --parallel
+          if ($LASTEXITCODE) { throw "FG build failed" }
+      - name: Verify DLL and assemble install package with source
+        shell: pwsh
+        run: |
+          cl /nologo /EHsc custom/frame-generation/tests/proxy_smoke.cpp /Fe:fg-proxy-test.exe
+          if ($LASTEXITCODE) { throw "Smoke test compile failed" }
+          ./fg-proxy-test.exe "$PWD/fg-build/Release/version.dll"
+          if ($LASTEXITCODE) { throw "DLL load/export forwarding test failed" }
+          New-Item -ItemType Directory -Force fg-package/source | Out-Null
+          Copy-Item fg-build/Release/version.dll fg-package/
+          Copy-Item custom/frame-generation/openmw_fg.ini fg-package/openmw_fg.example.ini
+          Copy-Item custom/frame-generation/INSTALL-CUSTOM.txt fg-package/README.txt
+          Copy-Item custom/frame-generation/PATCH_NOTES.txt fg-package/
+          Copy-Item custom/frame-generation/LICENSE fg-package/
+          Copy-Item custom/frame-generation/LOADING-CONTINUITY-AUDIT.md fg-package/
+          Copy-Item custom/frame-generation/LOADING-PROGRESS-REPAIR.md fg-package/
+          Copy-Item custom/frame-generation/SHUTDOWN-REPAIR.md fg-package/
+          Copy-Item custom/frame-generation/* fg-package/source/ -Recurse
+          "Commit ${{ env.CUMULATIVE_COMMIT }}`nRun ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}`n" | Set-Content fg-package/BUILD-ID.txt
+          Get-FileHash fg-package/version.dll -Algorithm SHA256 | Format-List | Out-File fg-package/SHA256.txt
+      - uses: actions/upload-artifact@v6
+        with:
+          name: cumulative-frame-generation-validation-${{ env.CUMULATIVE_COMMIT }}
+          path: fg-package/
+          if-no-files-found: error
+

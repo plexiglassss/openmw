@@ -76,7 +76,7 @@ struct ObjectPaging {
  void drain();
 };
 ''' + '\n'.join(extract(s) + ';' for s in [
-    '    struct ObjectPaging::PendingCompile', '    struct ObjectPaging::SceneryBridge',
+    '        struct PagedTemplateWork', '    struct ObjectPaging::PendingCompile', '    struct ObjectPaging::SceneryBridge',
     '    struct ObjectPaging::SceneryState', '    struct ObjectPaging::ScenerySnapshot',
     '    struct ObjectPaging::AsyncState']) + r'''
 ObjectPaging::ObjectPaging(){mScenery=std::make_unique<SceneryState>();mAsync=std::make_unique<AsyncState>(queue);}
