@@ -83,6 +83,7 @@ namespace MWRender
         InventoryPreview(osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character);
 
         void updatePtr(const MWWorld::Ptr& ptr);
+        void setDrawDeferred(bool deferred);
 
         void update(); // Render preview again, e.g. after changed equipment
         void setViewport(int sizeX, int sizeY);

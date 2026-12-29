@@ -21,11 +21,13 @@
 #include <boost/geometry.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <format>
 #include <optional>
 #include <set>
 #include <tuple>
 #include <type_traits>
+#include <utility>
 
 namespace DetourNavigator
 {
@@ -39,6 +41,12 @@ namespace DetourNavigator
         bool useNavigationProgressUnlock()
         {
             static const bool enabled = Misc::enabledUnlessZero("OPENMW_NAV_PROGRESS_UNLOCK");
+            return Misc::useCombinedPerformance() && enabled;
+        }
+
+        bool useRequiredAssist()
+        {
+            static const bool enabled = Misc::enabledUnlessZero("OPENMW_NAV_REQUIRED_ASSIST");
             return Misc::useCombinedPerformance() && enabled;
         }
 
@@ -176,7 +184,11 @@ namespace DetourNavigator
         if (it == mIndex.qend())
             return std::nullopt;
 
-        const UpdatingMap::iterator mapIt = it->second;
+        return takeFront(it->second);
+    }
+
+    JobIt SpatialJobQueue::takeFront(UpdatingMap::iterator mapIt)
+    {
         std::deque<JobIt>& tileJobs = mapIt->second;
         JobIt result = tileJobs.front();
         tileJobs.pop_front();
@@ -185,11 +197,50 @@ namespace DetourNavigator
 
         if (tileJobs.empty())
         {
+            mIndex.remove(IndexValue(IndexPoint(mapIt->first.x(), mapIt->first.y()), mapIt));
             mValues.erase(mapIt);
-            mIndex.remove(*it);
         }
 
         return result;
+    }
+
+    std::optional<JobIt> SpatialJobQueue::popRequired(TilePosition playerTile, int distance,
+        const AgentTileSet& present, const AgentTileSet& processing)
+    {
+        if (mSize == 0)
+            return std::nullopt;
+        const auto take = [&](int dx, int dy) -> std::optional<JobIt> {
+            const auto x = std::int64_t(playerTile.x()) + dx;
+            const auto y = std::int64_t(playerTile.y()) + dy;
+            if (!std::in_range<int>(x) || !std::in_range<int>(y))
+                return std::nullopt;
+            const auto it = mValues.find(TilePosition(static_cast<int>(x), static_cast<int>(y)));
+            if (it == mValues.end())
+                return std::nullopt;
+            // Respect the per-tile queue. A returning DB read already owns its tile lock.
+            const Job& job = *it->second.front();
+            const auto key = getAgentAndTile(job);
+            if (present.contains(key) || (job.mRecastMesh == nullptr && processing.contains(key)))
+                return std::nullopt;
+            return takeFront(it);
+        };
+        // Visit exactly the near Manhattan rings in readiness order. Bound lock
+        // time for custom radii. Regular workers and the wait still cover the full radius.
+        for (int ring = 0; ring < std::min(distance, 8); ++ring)
+        {
+            for (int dx = -ring; dx <= ring; ++dx)
+            {
+                const int dy = ring - std::abs(dx);
+                if (auto job = take(dx, dy))
+                    return job;
+                if (dy != 0)
+                {
+                    if (auto job = take(dx, -dy))
+                        return job;
+                }
+            }
+        }
+        return std::nullopt;
     }
 
     void SpatialJobQueue::update(TilePosition playerTile, int maxTiles, std::vector<JobIt>& removing)
@@ -296,6 +347,17 @@ namespace DetourNavigator
     {
         for (std::size_t i = 0; i < mSettings.get().mAsyncNavMeshUpdaterThreads; ++i)
             mThreads.emplace_back([&] { process(); });
+        if (useRequiredAssist() && !mThreads.empty() && settings.mWaitUntilMinDistanceToPlayer > 0)
+        {
+            try
+            {
+                mThreads.emplace_back([this] { process(true); });
+            }
+            catch (const std::exception& e)
+            {
+                Log(Debug::Warning) << "Navigation helper unavailable: " << e.what();
+            }
+        }
     }
 
     AsyncNavMeshUpdater::~AsyncNavMeshUpdater()
@@ -353,6 +415,8 @@ namespace DetourNavigator
 
         if (mWaiting.hasJob())
             mHasJob.notify_all();
+        if (mRequiredWaiters != 0)
+            mRequiredReady.notify_one();
 
         lock.unlock();
 
@@ -381,6 +445,7 @@ namespace DetourNavigator
         std::unique_lock<std::mutex> lock(mMutex);
         mWaiting.clear();
         mHasJob.notify_all();
+        mRequiredReady.notify_all();
         lock.unlock();
         for (auto& thread : mThreads)
             if (thread.joinable())
@@ -420,14 +485,25 @@ namespace DetourNavigator
             listener->setLabel("#{OMWEngine:BuildingNavigationMesh}");
             listener->setProgressRange(maxProgress);
         }
+        const auto pollRequired = [&](std::unique_lock<std::mutex>& held) {
+            if (!useRequiredAssist())
+                return mDone.wait_for(held, std::chrono::milliseconds(20), isDone);
+            // All changes to the waiter count are made under mMutex, and only
+            // around the timed wait. No listener or draw can leak an active request.
+            ++mRequiredWaiters;
+            mRequiredReady.notify_one();
+            const bool done = mDone.wait_for(held, std::chrono::milliseconds(20), isDone);
+            --mRequiredWaiters;
+            return done;
+        };
         const auto waitForTiles = [&] {
             Diagnostics::Scope poll("scene", "arrival", "navigationPoll");
             if (!unlockForProgress)
-                return mDone.wait_for(lock, std::chrono::milliseconds(20), isDone);
+                return pollRequired(lock);
             // Always check the original predicate under mMutex before sleeping, including
             // when the last required job finished during a draw and we missed its signal.
             std::unique_lock<std::mutex> pollLock(mMutex);
-            return mDone.wait_for(pollLock, std::chrono::milliseconds(20), isDone);
+            return pollRequired(pollLock);
         };
         while (!waitForTiles())
         {
@@ -477,14 +553,20 @@ namespace DetourNavigator
         return result;
     }
 
-    void AsyncNavMeshUpdater::process() noexcept
+    void AsyncNavMeshUpdater::process(bool requiredOnly) noexcept
     {
         Log(Debug::Debug) << "Start process navigator jobs by thread=" << std::this_thread::get_id();
-        Misc::setCurrentThreadIdlePriority();
+        // Only the worker serving a blocked load runs at ordinary priority.
+        if (!requiredOnly)
+            Misc::setCurrentThreadIdlePriority();
         while (!mShouldStop)
         {
-            if (JobIt job = getNextJob(); job != mJobs.end())
+            if (const auto next = requiredOnly ? getRequiredJob() : getNextJob())
             {
+                const JobIt job = *next;
+                std::optional<Diagnostics::Scope> timing;
+                if (requiredOnly)
+                    timing.emplace("navigation", "required", "assistTile");
                 try
                 {
                     const JobStatus status = processJob(*job);
@@ -521,7 +603,7 @@ namespace DetourNavigator
                     removeJob(job);
                 }
             }
-            else
+            else if (!requiredOnly)
             {
                 cleanupLastUpdates();
             }
@@ -730,7 +812,7 @@ namespace DetourNavigator
         return isSuccess(status) ? JobStatus::Done : JobStatus::Fail;
     }
 
-    JobIt AsyncNavMeshUpdater::getNextJob() noexcept
+    std::optional<JobIt> AsyncNavMeshUpdater::getNextJob() noexcept
     {
         std::unique_lock<std::mutex> lock(mMutex);
 
@@ -744,22 +826,45 @@ namespace DetourNavigator
         {
             if (mJobs.empty())
                 mDone.notify_all();
-            return mJobs.end();
+            return std::nullopt;
         }
 
         if (shouldStop)
-            return mJobs.end();
+            return std::nullopt;
 
         const TilePosition playerTile = *mPlayerTile.lockConst();
 
-        JobIt job = mJobs.end();
-
         if (const std::optional<JobIt> nextJob = mWaiting.pop(playerTile))
-            job = *nextJob;
+        {
+            if (mRequiredWaiters != 0 && (*nextJob)->mChangeType == ChangeType::remove)
+                mRequiredReady.notify_one();
+            return claimJob(*nextJob);
+        }
+        return std::nullopt;
+    }
 
-        if (job == mJobs.end())
-            return job;
+    std::optional<JobIt> AsyncNavMeshUpdater::getRequiredJob() noexcept
+    {
+        std::unique_lock lock(mMutex);
+        while (!mShouldStop)
+        {
+            if (mRequiredWaiters != 0)
+            {
+                const TilePosition playerTile = *mPlayerTile.lockConst();
+                const auto next = mWaiting.popRequired(playerTile, mSettings.get().mWaitUntilMinDistanceToPlayer,
+                    mPresentTiles, *mProcessingTiles.lockConst());
+                if (next)
+                    return claimJob(*next);
+            }
+            mRequiredReady.wait(lock);
+        }
+        return std::nullopt;
+    }
 
+    // Both callers hold mMutex. The ordinary worker and the helper use the
+    // same tile exclusion, update interval, DB continuation and retry paths.
+    std::optional<JobIt> AsyncNavMeshUpdater::claimJob(JobIt job) noexcept
+    {
         Log(Debug::Debug) << "Pop job " << job->mId << " by thread=" << std::this_thread::get_id();
 
         if (job->mRecastMesh != nullptr)
@@ -770,7 +875,7 @@ namespace DetourNavigator
             Log(Debug::Debug) << "Failed to lock tile by job " << job->mId;
             job->mProcessTime = std::chrono::steady_clock::now() + mSettings.get().mMinUpdateInterval;
             mWaiting.push(job);
-            return mJobs.end();
+            return std::nullopt;
         }
 
         if (job->mChangeType == ChangeType::update)
@@ -791,12 +896,22 @@ namespace DetourNavigator
     void AsyncNavMeshUpdater::unlockTile(
         std::size_t jobId, const AgentBounds& agentBounds, const TilePosition& changedTile)
     {
-        auto locked = mProcessingTiles.lock();
-        locked->erase(std::tie(agentBounds, changedTile));
-        Log(Debug::Debug) << "Unlocked tile by job " << jobId << " agent=" << agentBounds << " changedTile=("
-                          << changedTile << ")";
-        if (locked->empty())
-            mProcessed.notify_all();
+        {
+            auto locked = mProcessingTiles.lock();
+            locked->erase(std::tie(agentBounds, changedTile));
+            Log(Debug::Debug) << "Unlocked tile by job " << jobId << " agent=" << agentBounds << " changedTile=("
+                              << changedTile << ")";
+            if (locked->empty())
+                mProcessed.notify_all();
+        }
+        // Drop both tile locks before taking the queue lock. The waiter always
+        // rechecks the original predicate and still has its timed progress poll.
+        if (mRequiredWaiters != 0 && getManhattanDistance(changedTile, *mPlayerTile.lockConst())
+                < mSettings.get().mWaitUntilMinDistanceToPlayer)
+        {
+            const std::lock_guard lock(mMutex);
+            mDone.notify_all();
+        }
     }
 
     std::size_t AsyncNavMeshUpdater::getTotalJobs() const
@@ -826,6 +941,8 @@ namespace DetourNavigator
         const std::lock_guard lock(mMutex);
         mWaiting.push(job);
         mHasJob.notify_all();
+        if (mRequiredWaiters != 0)
+            mRequiredReady.notify_one();
     }
 
     void AsyncNavMeshUpdater::removeJob(JobIt job)

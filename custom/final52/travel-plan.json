@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "baseline": "e7fb9f1a876d67ba03c229c45ecd2bc12159b536",
+  "scope": "Assist required navigation during loading. Defer unused inventory previews. Split long resource cache sweeps. Avoid repeated animation group scans and actor lookups. Preserve the prior engine and mod layers.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "9f3044df3837850c459947496d8ccbb4529bdcfc",
+    ".github/workflows/travel-native-linux.yml": "6fbb3ab875695839474cc425811d6c0781dd1b66",
+    "apps/openmw/mwgui/inventorywindow.cpp": "d6bf15f236cc4a326a6896ce623b5d4798596752",
+    "apps/openmw/mwrender/animation.cpp": "e4e7fb2b5597cfa2814bdbdfc54df922d38747e4",
+    "apps/openmw/mwrender/characterpreview.cpp": "60dbd4a9f034ddd12917c8355d93f1d0f65481de",
+    "apps/openmw/mwrender/characterpreview.hpp": "0a9bd3448323e45ed85ffc4eaefbc252ce7a6d3a",
+    "apps/openmw/mwrender/objects.cpp": "e8e3e205df9f93160f5ed824a4dd36da328e9fff",
+    "apps/openmw/mwrender/objects.hpp": "65238479a6cc45dee53c5fb665aadc1f902b5d12",
+    "components/detournavigator/asyncnavmeshupdater.cpp": "4188f36dc3ebb3a66f4be5691cdfb6c2b34d9ebe",
+    "components/detournavigator/asyncnavmeshupdater.hpp": "23dd6d363be8d67d384725d22a49eaa83dd01e14",
+    "components/misc/combinedperformance.hpp": "ded1af15ab93a341a7d6223a42b516924fcc3e8d",
+    "components/resource/objectcache.hpp": "51cd6871f19002e8eae22e7c2dfb9d7d0281879a",
+    "components/sceneutil/textkeymap.hpp": "7289171c15a3bfcec3bfb54d95a22ff4f85c8449",
+    "custom/rc2/verify-source.py": "e0853e7766c62c67c3126c0e4eb81ac826c734f5"
+  }
+}

@@ -13,6 +13,7 @@
 #include <osg/Texture2D>
 
 #include <components/diagnostics/loading.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/strings/algorithm.hpp>
 
 #include <components/settings/values.hpp>
@@ -175,6 +176,12 @@ namespace MWGui
         mPaperDollEquipment.clear();
         mPaperDollViewport = {};
         mPtr = MWBase::Environment::get().getWorld()->getPlayerPtr();
+        // The first view of a loaded character can include a full 512x1024
+        // offscreen portrait even when neither consumer is showing it. Retain
+        // all model, equipment and UI updates. Only gate the offscreen draw.
+        static const bool deferHidden = Misc::useCombinedPerformance()
+            && Misc::enabledUnlessZero("OPENMW_RELOAD_HIDDEN_PREVIEW");
+        mPreview->setDrawDeferred(deferHidden && !isVisible());
         auto tradeModel = std::make_unique<TradeItemModel>(std::make_unique<InventoryItemModel>(mPtr), MWWorld::Ptr());
         mTradeModel = tradeModel.get();
 
@@ -520,6 +527,7 @@ namespace MWGui
 
         if (!mPtr.isEmpty())
         {
+            mPreview->setDrawDeferred(false);
             updateEncumbranceBar();
             mItemView->update();
             notifyContentChanged();
@@ -1020,6 +1028,10 @@ namespace MWGui
 
     MyGUI::ITexture* InventoryWindow::paperDollTexture() const
     {
+        // A Lua paper doll can replace the entire native inventory window.
+        // Its texture is requested during layout and on each visible frame.
+        if (!mPtr.isEmpty())
+            mPreview->setDrawDeferred(false);
         return mPreviewTexture.get();
     }
 

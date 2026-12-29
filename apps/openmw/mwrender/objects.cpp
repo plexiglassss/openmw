@@ -99,6 +99,7 @@ namespace MWRender
 
     Objects::~Objects()
     {
+        mActorAnimations.clear();
         mObjects.clear();
         mObjectsByCell.clear();
 
@@ -213,6 +214,8 @@ namespace MWRender
         ActorAnimation* listener = anim.get();
         if (mObjects.emplace(ptr.mRef, std::move(anim)).second)
         {
+            if (Misc::useAnimationQueries())
+                mActorAnimations.emplace(ptr.mRef, listener);
             listener->setNegativeLightTracker(mNegativeLightTracker);
             if (Misc::useCellObjectIndex())
                 mObjectsByCell.set(ptr.mRef, ptr.getCell());
@@ -230,6 +233,8 @@ namespace MWRender
             mObjects.emplace(ptr.mRef,
                 std::make_unique<ESM4NpcAnimation>(
                     ptr, osg::ref_ptr<osg::Group>(ptr.getRefData().getBaseNode()), mResourceSystem));
+            if (Misc::useAnimationQueries())
+                mActorAnimations.emplace(ptr.mRef, mObjects.at(ptr.mRef).get());
             mObjects.at(ptr.mRef)->setNegativeLightTracker(mNegativeLightTracker);
             if (Misc::useCellObjectIndex())
                 mObjectsByCell.set(ptr.mRef, ptr.getCell());
@@ -242,6 +247,8 @@ namespace MWRender
             NpcAnimation* listener = anim.get();
             if (mObjects.emplace(ptr.mRef, std::move(anim)).second)
             {
+                if (Misc::useAnimationQueries())
+                    mActorAnimations.emplace(ptr.mRef, listener);
                 listener->setNegativeLightTracker(mNegativeLightTracker);
                 if (Misc::useCellObjectIndex())
                     mObjectsByCell.set(ptr.mRef, ptr.getCell());
@@ -260,6 +267,8 @@ namespace MWRender
         if (iter != mObjects.end())
         {
             iter->second->removeFromScene();
+            if (Misc::useAnimationQueries())
+                mActorAnimations.erase(iter->first);
             mUnrefQueue.push(std::move(iter->second));
             mObjectsByCell.erase(iter->first);
             mObjects.erase(iter);
@@ -296,6 +305,8 @@ namespace MWRender
             }
 
             iter->second->removeFromScene();
+            if (Misc::useAnimationQueries())
+                mActorAnimations.erase(iter->first);
             mUnrefQueue.push(std::move(iter->second));
             ++mUnloadRemoved;
             return mObjects.erase(iter);
@@ -378,22 +389,26 @@ namespace MWRender
         stats.setAttribute(frameNumber, "Cell Unload Objects Removed", static_cast<double>(mUnloadRemoved));
     }
 
+    Animation* Objects::findAnimation(const MWWorld::LiveCellRefBase* ref) const
+    {
+        if (Misc::useAnimationQueries())
+        {
+            const auto actor = mActorAnimations.find(ref);
+            if (actor != mActorAnimations.end())
+                return actor->second;
+        }
+        const auto iter = mObjects.find(ref);
+        return iter == mObjects.end() ? nullptr : iter->second.get();
+    }
+
     Animation* Objects::getAnimation(const MWWorld::Ptr& ptr)
     {
-        PtrAnimationMap::const_iterator iter = mObjects.find(ptr.mRef);
-        if (iter != mObjects.end())
-            return iter->second.get();
-
-        return nullptr;
+        return findAnimation(ptr.mRef);
     }
 
     const Animation* Objects::getAnimation(const MWWorld::ConstPtr& ptr) const
     {
-        PtrAnimationMap::const_iterator iter = mObjects.find(ptr.mRef);
-        if (iter != mObjects.end())
-            return iter->second.get();
-
-        return nullptr;
+        return findAnimation(ptr.mRef);
     }
 
     void Objects::setOcclusionCuller(

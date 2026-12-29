@@ -66,6 +66,7 @@ namespace DetourNavigator
     };
 
     using JobIt = std::list<Job>::iterator;
+    using AgentTileSet = std::set<std::tuple<AgentBounds, TilePosition>>;
 
     class SpatialJobQueue
     {
@@ -78,12 +79,17 @@ namespace DetourNavigator
 
         std::optional<JobIt> pop(TilePosition playerTile);
 
+        std::optional<JobIt> popRequired(TilePosition playerTile, int distance,
+            const AgentTileSet& present, const AgentTileSet& processing);
+
         void update(TilePosition playerTile, int maxTiles, std::vector<JobIt>& removing);
 
     private:
         using IndexPoint = boost::geometry::model::point<int, 2, boost::geometry::cs::cartesian>;
         using UpdatingMap = std::map<TilePosition, std::deque<JobIt>>;
         using IndexValue = std::pair<IndexPoint, UpdatingMap::iterator>;
+
+        JobIt takeFront(UpdatingMap::iterator mapIt);
 
         std::size_t mSize = 0;
         UpdatingMap mValues;
@@ -110,6 +116,16 @@ namespace DetourNavigator
 
         std::optional<JobIt> pop(
             TilePosition playerTile, std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
+
+        std::optional<JobIt> popRequired(TilePosition playerTile, int distance,
+            const AgentTileSet& present, const AgentTileSet& processing)
+        {
+            // Detour may need these slots before it can add new tiles. Delayed work
+            // also remains exclusively with the ordinary queue and its time checks.
+            if (!mRemoving.empty())
+                return std::nullopt;
+            return mUpdating.popRequired(playerTile, distance, present, processing);
+        }
 
         void update(TilePosition playerTile, int maxTiles,
             std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now());
@@ -219,6 +235,8 @@ namespace DetourNavigator
         std::atomic_bool mShouldStop;
         mutable std::mutex mMutex;
         std::condition_variable mHasJob;
+        std::condition_variable mRequiredReady;
+        std::atomic_size_t mRequiredWaiters{ 0 };
         std::condition_variable mDone;
         std::condition_variable mProcessed;
         std::list<Job> mJobs;
@@ -234,7 +252,7 @@ namespace DetourNavigator
         std::atomic_size_t mDbGetTileHits{ 0 };
         std::atomic_size_t mPostedCount{ 0 };
 
-        void process() noexcept;
+        void process(bool requiredOnly = false) noexcept;
 
         JobStatus processJob(Job& job);
 
@@ -247,7 +265,9 @@ namespace DetourNavigator
         inline JobStatus handleUpdateNavMeshStatus(UpdateNavMeshStatus status, const Job& job,
             const GuardedNavMeshCacheItem& navMeshCacheItem, const RecastMesh& recastMesh);
 
-        inline JobIt getNextJob() noexcept;
+        inline std::optional<JobIt> getNextJob() noexcept;
+        std::optional<JobIt> getRequiredJob() noexcept;
+        std::optional<JobIt> claimJob(JobIt job) noexcept;
 
         void postThreadJob(JobIt job, std::deque<JobIt>& queue);
 

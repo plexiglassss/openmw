@@ -70,6 +70,18 @@ namespace MWRender
                 traverse(node, nv);
 
                 nv->setFrameStamp(previousFramestamp);
+
+                // Keep the pose and traversal number current for picking. Mask the
+                // RTT only after this update and before the following cull.
+                if (mDrawDeferred)
+                {
+                    node->setNodeMask(0);
+                    if (!mSkippedDraw)
+                    {
+                        mSkippedDraw = true;
+                        Log(Debug::Info) << "Inventory preview: deferred hidden draw";
+                    }
+                }
             }
             else
             {
@@ -79,10 +91,20 @@ namespace MWRender
 
         void redrawNextFrame() { mRendered = false; }
 
+        bool setDrawDeferred(bool deferred)
+        {
+            mDrawDeferred = deferred;
+            const bool resume = !deferred && mSkippedDraw;
+            mSkippedDraw = false;
+            return resume;
+        }
+
         unsigned int getLastRenderedFrame() const { return mLastRenderedFrame; }
 
     private:
         bool mRendered;
+        bool mDrawDeferred = false;
+        bool mSkippedDraw = false;
         unsigned int mLastRenderedFrame;
         osg::ref_ptr<osg::Node> mSubgraph;
     };
@@ -361,6 +383,15 @@ namespace MWRender
         osg::Group* parent, Resource::ResourceSystem* resourceSystem, const MWWorld::Ptr& character)
         : CharacterPreview(parent, resourceSystem, character, 512, 1024, osg::Vec3f(0, 700, 71), osg::Vec3f(0, 0, 71))
     {
+    }
+
+    void InventoryPreview::setDrawDeferred(bool deferred)
+    {
+        if (mDrawOnceCallback->setDrawDeferred(deferred))
+        {
+            Log(Debug::Info) << "Inventory preview: resumed on texture demand";
+            redraw();
+        }
     }
 
     void InventoryPreview::setViewport(int sizeX, int sizeY)

@@ -6,6 +6,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include <components/sceneutil/cellobjectindex.hpp>
@@ -61,6 +62,9 @@ namespace MWRender
         typedef std::map<const MWWorld::CellStore*, osg::ref_ptr<osg::Group>> CellMap;
         CellMap mCellSceneNodes;
         PtrAnimationMap mObjects;
+        // Non-owning index of the actor subset of mObjects, keyed by the same live reference.
+        // Only scene insertion and removal write here. Animation state is always read live.
+        std::unordered_map<const MWWorld::LiveCellRefBase*, Animation*> mActorAnimations;
         SceneUtil::CellObjectIndex<const MWWorld::LiveCellRefBase*, const MWWorld::CellStore*> mObjectsByCell;
         std::size_t mUnloadVisited = 0;
         std::size_t mUnloadRemoved = 0;
@@ -70,6 +74,7 @@ namespace MWRender
         std::shared_ptr<NegativeLightTracker> mNegativeLightTracker;
 
         void insertBegin(const MWWorld::Ptr& ptr);
+        Animation* findAnimation(const MWWorld::LiveCellRefBase* ref) const;
 
     public:
         Objects(Resource::ResourceSystem* resourceSystem, const osg::ref_ptr<osg::Group>& rootNode,

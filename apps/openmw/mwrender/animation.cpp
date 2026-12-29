@@ -169,8 +169,9 @@ namespace
         // but the animation velocity calculation uses the second one.
         // As result the animation velocity calculation is not correct, and this incorrect velocity must be replicated,
         // because otherwise the Creature's Speed (dagoth uthol) would not be sufficient to move fast enough.
-        auto keyiter = keys.rbegin();
-        while (keyiter != keys.rend())
+        const auto [first, last] = keys.reverseGroupRange(groupname);
+        auto keyiter = first;
+        while (keyiter != last)
         {
             if (equalsParts(keyiter->second, groupname, ": start")
                 || equalsParts(keyiter->second, groupname, ": loop start"))
@@ -180,8 +181,8 @@ namespace
             }
             ++keyiter;
         }
-        keyiter = keys.rbegin();
-        while (keyiter != keys.rend())
+        keyiter = first;
+        while (keyiter != last)
         {
             if (equalsParts(keyiter->second, groupname, ": stop"))
                 stoptime = keyiter->first;
@@ -903,11 +904,9 @@ namespace MWRender
         {
             const SceneUtil::TextKeyMap& keys = (*iter)->getTextKeys();
 
-            for (auto iterKey = keys.begin(); iterKey != keys.end(); ++iterKey)
-            {
-                if (iterKey->second.starts_with(textKey))
-                    return iterKey->first;
-            }
+            const auto found = keys.findPrefix(textKey);
+            if (found != keys.end())
+                return found->first;
         }
 
         return -1.f;
@@ -1039,34 +1038,35 @@ namespace MWRender
     {
         // Look for text keys in reverse. This normally wouldn't matter, but for some reason undeadwolf_2.nif has two
         // separate walkforward keys, and the last one is supposed to be used.
-        auto groupend = keys.rbegin();
-        for (; groupend != keys.rend(); ++groupend)
+        const auto [first, last] = keys.reverseGroupRange(groupname);
+        auto groupend = first;
+        for (; groupend != last; ++groupend)
         {
             if (groupend->second.starts_with(groupname) && groupend->second.compare(groupname.size(), 2, ": ") == 0)
                 break;
         }
 
         auto startkey = groupend;
-        while (startkey != keys.rend() && !equalsParts(startkey->second, groupname, ": ", start))
+        while (startkey != last && !equalsParts(startkey->second, groupname, ": ", start))
             ++startkey;
-        if (startkey == keys.rend() && start == "loop start")
+        if (startkey == last && start == "loop start")
         {
             startkey = groupend;
-            while (startkey != keys.rend() && !equalsParts(startkey->second, groupname, ": start"))
+            while (startkey != last && !equalsParts(startkey->second, groupname, ": start"))
                 ++startkey;
         }
-        if (startkey == keys.rend())
+        if (startkey == last)
             return false;
 
         auto stopkey = groupend;
         std::size_t checkLength = groupname.size() + 2 + stop.size();
-        while (stopkey != keys.rend()
+        while (stopkey != last
             // We have to ignore extra garbage at the end.
             // The Scrib's idle3 animation has "Idle3: Stop." instead of "Idle3: Stop".
             // Why, just why? :(
             && !equalsParts(std::string_view{ stopkey->second }.substr(0, checkLength), groupname, ": ", stop))
             ++stopkey;
-        if (stopkey == keys.rend())
+        if (stopkey == last)
             return false;
 
         if (startkey->first > stopkey->first)
@@ -1092,7 +1092,7 @@ namespace MWRender
         // we need to assign them now.
 
         auto key = groupend;
-        for (; key != startkey && key != keys.rend(); ++key)
+        for (; key != startkey && key != last; ++key)
         {
             if (key->first > state.getTime())
                 continue;

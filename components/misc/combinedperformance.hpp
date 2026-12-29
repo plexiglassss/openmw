@@ -222,6 +222,12 @@ namespace Misc
         return useNativeJobs() && enabled;
     }
 
+    inline bool useAnimationQueries()
+    {
+        static const bool enabled = useCombinedPerformance() && enabledUnlessZero("OPENMW_ANIMATION_QUERIES");
+        return enabled;
+    }
+
     inline bool useActorSpatialQueries()
     {
         static const bool enabled = enabledUnlessZero("OPENMW_ACTOR_SPATIAL_QUERIES");

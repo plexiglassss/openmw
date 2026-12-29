@@ -22,6 +22,8 @@
 
 #include "cachestats.hpp"
 
+#include <components/misc/combinedperformance.hpp>
+
 #include <osg/Node>
 #include <osg/ref_ptr>
 
@@ -31,6 +33,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <thread>
 #include <type_traits>
 #include <vector>
 
@@ -109,9 +112,8 @@ namespace Resource
             std::vector<ValueType> objectsToRemove;
             {
                 const double expiryTime = referenceTime - expiryDelay;
-                std::lock_guard<std::mutex> lock(mMutex);
-
-                std::erase_if(mItems, [&](auto& v) {
+                std::unique_lock<std::mutex> lock(mMutex);
+                const auto expire = [&](auto& v) {
                     Item& item = v.second;
 
                     // update last usage timestamp if item is being referenced externally
@@ -130,7 +132,49 @@ namespace Resource
                         objectsToRemove.push_back(std::move(item.mValue));
 
                     return true;
-                });
+                };
+
+                // Model and texture lookups share this mutex with background
+                // cleanup. Allow them through between batches of a large sweep.
+                // Other caches may have non-owning keys. Never retain those.
+                if constexpr (std::is_same_v<KeyType, std::string>)
+                {
+                    constexpr std::size_t batch = 128;
+                    static const bool enabled = Misc::enabledUnlessZero("OPENMW_CACHE_SWEEP_BATCHES");
+                    if (enabled && Misc::useCombinedPerformance() && Misc::useSlicedCleanup()
+                        && expiryDelay > 0 && mItems.size() > batch)
+                    {
+                        // Bound the pass even if loaders keep inserting keys.
+                        // A new or displaced entry can wait for the next pass.
+                        auto remaining = mItems.size();
+                        std::string resume;
+                        while (remaining)
+                        {
+                            {
+                                auto it = resume.empty() ? mItems.begin() : mItems.lower_bound(resume);
+                                const auto count = std::min(batch, remaining);
+                                for (std::size_t i = 0; i < count && it != mItems.end(); ++i)
+                                {
+                                    if (expire(*it))
+                                        it = mItems.erase(it);
+                                    else
+                                        ++it;
+                                }
+                                remaining -= count;
+                                if (remaining == 0 || it == mItems.end())
+                                    break;
+                                resume = it->first;
+                            }
+                            // No iterator or reference survives an unlock. Keep
+                            // destruction outside the lock as in the unsplit pass.
+                            lock.unlock();
+                            std::this_thread::yield();
+                            lock.lock();
+                        }
+                        return;
+                    }
+                }
+                std::erase_if(mItems, expire);
             }
             // remove expired items from cache
             objectsToRemove.clear();
