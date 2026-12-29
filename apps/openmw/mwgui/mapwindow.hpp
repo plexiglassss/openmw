@@ -152,6 +152,7 @@ namespace MWGui
             // nullopt until requested; nullptr if the renderer had no texture for this segment
             std::optional<std::unique_ptr<MyGUI::ITexture>> mMapTexture;
             std::optional<std::unique_ptr<MyGUI::ITexture>> mFogTexture;
+            bool mDeferredMap = false;
             int mCellX;
             int mCellY;
         };

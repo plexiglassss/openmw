@@ -139,6 +139,8 @@ namespace MWRender
         public:
             void setTimePtr(std::shared_ptr<float> time) { mTimePtr = std::move(time); }
             std::shared_ptr<float> getTimePtr() const { return mTimePtr; }
+            // Only for identity comparisons within a read, never retained across callbacks.
+            const float* timeAddress() const { return mTimePtr.get(); }
 
             float getValue(osg::NodeVisitor* nv) override;
         };

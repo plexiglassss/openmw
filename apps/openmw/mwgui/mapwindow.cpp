@@ -17,11 +17,13 @@
 #include <MyGUI_TextIterator.h>
 #include <MyGUI_Window.h>
 
+#include <components/diagnostics/timing.hpp>
 #include <components/esm3/esmwriter.hpp>
 #include <components/esm3/globalmap.hpp>
 #include <components/esm3/loaddoor.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/esm4/loaddoor.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
 #include <components/resource/resourcesystem.hpp>
 #include <components/settings/values.hpp>
@@ -531,6 +533,7 @@ namespace MWGui
             entry.mFogWidget->setRenderItemTexture(nullptr);
             entry.mMapTexture.reset();
             entry.mFogTexture.reset();
+            entry.mDeferredMap = false;
         };
 
         std::size_t usedEntries = 0;
@@ -681,17 +684,53 @@ namespace MWGui
 
     void LocalMapBase::updateRequiredMaps()
     {
+        if (!mActiveCell)
+            return;
+
+        // A HUD layout can hide the parent while its minimap and tiles still
+        // report visible. A closed map window and the world-map tab also have
+        // no use for neighbour cameras. Leave explicit cell exploration alone.
+        bool defer = false;
+        if (Misc::useTravelRender() && mActiveCell->isExterior())
+        {
+            for (MyGUI::Widget* w = mLocalMap; w; w = w->getParent())
+            {
+                if (!w->getVisible())
+                {
+                    defer = true;
+                    break;
+                }
+            }
+        }
+
         bool needRedraw = false;
         for (MapEntry& entry : mMaps)
         {
             if (!entry.mMapWidget->getVisible() || widgetCropped(entry.mMapWidget, mLocalMap))
                 continue;
 
-            if (!entry.mMapTexture)
+            if (!entry.mMapTexture && defer)
+            {
+                // The normal update below still attaches fog and schedules
+                // marker work. Keep the map optional disengaged to retry on
+                // the first visible frame, even if the player has stopped.
+                if (!entry.mDeferredMap)
+                {
+                    Diagnostics::Scope timing("graphics", "localMap", "hiddenFog");
+                    mLocalMapRender->requestExteriorFog(&MWBase::Environment::get().getWorldModel()->getExterior(
+                        ESM::ExteriorCellLocation(entry.mCellX, entry.mCellY, ESM::Cell::sDefaultWorldspaceId)));
+                    entry.mDeferredMap = true;
+                }
+            }
+            else if (!entry.mMapTexture)
             {
                 if (mActiveCell->isExterior())
+                {
+                    Diagnostics::Scope timing("graphics", "localMap", entry.mDeferredMap ? "resume" : "request");
                     requestMapRender(&MWBase::Environment::get().getWorldModel()->getExterior(
                         ESM::ExteriorCellLocation(entry.mCellX, entry.mCellY, ESM::Cell::sDefaultWorldspaceId)));
+                    entry.mDeferredMap = false;
+                }
 
                 entry.mMapTexture = mLocalMapRender->makeMapGuiTexture(entry.mCellX, entry.mCellY);
                 if (*entry.mMapTexture)

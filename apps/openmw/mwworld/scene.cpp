@@ -31,6 +31,7 @@
 #include <components/esm/records.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/loadinglistener/loadinglistener.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/resource/resourcesystem.hpp>
@@ -1529,7 +1530,13 @@ namespace MWWorld
 
         int cellSize = ESM::getCellSize(extWorldspace);
 
-        std::vector<std::pair<float, ESM::ExteriorCellLocation>> candidates;
+        struct Candidate
+        {
+            float mDistance;
+            ESM::ExteriorCellLocation mLocation;
+            CellStore* mCell = nullptr;
+        };
+        std::vector<Candidate> candidates;
         const auto buildBorder = [&] {
             std::vector<BorderCell> border;
             for (int dx = -halfGridSizePlusOne; dx <= halfGridSizePlusOne; ++dx)
@@ -1559,24 +1566,32 @@ namespace MWWorld
             float loadDist = cellSize / 2 + cellSize - mCellLoadingThreshold + mPreloadDistance;
 
             if (dist < loadDist)
-                candidates.emplace_back(dist, cellIndex);
+                candidates.push_back({ dist, cellIndex });
         }
         std::stable_sort(
-            candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        for (const auto& candidate : candidates)
-            mPreloader->preload(mWorld.getWorldModel().getExterior(candidate.second), mRendering.getReferenceTime(),
-                SceneUtil::PreloadPriority::ExteriorBorder);
+            candidates.begin(), candidates.end(), [](const auto& a, const auto& b) { return a.mDistance < b.mDistance; });
+        const auto motion = predictedPos - playerPos;
+        const bool prepare = Misc::useTravelPreparation();
+        for (auto& candidate : candidates)
+        {
+            const bool leading = prepare
+                && extWorldspace == ESM::Cell::sDefaultWorldspaceId
+                && Terrain::isLeadingBorder(candidate.mLocation.mX - cellX, candidate.mLocation.mY - cellY,
+                    halfGridSizePlusOne, motion.x(), motion.y(), static_cast<float>(cellSize));
+            candidate.mCell = &mWorld.getWorldModel().getExterior(candidate.mLocation);
+            mPreloader->preload(*candidate.mCell, mRendering.getReferenceTime(),
+                SceneUtil::PreloadPriority::ExteriorBorder, leading);
+        }
         // Promote in reverse order because WorkQueue promotions insert at the front.
         // Repeated predictions refresh retention for the cells still on the likely route.
         for (auto it = candidates.rbegin(); it != candidates.rend(); ++it)
-            mPreloader->prioritize(mWorld.getWorldModel().getExterior(it->second));
+            mPreloader->prioritize(prepare ? *it->mCell : mWorld.getWorldModel().getExterior(it->mLocation));
 
         const double time = mRendering.getReferenceTime();
         if (Misc::useCellRenderPreparation()
             && (time < mLastStaticPrediction || time >= mLastStaticPrediction + mStaticPredictionInterval))
         {
             mLastStaticPrediction = time;
-            const auto motion = predictedPos - playerPos;
             for (const auto& [x, y] : Terrain::nextGridCells(cellX, cellY, mHalfGridSize,
                      motion.x(), motion.y(), static_cast<float>(cellSize)))
                 mPreloader->preloadStaticExterior({ x, y, extWorldspace }, time);

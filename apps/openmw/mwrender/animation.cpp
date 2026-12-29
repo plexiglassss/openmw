@@ -998,7 +998,12 @@ namespace MWRender
                 state.mGroupname = groupname;
                 state.mStartKey = start;
                 state.mStopKey = stop;
-                mStates[std::string{ groupname }] = state;
+                // operator[] constructs a second playback clock only to discard it.
+                // Keep the local copy as the listener below can re-enter play().
+                if (Misc::useCombatDispatch())
+                    mStates.insert_or_assign(std::string{ groupname }, state);
+                else
+                    mStates[std::string{ groupname }] = state;
 
                 if (state.mPlaying)
                 {
@@ -1303,6 +1308,16 @@ namespace MWRender
 
     std::string_view Animation::getActiveGroup(BoneGroup boneGroup) const
     {
+        if (Misc::useCombatDispatch())
+        {
+            // Compare the current playback clock without taking and releasing a
+            // shared ownership reference for each bone queried from Lua.
+            if (const float* time = mAnimationTimePtr[boneGroup]->timeAddress())
+                for (const auto& [name, state] : mStates)
+                    if (state.mTime.get() == time)
+                        return name;
+            return "";
+        }
         if (auto timePtr = mAnimationTimePtr[boneGroup]->getTimePtr())
             for (auto& state : mStates)
                 if (state.second.mTime == timePtr)
@@ -1401,6 +1416,7 @@ namespace MWRender
     osg::Vec3f Animation::runAnimation(float duration)
     {
         osg::Vec3f movement(0.f, 0.f, 0.f);
+        const bool directClock = Misc::useCombatDispatch();
         AnimStateMap::iterator stateiter = mStates.begin();
         while (stateiter != mStates.end())
         {
@@ -1420,15 +1436,18 @@ namespace MWRender
                 if (!state.shouldLoop())
                 {
                     float targetTime = state.getTime() + timepassed;
+                    const bool controlsRoot = mAccumCtrl
+                        && (directClock ? state.mTime.get() == mAnimationTimePtr[0]->timeAddress()
+                                        : state.mTime == mAnimationTimePtr[0]->getTimePtr());
                     if (textkey == textkeys.end() || textkey->first > targetTime)
                     {
-                        if (mAccumCtrl && state.mTime == mAnimationTimePtr[0]->getTimePtr())
+                        if (controlsRoot)
                             updatePosition(state.getTime(), targetTime, movement);
                         state.setTime(std::min(targetTime, state.mStopTime));
                     }
                     else
                     {
-                        if (mAccumCtrl && state.mTime == mAnimationTimePtr[0]->getTimePtr())
+                        if (controlsRoot)
                             updatePosition(state.getTime(), textkey->first, movement);
                         state.setTime(textkey->first);
                     }

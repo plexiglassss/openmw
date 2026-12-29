@@ -60,6 +60,9 @@ namespace MWRender
          */
         void requestMap(const MWWorld::CellStore* cell);
 
+        /// Keep exploration active for a hidden view without rendering a neighbour camera.
+        void requestExteriorFog(const MWWorld::CellStore* cell);
+
         void addCell(MWWorld::CellStore* cell);
         void removeExteriorCell(int x, int y);
 
@@ -133,12 +136,14 @@ namespace MWRender
         struct MapSegment
         {
             void initFogOfWar();
+            void ensureExteriorFog(const MWWorld::CellStore* cell);
             void loadFogOfWar(const ESM::FogTexture& fog);
             void saveFogOfWar(ESM::FogTexture& fog) const;
             void createFogOfWarTexture();
 
             std::uint8_t mLastRenderNeighbourFlags = 0;
             bool mHasFogState = false;
+            bool mFogOnly = false;
             osg::ref_ptr<osg::Texture2D> mMapTexture;
             osg::ref_ptr<osg::Texture2D> mFogOfWarTexture;
             osg::ref_ptr<osg::Image> mFogOfWarImage;

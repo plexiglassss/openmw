@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "baseline": "424af10571cd1aa90eac17119f0bb60a30e97396",
+  "scope": "Reduce movement stalls and repeated combat work while preserving the P8 engine and mod layers.",
+  "candidate_blobs": {
+    ".github/workflows/movement-native-linux.yml": "2b2016cad0198a11c7d9cd1c492f9398ead742d8",
+    ".github/workflows/push.yml": "e5a7a654518d30abac4ed4c8b3762fc1a6f7c2b7",
+    "apps/openmw/mwgui/mapwindow.cpp": "13d1ad45437f1eb8cc3c0428150337feef13cbcc",
+    "apps/openmw/mwgui/mapwindow.hpp": "302aa864fc586c8be42783cda7b9fc70aadb0f18",
+    "apps/openmw/mwlua/types/actor.cpp": "06c52b26102447952da57804c0bfd5766de32813",
+    "apps/openmw/mwrender/animation.cpp": "f08e9db47c1d829402f8296a37b7cc8f3d025c86",
+    "apps/openmw/mwrender/animation.hpp": "2a047bbb66316ee6e962235b55d26a684738cf4f",
+    "apps/openmw/mwrender/localmap.cpp": "68b0f484e7d4e39126ed345d26a7d094086ad5d5",
+    "apps/openmw/mwrender/localmap.hpp": "892871461dd423295406e6863e575373ec8a74d0",
+    "apps/openmw/mwworld/cellpreloader.cpp": "a205f0c05330fa497c52d5dd541952e1d2c7f136",
+    "apps/openmw/mwworld/cellpreloader.hpp": "fb097a3b9c46d7fb2285802118d7bf3da9a806e7",
+    "apps/openmw/mwworld/scene.cpp": "1955906183038e07f21332e1556486d63c06c42d",
+    "components/misc/combinedperformance.hpp": "323289e9d11f0ab1f1955e14ca4ff15fe7f5af21",
+    "components/terrain/preloadprediction.hpp": "a745adaa3425a551816287e64021fc92465c8f5a",
+    "custom/rc2/verify-source.py": "c15e6a50c84f0b019a4ecccf45bdfa67c5bca0fc"
+  }
+}

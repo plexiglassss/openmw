@@ -4,6 +4,7 @@
 
 #include <components/detournavigator/agentbounds.hpp>
 #include <components/lua/luastate.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/finitevalues.hpp>
 #include <components/settings/values.hpp>
 
@@ -29,6 +30,22 @@ namespace MWLua
     using EquipmentItem = std::variant<std::string, ObjectId>;
     using Equipment = std::map<int, EquipmentItem>;
     static constexpr int sAnySlot = -1;
+
+    // As with Inventory.find, return the local or global object directly on
+    // the Lua stack. No temporary registry reference or cached equipment state.
+    template <class Obj>
+    static sol::optional<Obj> equippedSlot(const Obj& actor, int slot)
+    {
+        const MWWorld::Ptr& ptr = actor.ptr();
+        if (!ptr.getClass().hasInventoryStore(ptr))
+            return sol::nullopt;
+        MWWorld::InventoryStore& store = ptr.getClass().getInventoryStore(ptr);
+        auto it = store.getSlot(slot);
+        if (it == store.end())
+            return sol::nullopt;
+        MWBase::Environment::get().getWorldModel()->registerPtr(*it);
+        return Obj(*it);
+    }
 
     static std::pair<MWWorld::ContainerStoreIterator, bool> findInInventory(
         MWWorld::ContainerStore& store, const EquipmentItem& item, int slot, bool isInventoryStore)
@@ -372,7 +389,14 @@ namespace MWLua
                 if (it == store.end())
                     continue;
                 MWBase::Environment::get().getWorldModel()->registerPtr(*it);
-                if (o.isGObject())
+                if (Misc::useCombatDispatch())
+                {
+                    if (o.isGObject())
+                        equipment.raw_set(slot, GObject(*it));
+                    else
+                        equipment.raw_set(slot, LObject(*it));
+                }
+                else if (o.isGObject())
                     equipment[slot] = sol::make_object(thisState, GObject(*it));
                 else
                     equipment[slot] = sol::make_object(thisState, LObject(*it));
@@ -393,7 +417,11 @@ namespace MWLua
             else
                 return sol::make_object(thisState, LObject(*it));
         };
-        actor["getEquipment"] = sol::overload(getAllEquipment, getEquipmentFromSlot);
+        if (Misc::useCombatDispatch())
+            actor["getEquipment"] = sol::overload(
+                getAllEquipment, &equippedSlot<LObject>, &equippedSlot<GObject>, getEquipmentFromSlot);
+        else
+            actor["getEquipment"] = sol::overload(getAllEquipment, getEquipmentFromSlot);
         actor["equipment"] = actor["getEquipment"]; // for compatibility; should be removed later
         actor["hasEquipped"] = [](const Object& o, const Object& item) {
             const MWWorld::Ptr& ptr = o.ptr();

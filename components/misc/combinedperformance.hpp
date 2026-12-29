@@ -260,6 +260,21 @@ namespace Misc
         }();
         return enabled;
     }
+    inline bool useTravelRender()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_TRAVEL_RENDER");
+        return useCombinedPerformance() && enabled;
+    }
+    inline bool useTravelPreparation()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_TRAVEL_PREPARATION");
+        return useCombinedPerformance() && enabled;
+    }
+    inline bool useCombatDispatch()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_COMBAT_DISPATCH");
+        return useCombinedPerformance() && enabled;
+    }
 }
 
 #endif

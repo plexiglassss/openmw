@@ -10,6 +10,7 @@
 #include <osgDB/ReadFile>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/timing.hpp>
 #include <components/esm3/fogstate.hpp>
 #include <components/esm3/loadcell.hpp>
 #include <components/files/memorystream.hpp>
@@ -261,8 +262,16 @@ namespace MWRender
         }
     }
 
+    void LocalMap::requestExteriorFog(const MWWorld::CellStore* cell)
+    {
+        MapSegment& segment = mExteriorSegments[{ cell->getCell()->getGridX(), cell->getCell()->getGridY() }];
+        segment.ensureExteriorFog(cell);
+        segment.mFogOnly = !segment.mMapTexture;
+    }
+
     void LocalMap::requestExteriorMap(const MWWorld::CellStore* cell, MapSegment& segment)
     {
+        Diagnostics::Scope timing("graphics", "localMap", "exteriorCamera");
         mInterior = false;
 
         const int x = cell->getCell()->getGridX();
@@ -275,13 +284,19 @@ namespace MWRender
         setupRenderToTexture(x, y, x * mMapWorldSize + mMapWorldSize / 2.f, y * mMapWorldSize + mMapWorldSize / 2.f,
             osg::Vec3d(0, 1, 0), zmin, zmax);
 
-        if (segment.mFogOfWarImage != nullptr)
+        segment.mFogOnly = false;
+        segment.ensureExteriorFog(cell);
+    }
+
+    void LocalMap::MapSegment::ensureExteriorFog(const MWWorld::CellStore* cell)
+    {
+        if (mFogOfWarImage != nullptr)
             return;
 
         if (cell->getFog() && !cell->getFog()->mFogTextures.empty())
-            segment.loadFogOfWar(cell->getFog()->mFogTextures.back());
+            loadFogOfWar(cell->getFog()->mFogTextures.back());
         else
-            segment.initFogOfWar();
+            initFogOfWar();
     }
 
     static osg::Vec2f getNorthVector(const MWWorld::CellStore* cell)
@@ -537,7 +552,7 @@ namespace MWRender
                 auto& segments(mInterior ? mInteriorSegments : mExteriorSegments);
                 MapSegment& segment = segments[std::make_pair(texX, texY)];
 
-                if (!segment.mFogOfWarImage || !segment.mMapTexture)
+                if (!segment.mFogOfWarImage || (!segment.mMapTexture && !segment.mFogOnly))
                     continue;
 
                 std::uint32_t* data = reinterpret_cast<std::uint32_t*>(segment.mFogOfWarImage->data());

@@ -6,6 +6,22 @@
 
 namespace Terrain
 {
+    // More than a third of a cell of predicted travel. Restrict extra work
+    // to the leading row(s) of an already requested border, never a corridor.
+    inline bool isLeadingBorder(int dx, int dy, int edge, float x, float y, float cellSize)
+    {
+        if (edge <= 0 || !std::isfinite(x) || !std::isfinite(y) || !std::isfinite(cellSize) || cellSize <= 0)
+            return false;
+        const float lead = std::max(std::abs(x), std::abs(y));
+        if (lead < cellSize * 0.35f || lead > cellSize)
+            return false;
+        const int sx = std::abs(x) >= lead * 0.35f ? (x > 0 ? 1 : -1) : 0;
+        const int sy = std::abs(y) >= lead * 0.35f ? (y > 0 ? 1 : -1) : 0;
+        return ((sx != 0 && dx == sx * edge) || (sy != 0 && dy == sy * edge))
+            && dx >= sx - (edge - 1) && dx <= sx + (edge - 1)
+            && dy >= sy - (edge - 1) && dy <= sy + (edge - 1);
+    }
+
     struct PreloadPrediction
     {
         float mX = 0;

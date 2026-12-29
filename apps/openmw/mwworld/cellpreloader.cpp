@@ -127,7 +127,7 @@ namespace MWWorld
             {
                 // Keep normal actors and interactive objects first. Only snapshot
                 // model paths, never Ptr or mutable record data for the worker.
-                for (std::size_t i = start; i < mOut.size() && mScenery.size() < Misc::sceneryPerCell; ++i)
+                for (std::size_t i = start; i < mOut.size() && mScenery.size() < mSceneryLimit; ++i)
                     if (!mOut[i].empty())
                         mScenery.push_back(mOut[i]);
             }
@@ -179,6 +179,7 @@ namespace MWWorld
         EquipmentPreloadOptions& mEquipment;
         bool mPrepareScenery;
         std::vector<VFS::Path::NormalizedView>& mScenery;
+        std::size_t mSceneryLimit;
         std::size_t mCandidateRecordsLeft = 128;
         std::set<ESM::RefId> mPredictedActors;
         std::set<ESM::RefId> mPredictedLists;
@@ -396,7 +397,7 @@ namespace MWWorld
         /// Constructor to be called from the main thread.
         explicit PreloadItem(MWWorld::CellStore* cell, Resource::SceneManager* sceneManager,
             Resource::BulletShapeManager* bulletShapeManager, Resource::KeyframeManager* keyframeManager,
-            Terrain::World* terrain, MWRender::LandManager* landManager, bool preloadInstances)
+            Terrain::World* terrain, MWRender::LandManager* landManager, bool preloadInstances, bool leading)
             : mIsExterior(cell->getCell()->isExterior())
             , mCellLocation(cell->getCell()->getExteriorCellLocation())
             , mCellId(cell->getCell()->getId())
@@ -406,6 +407,7 @@ namespace MWWorld
             , mTerrain(terrain)
             , mLandManager(landManager)
             , mPreloadInstances(preloadInstances)
+            , mLeading(leading)
             , mPreloadAdditionalAnimations(
                   Misc::useActorResourcePreload() && Settings::game().mUseAdditionalAnimSources)
             , mAbort(false)
@@ -428,7 +430,8 @@ namespace MWWorld
                     Settings::groundcover().mEnabled && mCellLocation.mWorldspace == ESM::Cell::sDefaultWorldspaceId,
                     terrainSettings.mObjectPaging, terrainSettings.mObjectPagingActiveGrid);
             ListModelsVisitor visitor{ meshes, instanceMeshes, animationMeshes, mCollisionScales, mIsExterior,
-                *MWBase::Environment::get().getESMStore(), options, equipment, prepareScenery, scenery };
+                *MWBase::Environment::get().getESMStore(), options, equipment, prepareScenery, scenery,
+                leading ? 4 * Misc::sceneryPerCell : Misc::sceneryPerCell };
             cell->forEachConst(visitor);
             // The worker must not retain views into mutable records or settings.
             mMeshes = snapshotPreloadModels(meshes);
@@ -482,7 +485,7 @@ namespace MWWorld
         }
 
     private:
-        enum class Stage { Terrain, Meshes, SheathedMeshes, Instances, AnimationRoots, AnimationFiles, Done };
+        enum class Stage { Terrain, Meshes, SheathedMeshes, Instances, AnimationRoots, AnimationFiles, ExtraScenery, Done };
 
         static VFS::Path::Normalized meshPath(VFS::Path::NormalizedView path)
         {
@@ -514,8 +517,8 @@ namespace MWWorld
                 case Stage::Meshes:
                     if (mMeshCursor < mMeshes.size())
                     {
-                        prepareMesh(mMeshCursor, mMeshVariant);
-                        if (++mMeshVariant == 2)
+                        const bool noRedirect = prepareMesh(mMeshCursor, mMeshVariant);
+                        if (noRedirect || ++mMeshVariant == 2)
                         {
                             mMeshVariant = 0;
                             ++mMeshCursor;
@@ -542,13 +545,21 @@ namespace MWWorld
                         mStage = Stage::Instances;
                     return;
                 case Stage::Instances:
+                case Stage::ExtraScenery:
                     if (mPreloadInstances && Misc::useCellRenderPreparation()
                         && mInstanceCursor < mInstanceMeshes.size())
                     {
                         const bool scenery = mInstanceCursor >= mSceneryBegin;
-                        if (scenery && !mSceneManager->hasSceneryRoom())
+                        // Complete normal preparation first. The optional tail
+                        // still obeys the same per-slice, clone and byte limits.
+                        if (mStage == Stage::Instances && mInstanceCursor == mSceneryBegin + Misc::sceneryPerCell)
                         {
                             mStage = Stage::AnimationRoots;
+                            return;
+                        }
+                        if (scenery && !mSceneManager->hasSceneryRoom())
+                        {
+                            mStage = mStage == Stage::ExtraScenery ? Stage::Done : Stage::AnimationRoots;
                             return;
                         }
                         const auto& path = mInstanceMeshes[mInstanceCursor];
@@ -564,6 +575,9 @@ namespace MWWorld
                             return;
                         try
                         {
+                            std::optional<Diagnostics::Scope> travel;
+                            if (mStage == Stage::ExtraScenery)
+                                travel.emplace("preload-plan", "travel-scenery", "prepare");
                             if (auto ticket = mSceneManager->cacheInstance(found->second[variant], mAbort))
                                 mInstanceTickets.push_back(std::move(ticket));
                         }
@@ -573,7 +587,7 @@ namespace MWWorld
                         }
                     }
                     else
-                        mStage = Stage::AnimationRoots;
+                        mStage = mStage == Stage::ExtraScenery ? Stage::Done : Stage::AnimationRoots;
                     return;
                 case Stage::AnimationRoots:
                     if (mAnimationCursor < mAnimationMeshes.size() && mAnimationPaths.size() < 4096)
@@ -609,7 +623,9 @@ namespace MWWorld
                 case Stage::AnimationFiles:
                     if (mAnimationPaths.size() >= 4096 || mNextDirectory == mAnimationDirectories.end())
                     {
-                        mStage = Stage::Done;
+                        mStage = mInstanceCursor == mSceneryBegin + Misc::sceneryPerCell
+                                && mInstanceCursor < mInstanceMeshes.size()
+                            ? Stage::ExtraScenery : Stage::Done;
                         return;
                     }
                     if (!mDirectoryCursor)
@@ -653,7 +669,9 @@ namespace MWWorld
             return VFS::Path::Normalized(std::move(value));
         }
 
-        void prepareMesh(std::size_t i, std::size_t variant)
+        // Skip a second map lookup and a queue slice operation only when
+        // resolution proved there is no alternative mesh for this reference.
+        bool prepareMesh(std::size_t i, std::size_t variant)
         {
             const VFS::Path::NormalizedView path = mMeshes[i];
             try
@@ -675,13 +693,14 @@ namespace MWWorld
                         std::array{ std::move(original), std::move(corrected) }).first;
                 }
                 const auto& mesh = resolved->second[variant];
-                if (mesh.empty())
-                    return;
-                prepareResolvedMesh(mesh, mCollisionScales[i], true);
+                if (!mesh.empty())
+                    prepareResolvedMesh(mesh, mCollisionScales[i], true);
+                return mLeading && resolved->second[1].empty();
             }
             catch (const std::exception& e)
             {
                 Log(Debug::Warning) << "Failed to preload mesh \"" << path << "\" from cell " << mCellId << ": " << e.what();
+                return false;
             }
         }
 
@@ -755,6 +774,7 @@ namespace MWWorld
         Terrain::World* mTerrain;
         MWRender::LandManager* mLandManager;
         bool mPreloadInstances;
+        bool mLeading;
         bool mPreloadAdditionalAnimations;
 
         std::atomic<bool> mAbort;
@@ -939,7 +959,7 @@ namespace MWWorld
         clearAllTasks();
     }
 
-    void CellPreloader::preload(CellStore& cell, double timestamp, SceneUtil::PreloadPriority priority)
+    void CellPreloader::preload(CellStore& cell, double timestamp, SceneUtil::PreloadPriority priority, bool leading)
     {
         if (!mWorkQueue)
         {
@@ -993,8 +1013,11 @@ namespace MWWorld
             }
         }
 
+        std::optional<Diagnostics::Scope> travel;
+        if (leading)
+            travel.emplace("preload-plan", "travel-border", "snapshot");
         auto item = std::make_shared<PreloadItem>(&cell, mResourceSystem->getSceneManager(), mBulletShapeManager,
-            mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mPreloadInstances);
+            mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mPreloadInstances, leading);
         if ((cell.isExterior() && Misc::useCostAwarePreload()) || Misc::usePreloadRetention())
             item->mTiming = std::make_shared<SceneUtil::PreparationSample>();
         mWorkQueue->addWorkItem(item);
