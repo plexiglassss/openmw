@@ -463,6 +463,37 @@ namespace MWRender
 
         ControllerMap mControllerMap[sNumBlendMasks];
 
+        // Additional KF files often contribute many gestures that are never played.
+        // Resolve bone names and masks immediately, but clone upper-body callbacks
+        // only for a selected mask. mKeyframes owns the immutable originals for
+        // this source's lifetime. No live scene nodes or directory iterators escape.
+        struct Binding
+        {
+            std::string mBone;
+            const SceneUtil::KeyframeController* mTemplate;
+        };
+        std::vector<Binding> mPending[sNumBlendMasks];
+
+        void prepareMask(size_t mask, const std::shared_ptr<AnimationTime>& time)
+        {
+            auto& pending = mPending[mask];
+            if (pending.empty())
+                return;
+
+            // Retain file order for duplicate normalised names and map order
+            // for callback attachment. Publish only a fully constructed map.
+            ControllerMap ready;
+            for (const Binding& binding : pending)
+            {
+                osg::ref_ptr<SceneUtil::KeyframeController> cloned
+                    = osg::clone(binding.mTemplate, osg::CopyOp::SHALLOW_COPY);
+                cloned->setSource(time);
+                ready.emplace(binding.mBone, std::move(cloned));
+            }
+            mControllerMap[mask].swap(ready);
+            std::vector<Binding>().swap(pending);
+        }
+
         const SceneUtil::TextKeyMap& getTextKeys() const;
 
         std::shared_ptr<const SceneUtil::AnimBlendRules> mAnimBlendRules;
@@ -530,8 +561,15 @@ namespace MWRender
         osg::Vec3f mResetAxes;
     };
 
-    Animation::Animation(
-        const MWWorld::Ptr& ptr, osg::ref_ptr<osg::Group> parentNode, Resource::ResourceSystem* resourceSystem)
+    void Animation::initializeAnimationTimes()
+    {
+        for (auto& clock : mAnimationTimePtr)
+            if (!clock)
+                clock = std::make_shared<AnimationTime>();
+    }
+
+    Animation::Animation(const MWWorld::Ptr& ptr, osg::ref_ptr<osg::Group> parentNode,
+        Resource::ResourceSystem* resourceSystem, bool createClocks)
         : mInsert(std::move(parentNode))
         , mSkeleton(nullptr)
         , mNodeMapCreated(false)
@@ -550,8 +588,8 @@ namespace MWRender
         , mPlayScriptedOnly(false)
         , mRequiresBoneMap(false)
     {
-        for (size_t i = 0; i < sNumBlendMasks; i++)
-            mAnimationTimePtr[i] = std::make_shared<AnimationTime>();
+        if (createClocks)
+            initializeAnimationTimes();
 
         mLightListCallback = new SceneUtil::LightListCallback;
     }
@@ -708,18 +746,29 @@ namespace MWRender
         if (keyframes == nullptr || keyframes->mTextKeys.empty() || keyframes->mKeyframeControllers.empty())
             return nullptr;
 
+        // Static objects normally have no playback clocks. A later source
+        // must still have independent clocks before any controller sees them.
+        initializeAnimationTimes();
         std::shared_ptr<AnimSource> animsrc = std::make_shared<AnimSource>();
 
         animsrc->mKeyframes = std::move(keyframes);
 
         const NodeMap& nodeMap = getNodeMap();
         const auto& controllerMap = animsrc->mKeyframes->mKeyframeControllers;
+        // A batch is a single actor's extra .kf directory. Keep primary clips,
+        // root motion (including velocity queries) and large files eager.
+        const bool deferUpper = batch && Misc::useInsertion() && controllerMap.size() <= 64;
         for (SceneUtil::KeyframeHolder::KeyframeControllerMap::const_iterator it = controllerMap.begin();
              it != controllerMap.end(); ++it)
         {
             // Only the node resolution and blend-mask walk are shared. Each KF
             // still owns fresh controllers and uses its original insertion order.
             const auto bind = [&](const std::string& bone, size_t mask) {
+                if (deferUpper && mask != 0)
+                {
+                    animsrc->mPending[mask].push_back({ bone, it->second.get() });
+                    return;
+                }
                 osg::ref_ptr<SceneUtil::KeyframeController> cloned
                     = osg::clone(it->second.get(), osg::CopyOp::SHALLOW_COPY);
                 cloned->setSource(mAnimationTimePtr[mask]);
@@ -833,8 +882,9 @@ namespace MWRender
     {
         mStates.clear();
 
-        for (size_t i = 0; i < sNumBlendMasks; i++)
-            mAnimationTimePtr[i]->setTimePtr(std::shared_ptr<float>());
+        for (auto& clock : mAnimationTimePtr)
+            if (clock)
+                clock->setTimePtr(std::shared_ptr<float>());
 
         mAccumCtrl = nullptr;
 
@@ -1209,13 +1259,15 @@ namespace MWRender
                     active = state;
             }
 
-            mAnimationTimePtr[blendMask]->setTimePtr(
-                active == mStates.end() ? std::shared_ptr<float>() : active->second.mTime);
+            if (mAnimationTimePtr[blendMask])
+                mAnimationTimePtr[blendMask]->setTimePtr(
+                    active == mStates.end() ? std::shared_ptr<float>() : active->second.mTime);
 
             // add external controllers for the AnimSource active in this blend mask
             if (active != mStates.end())
             {
                 std::shared_ptr<AnimSource> animsrc = active->second.mSource;
+                animsrc->prepareMask(blendMask, mAnimationTimePtr[blendMask]);
                 const AnimBlendStateData stateData
                     = { .mGroupname = active->second.mGroupname, .mStartKey = active->second.mStartKey };
 
@@ -1308,6 +1360,8 @@ namespace MWRender
 
     std::string_view Animation::getActiveGroup(BoneGroup boneGroup) const
     {
+        if (!mAnimationTimePtr[boneGroup])
+            return "";
         if (Misc::useCombatDispatch())
         {
             // Compare the current playback clock without taking and releasing a
@@ -2186,7 +2240,8 @@ namespace MWRender
 
     ObjectAnimation::ObjectAnimation(const MWWorld::Ptr& ptr, const std::string& model,
         Resource::ResourceSystem* resourceSystem, bool animated, bool allowLight)
-        : Animation(ptr, osg::ref_ptr<osg::Group>(ptr.getRefData().getBaseNode()), resourceSystem)
+        : Animation(ptr, osg::ref_ptr<osg::Group>(ptr.getRefData().getBaseNode()), resourceSystem,
+            animated || !Misc::useInsertion())
     {
         if (!model.empty())
         {

@@ -146,12 +146,29 @@ namespace
         return ptr.getClass().getCorrectedModel(ptr);
     }
 
+    // ESM3 statics always use Class::getCorrectedModel's plain mesh prefix.
+    // Reuse storage, never a previous reference's model or visibility. An
+    // insertion triggered recursively has its own scratch space.
+    void setStaticModel(const MWWorld::Ptr& ptr, VFS::Path::Normalized& result)
+    {
+        result.clear();
+        if (Misc::ResourceHelpers::isHiddenMarker(ptr.getCellRef().getRefId()))
+            return;
+        const auto raw = ptr.getClass().getModel(ptr);
+        if (raw.empty())
+            return;
+        static constexpr VFS::Path::NormalizedView prefix("meshes");
+        result = prefix;
+        result /= raw;
+    }
+
     // Null node meant to distinguish objects that aren't in the scene from paged objects
     // TODO: find a more clever way to make paging exclusion more reliable?
     static osg::ref_ptr<SceneUtil::PositionAttitudeTransform> pagedNode = new SceneUtil::PositionAttitudeTransform;
 
     void addObject(const MWWorld::Ptr& ptr, const MWWorld::World& world, const std::vector<ESM::RefNum>& pagedRefs,
-        MWPhysics::PhysicsSystem& physics, MWRender::RenderingManager& rendering)
+        MWPhysics::PhysicsSystem& physics, MWRender::RenderingManager& rendering,
+        VFS::Path::Normalized* staticModel = nullptr)
     {
         if (ptr.getRefData().getBaseNode() || physics.getActor(ptr))
         {
@@ -159,10 +176,17 @@ namespace
             return;
         }
 
-        const VFS::Path::Normalized model = [&] {
+        VFS::Path::Normalized localModel;
+        const auto& model = [&]() -> const VFS::Path::Normalized& {
             Diagnostics::Scope phase("scene-object", "insert", "model");
             Diagnostics::Loading::Timer detail(Diagnostics::Loading::Stage::CellModel);
-            return getModel(ptr);
+            if (staticModel && ptr.getType() == ESM::REC_STAT)
+            {
+                setStaticModel(ptr, *staticModel);
+                return *staticModel;
+            }
+            localModel = getModel(ptr);
+            return localModel;
         }();
         const auto rotation = makeDirectNodeRotation(ptr);
 
@@ -1225,17 +1249,21 @@ namespace MWWorld
         std::array<std::pair<double, ESM::RefId>, 3> slowest;
         const bool isInterior = !cell.isExterior();
         const auto description = cell.getCell()->getDescription();
+        const bool reuse = Misc::useInsertion();
         InsertVisitor insertVisitor(cell, loadingListener);
         {
             Diagnostics::Scope phase("scene-cell", description, "collectObjects");
+            if (reuse)
+                insertVisitor.mToInsert.reserve(cell.count());
             cell.forEach(insertVisitor);
         }
         transition.phase("collect objects");
         {
             Diagnostics::Scope phase("scene-cell", description, "renderAndPhysicsObjects");
+            VFS::Path::Normalized staticModel;
             insertVisitor.insert([&](const MWWorld::Ptr& ptr) {
                 const auto begin = Diagnostics::Loading::Clock::now();
-                addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering);
+                addObject(ptr, mWorld, mPagedRefs, *mPhysics, mRendering, reuse ? &staticModel : nullptr);
                 const double elapsed = Diagnostics::Loading::milliseconds(Diagnostics::Loading::Clock::now() - begin);
                 if (elapsed > slowest.back().first)
                 {

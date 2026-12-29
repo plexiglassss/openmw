@@ -216,6 +216,7 @@ namespace MWRender
         std::map<osg::ref_ptr<osg::Node>, osg::ref_ptr<BoneAnimBlendController>> mBoneAnimBlendControllers;
 
         std::shared_ptr<AnimationTime> mAnimationTimePtr[sNumBlendMasks];
+        void initializeAnimationTimes();
 
         mutable NodeMap mNodeMap;
         mutable bool mNodeMapCreated;
@@ -339,8 +340,8 @@ namespace MWRender
     public:
         // Called only for animations attached to the world renderer, never previews.
         void setNegativeLightTracker(std::shared_ptr<NegativeLightTracker> tracker);
-        Animation(
-            const MWWorld::Ptr& ptr, osg::ref_ptr<osg::Group> parentNode, Resource::ResourceSystem* resourceSystem);
+        Animation(const MWWorld::Ptr& ptr, osg::ref_ptr<osg::Group> parentNode,
+            Resource::ResourceSystem* resourceSystem, bool createClocks = true);
 
         /// Must be thread safe
         virtual ~Animation();

@@ -19,6 +19,7 @@
 #include <components/debug/debuglog.hpp>
 #include <components/esm3/loadgmst.hpp>
 #include <components/esm3/loadmgef.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/convert.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/misc/strings/conversion.hpp>
@@ -404,11 +405,19 @@ namespace MWPhysics
         if (ptr.mRef->mData.mPhysicsPostponed)
             return;
 
-        const VFS::Path::Normalized animationMesh = ptr.getClass().useAnim()
-            ? Misc::ResourceHelpers::correctActorModelPath(mesh, mResourceSystem->getVFS())
-            : VFS::Path::Normalized(mesh);
-        std::shared_ptr<Resource::BulletShapeInstance> shapeInstance
-            = mShapeManager->getInstance(animationMesh, ptr.getCellRef().getScale());
+        // The non-animated path is already normalized. The shape manager
+        // consumes this view synchronously, keeping its own keys as needed.
+        const bool animated = ptr.getClass().useAnim();
+        std::shared_ptr<Resource::BulletShapeInstance> shapeInstance;
+        if (!animated && Misc::useInsertion())
+            shapeInstance = mShapeManager->getInstance(mesh, ptr.getCellRef().getScale());
+        else
+        {
+            const VFS::Path::Normalized animationMesh = animated
+                ? Misc::ResourceHelpers::correctActorModelPath(mesh, mResourceSystem->getVFS())
+                : VFS::Path::Normalized(mesh);
+            shapeInstance = mShapeManager->getInstance(animationMesh, ptr.getCellRef().getScale());
+        }
         if (!shapeInstance || !shapeInstance->mCollisionShape)
             return;
 

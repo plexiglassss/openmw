@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "baseline": "9c836cdd14e8c8c727f00afeba43ad8d2ce2ba5a",
+  "scope": "Reduce cell insertion work. Restore the P8 defaults for the three optional P9 experiments and retain all earlier features.",
+  "candidate_blobs": {
+    ".github/workflows/insertion-native-linux.yml": "b654de48a3791e9d8db798e1815da02c11ec04e7",
+    ".github/workflows/push.yml": "9f4040c95ff67a2f5401dd47c71ad78e29434b27",
+    "apps/openmw/mwphysics/physicssystem.cpp": "7deb91159783efe8ec0e16f82e5db70367e9983a",
+    "apps/openmw/mwrender/animation.cpp": "28b43bc4f5c8940e3fd7d25f03a5bd101718293e",
+    "apps/openmw/mwrender/animation.hpp": "b5b34ece0b7c348a5362d59be0a6404ab1680ae4",
+    "apps/openmw/mwworld/scene.cpp": "25b0eb214db634276bb8e00af5e8ea37c01437fa",
+    "components/misc/combinedperformance.hpp": "d0a6cf50802cbb5c461758bf468c0d0187696db1",
+    "components/resource/collisioninstancecache.hpp": "7a2b7f7a8cb92231dc56fb45b29e56d15553ecd6",
+    "custom/rc2/verify-source.py": "d3e723405f86e21cea7d3a0dec2530ff5e91b277"
+  }
+}

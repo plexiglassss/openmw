@@ -260,19 +260,33 @@ namespace Misc
         }();
         return enabled;
     }
+    // P9 experiments remain available for explicit comparisons. A fresh
+    // launch uses P8 behaviour for these three independent settings.
+    inline bool experimentEnabled(const char* name)
+    {
+        const char* value = std::getenv(name);
+        return value && std::string_view(value) == "1";
+    }
+
+    inline bool useInsertion()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_CELL_INSERTION");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useTravelRender()
     {
-        static const bool enabled = enabledUnlessZero("OPENMW_TRAVEL_RENDER");
+        static const bool enabled = experimentEnabled("OPENMW_TRAVEL_RENDER");
         return useCombinedPerformance() && enabled;
     }
     inline bool useTravelPreparation()
     {
-        static const bool enabled = enabledUnlessZero("OPENMW_TRAVEL_PREPARATION");
+        static const bool enabled = experimentEnabled("OPENMW_TRAVEL_PREPARATION");
         return useCombinedPerformance() && enabled;
     }
     inline bool useCombatDispatch()
     {
-        static const bool enabled = enabledUnlessZero("OPENMW_COMBAT_DISPATCH");
+        static const bool enabled = experimentEnabled("OPENMW_COMBAT_DISPATCH");
         return useCombinedPerformance() && enabled;
     }
 }

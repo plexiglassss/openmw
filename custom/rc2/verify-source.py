@@ -59,6 +59,28 @@ def verify_final52(head_tree):
                   "Merged source mode changed: " + p)
     check((ROOT / "custom/rc2/source-plan.json").read_bytes()
           == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    insertion_receipt = {}
+    insertion_plan = "custom/final52/insertion-plan.json"
+    insertion_path = ROOT / insertion_plan
+    if insertion_path.exists():
+        insertion = json.loads(insertion_path.read_text())
+        anchor = "9c836cdd14e8c8c727f00afeba43ad8d2ce2ba5a"
+        check(insertion["baseline"] == anchor, "Unexpected insertion baseline")
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected = insertion["candidate_blobs"]
+        changed = {p for p in set(previous) | set(head_tree) if previous.get(p) != head_tree.get(p)}
+        check(not any(p.startswith("custom/final52/") and p.endswith("-plan.json") for p in expected),
+              "Insertion layer must preserve all earlier plans")
+        check(changed == set(expected) | {insertion_plan},
+              "Unexpected insertion delta: " + repr(sorted(changed ^ (set(expected) | {insertion_plan}))))
+        for p, sha in expected.items():
+            check(head_tree.get(p) == (previous.get(p, ("100644", ""))[0], sha),
+                  "Insertion reviewed blob differs: " + p)
+        insertion_receipt = {"insertion_baseline": anchor,
+            "insertion_source_plan_sha256": hashlib.sha256(insertion_path.read_bytes()).hexdigest(),
+            "insertion_changed_paths": len(changed)}
+        head_tree = previous
     movement_receipt = {}
     movement_plan = "custom/final52/movement-plan.json"
     movement_path = ROOT / movement_plan
@@ -307,7 +329,7 @@ def verify_final52(head_tree):
               "Post-merge reviewed source differs: " + p)
     return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
             "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt}, ours
+            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt, **insertion_receipt}, ours
 
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())
