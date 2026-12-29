@@ -1,4 +1,5 @@
 #include <components/diagnostics/postload.hpp>
+#include <components/diagnostics/streaming.hpp>
 #include <components/diagnostics/timing.hpp>
 #include "worker.hpp"
 
@@ -7,6 +8,7 @@
 #include "apps/openmw/profile.hpp"
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/settings/values.hpp>
 
 namespace MWLua
@@ -20,6 +22,7 @@ namespace MWLua
 
     Worker::Worker(LuaManager& manager)
         : mManager(manager)
+        , mFrameLua(Misc::useFrameLua())
     {
         if (Settings::lua().mLuaNumThreads > 0)
             mThread = std::thread([this] { run(); });
@@ -51,11 +54,15 @@ namespace MWLua
         Diagnostics::Scope timing("wait", "LuaWorker", "finishUpdate");
         if (mThread)
         {
+            Diagnostics::AssetObservation barrier("LuaWorker", "updateBarrier", "lua-sync");
             std::unique_lock<std::mutex> lk(mMutex);
             mCV.wait(lk, [&] { return !mUpdateRequest.has_value(); });
         }
         else
+        {
+            Diagnostics::AssetObservation execution("LuaWorker", "inlineUpdate", "lua-sync");
             update(statsEpoch, frameNumber, stats);
+        }
         // Both synchronized and worker callbacks for this frame have finished. GC has not started yet.
         mManager.reportActiveSpellReads(frameNumber, stats);
     }
@@ -72,6 +79,8 @@ namespace MWLua
         }
         {
             std::lock_guard<std::mutex> lk(mMutex);
+            if (mFrameLua)
+                mContinueGc = true;
             mGcRequest = true;
         }
         mCV.notify_one();
@@ -82,6 +91,9 @@ namespace MWLua
         Diagnostics::Scope timing("wait", "LuaWorker", "finishGc");
         if (!mThread)
             return;
+        Diagnostics::AssetObservation barrier("LuaWorker", "gcBarrier", "lua-sync");
+        if (mFrameLua)
+            mContinueGc = false;
         std::unique_lock<std::mutex> lk(mMutex);
         mGcRequest = false;
         mCV.wait(lk, [&] { return !mGcInProgress; });
@@ -91,6 +103,8 @@ namespace MWLua
     {
         if (mThread)
         {
+            if (mFrameLua)
+                mContinueGc = false;
             {
                 std::lock_guard<std::mutex> lk(mMutex);
                 mJoinRequest = true;
@@ -128,7 +142,17 @@ namespace MWLua
                 bool cycleFinished = false;
                 try
                 {
-                    cycleFinished = mManager.gcStep(sGcStepSize);
+                    if (mFrameLua)
+                    {
+                        // No mutex round trip between steps. finishGc and join can cancel
+                        // immediately, but still wait for any step already in progress.
+                        while (mContinueGc && !mManager.gcStep(sGcStepSize))
+                        {
+                        }
+                        cycleFinished = true;
+                    }
+                    else
+                        cycleFinished = mManager.gcStep(sGcStepSize);
                 }
                 catch (const std::exception& e)
                 {

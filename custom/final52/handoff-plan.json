@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "baseline": "66f35e177ff799cc0849c38749aab5473793f84c",
+  "scope": "Independent renderer handoff, GL preparation, lighting lookup and Lua frame switches with interval diagnostics.",
+  "candidate_blobs": {
+    ".github/workflows/handoff-native-linux.yml": "3a5caf2e99e99d9b3194802c63f5db4651a7d991",
+    ".github/workflows/push.yml": "6f67f78ca3045d459b555e915ceb38f3ae95c96a",
+    "apps/openmw/engine.cpp": "e2f0c492d81fce0eea823f6408c4e0a7a6ec7947",
+    "apps/openmw/mwlua/worker.cpp": "540dca688db69af7cf51097ef5bb1343844893ae",
+    "apps/openmw/mwlua/worker.hpp": "c2372c26d5ac139d5fda5f722fc9e9165f572d81",
+    "components/lua/inputactions.cpp": "70fe04da539fe9d688d7fee1b6e0ad1d643fb5cc",
+    "components/misc/combinedperformance.hpp": "eb5eb5f25f06110f5917698a7fdc7591cd273229",
+    "components/sceneutil/gameplaycompile.cpp": "323544c7ad14127f243c9ec8cb4c9e12a601d5fd",
+    "components/sceneutil/gameplaycompile.hpp": "dcf80ec7734af3a96214b1f56d1185a2f4f19226",
+    "components/sceneutil/lightmanager.cpp": "15d9f8b15e59123f038c17a88a3aa3798ae5703c",
+    "components/sdlutil/sdlgraphicswindow.cpp": "89539415cac74e4f4d8857ad2162d423d7c66266",
+    "custom/rc2/verify-source.py": "508cb7b465078893a1dfad63122586c0fa8e89cb"
+  }
+}

@@ -274,6 +274,30 @@ namespace Misc
         return useCombinedPerformance() && enabled;
     }
 
+    inline bool useFrameHandoff() noexcept
+    {
+        static const bool enabled = experimentEnabled("OPENMW_FRAME_HANDOFF");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useFrameUploads() noexcept
+    {
+        static const bool enabled = experimentEnabled("OPENMW_FRAME_UPLOADS");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useFrameScene() noexcept
+    {
+        static const bool enabled = experimentEnabled("OPENMW_FRAME_SCENE");
+        return useCombinedPerformance() && enabled;
+    }
+
+    inline bool useFrameLua() noexcept
+    {
+        static const bool enabled = experimentEnabled("OPENMW_FRAME_LUA");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useTravelRender()
     {
         static const bool enabled = experimentEnabled("OPENMW_TRAVEL_RENDER");

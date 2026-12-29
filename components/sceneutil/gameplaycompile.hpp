@@ -18,6 +18,8 @@ namespace SceneUtil
     private:
         osg::ref_ptr<osg::Stats> mStats;
         std::atomic_bool mLoading{ false };
+        // Scheduling hint only. No queue contents are shared through it.
+        std::atomic_uint mBoundedPasses{ 0 };
         double mGameplayBudget;
     };
 }

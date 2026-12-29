@@ -1,4 +1,5 @@
 #include "sdlgraphicswindow.hpp"
+#include <components/diagnostics/streaming.hpp>
 
 #include <SDL_video.h>
 
@@ -244,7 +245,20 @@ namespace SDLUtil
         if (!mRealized)
             return;
 
-        SDL_GL_SwapWindow(mWindow);
+        if (!Diagnostics::enabled())
+        {
+            SDL_GL_SwapWindow(mWindow);
+            return;
+        }
+        {
+            Diagnostics::AssetObservation swap("renderer", "swapWindow", "frame-sync");
+            SDL_GL_SwapWindow(mWindow);
+        }
+        // A dedicated graphics thread has no engine-frame ID. Preserve the
+        // separate timestamped swaps without guessing their simulation frame.
+        auto& state = Diagnostics::state();
+        if (state.frame < 0 && !state.active)
+            state.flush();
     }
 
     void GraphicsWindowSDL2::setSyncToVBlank(bool on)

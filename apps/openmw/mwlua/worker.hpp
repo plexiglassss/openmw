@@ -3,6 +3,7 @@
 
 #include <components/misc/framestats.hpp>
 
+#include <atomic>
 #include <condition_variable>
 #include <mutex>
 #include <optional>
@@ -48,11 +49,14 @@ namespace MWLua
         void run() noexcept;
 
         LuaManager& mManager;
+        const bool mFrameLua;
         std::mutex mMutex;
         std::condition_variable mCV;
         std::optional<UpdateRequest> mUpdateRequest;
         bool mGcRequest = false;
         bool mGcInProgress = false;
+        // Cancellation only. The mutex and mGcInProgress remain the Lua-state ownership barrier.
+        std::atomic<bool> mContinueGc{ false };
         bool mJoinRequest = false;
         std::optional<std::thread> mThread;
     };

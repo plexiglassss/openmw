@@ -6,6 +6,7 @@
 #include <osgUtil/CullVisitor>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/constants.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/glextensions.hpp>
@@ -16,6 +17,15 @@
 
 namespace
 {
+    // try_emplace leaves its key intact on a hit. Reuse only that scratch
+    // storage, never the result, across nodes, cameras or frames.
+    using LightStateKey = std::pair<const osg::RefMatrix*, std::vector<int>>;
+    LightStateKey& getLightLookupKey()
+    {
+        thread_local LightStateKey key;
+        return key;
+    }
+
     void configurePosition(osg::Matrixf& mat, const osg::Vec4& pos)
     {
         mat(0, 0) = pos.x();
@@ -532,12 +542,16 @@ namespace SceneUtil
     osg::ref_ptr<osg::StateSet> LightManager::getLightListStateSet(
         const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix)
     {
-        std::vector<int> lightIds;
-        lightIds.reserve(lightList.size());
+        LightStateKey local;
+        LightStateKey& key = Misc::useFrameScene() ? getLightLookupKey() : local;
+        key.first = viewMatrix;
+        key.second.clear();
+        key.second.reserve(lightList.size());
         for (const LightSourceViewBound* light : lightList)
-            lightIds.push_back(light->mLightSource->getId());
+            key.second.push_back(light->mLightSource->getId());
 
-        auto [found, inserted] = mLightListStateSets.try_emplace(std::make_pair(viewMatrix, std::move(lightIds)));
+        auto [found, inserted] = mLightListStateSets.try_emplace(std::move(key));
+        key.first = nullptr;
         if (!inserted)
             return found->second;
 
@@ -570,6 +584,15 @@ namespace SceneUtil
         osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum)
     {
         osg::Camera* camera = cv->getCurrentCamera();
+
+        // Usually all visible objects use the same camera. Consult the live
+        // observer already held in this frame's map before creating another.
+        if (Misc::useFrameScene() && camera && mLightsInViewSpace.size() == 1)
+        {
+            const auto& entry = *mLightsInViewSpace.begin();
+            if (entry.first.valid() && entry.first.get() == camera)
+                return entry.second;
+        }
 
         osg::observer_ptr<osg::Camera> camPtr(camera);
         auto it = mLightsInViewSpace.find(camPtr);
@@ -729,13 +752,23 @@ namespace SceneUtil
                 = mLightManager->getLightsInViewSpace(cv, viewMatrix, mLastFrameNumber);
 
             mLightList.clear();
-            for (const LightManager::LightSourceViewBound& light : lights)
+            if (Misc::useFrameScene() && mIgnoredLightSources.empty())
             {
-                if (mIgnoredLightSources.contains(light.mLightSource))
-                    continue;
-
-                if (light.mViewBound.intersects(nodeBound))
-                    mLightList.push_back(&light);
+                // The common case has no self-light exclusions. Keep the
+                // original iteration order, including equal-distance ties.
+                for (const LightManager::LightSourceViewBound& light : lights)
+                    if (light.mViewBound.intersects(nodeBound))
+                        mLightList.push_back(&light);
+            }
+            else
+            {
+                for (const LightManager::LightSourceViewBound& light : lights)
+                {
+                    if (mIgnoredLightSources.contains(light.mLightSource))
+                        continue;
+                    if (light.mViewBound.intersects(nodeBound))
+                        mLightList.push_back(&light);
+                }
             }
 
             const size_t maxLights = mLightManager->getMaxLights();

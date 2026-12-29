@@ -4,6 +4,7 @@
 #include <set>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/combinedperformance.hpp>
 
 #include "luastate.hpp"
 
@@ -94,7 +95,8 @@ namespace LuaUtil
 
         namespace
         {
-            bool validateActionValue(sol::object value, Type type)
+            template <class Object>
+            bool checkActionValue(const Object& value, Type type)
             {
                 switch (type)
                 {
@@ -105,10 +107,19 @@ namespace LuaUtil
                     case Type::Range:
                         if (value.get_type() != sol::type::number)
                             return false;
-                        double d = value.as<double>();
+                        double d = value.template as<double>();
                         return 0.0 <= d && d <= 1.0;
                 }
                 throw std::invalid_argument("Unknown action type");
+            }
+
+            bool validateActionValue(const sol::main_object& value, Type type)
+            {
+                // The caller keeps the value alive. Avoid a transient Lua registry
+                // reference per action, while preserving invalid-value reporting.
+                if (Misc::useFrameLua())
+                    return checkActionValue(value, type);
+                return checkActionValue(sol::object(value), type);
             }
         }
 
@@ -179,15 +190,17 @@ namespace LuaUtil
         sol::object Registry::valueOfType(std::string_view key, Type type)
         {
             Id id = safeIdByKey(key);
-            Info info = mInfo[id];
-            if (info.mType != type)
+            // Only the type is needed. Copying Info also copies its four strings
+            // and the Lua reference for the default value on every key poll.
+            const Type actual = Misc::useFrameLua() ? mInfo[id].mType : Info(mInfo[id]).mType;
+            if (actual != type)
             {
                 std::string message("Attempt to get value of type \"");
                 message += typeName(type);
                 message += "\" from action \"";
                 message += key;
                 message += "\" with type \"";
-                message += typeName(info.mType);
+                message += typeName(actual);
                 message += "\"";
                 throw std::logic_error(message);
             }

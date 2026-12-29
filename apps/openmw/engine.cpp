@@ -33,6 +33,7 @@
 #include <components/debug/gldebug.hpp>
 
 #include <components/misc/framestats.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/rng.hpp>
 
 #include <components/vfs/manager.hpp>
@@ -177,6 +178,34 @@ namespace
             return text.str();
         }
     };
+
+    // Measure only the published part of the previous draw which overlaps
+    // this traversal after culling. Never poll, issue a GL query, or subtract
+    // nested timers as though these were exclusive CPU costs.
+    void reportRenderOverlap(osgViewer::Viewer& viewer, unsigned int frame, double start, double stop,
+        Diagnostics::Clock::time_point origin)
+    {
+        if (frame == 0 || stop < start || !viewer.getCamera())
+            return;
+        osg::Stats* camera = viewer.getCamera()->getStats();
+        double culled, begin, end;
+        if (!camera || !camera->getAttribute(frame, "Cull traversal end time", culled)
+            || culled < start || culled > stop)
+            return;
+        const auto point = [&](double stamp) {
+            return origin + std::chrono::duration_cast<Diagnostics::Clock::duration>(
+                std::chrono::duration<double>(stamp - start));
+        };
+        Diagnostics::observe("frame-sync", "renderer", "afterCull", point(culled), point(stop),
+            (stop - culled) * 1000000.);
+        if (!camera->getAttribute(frame - 1, "Draw traversal begin time", begin)
+            || !camera->getAttribute(frame - 1, "Draw traversal end time", end) || end < begin)
+            return;
+        const double lo = std::min(stop, std::max(culled, begin));
+        const double hi = std::max(lo, std::min(stop, end));
+        Diagnostics::observe("frame-sync", "renderer", "priorDrawOverlap", point(lo), point(hi),
+            (hi - lo) * 1000000.);
+    }
 
     void reportPostLoadFrame(Diagnostics::PostLoad::Stamp stamp, bool completed, const PostLoadRender& render)
     {
@@ -572,6 +601,7 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         {
             ScopedProfile<UserStatsType::Input> profile(statsEpoch, frameNumber, frameStats);
             Diagnostics::PostLoad::Scope postLoadPhase(Phase::Input);
+            Diagnostics::ThreadSample input("frameInput");
             mInputManager->update(frametime, false);
         }
 
@@ -769,8 +799,11 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Render);
         Diagnostics::ThreadSample sample("renderTraversal");
         PostLoadRender& render = postLoadFrame.mRender;
-        if (Diagnostics::enabled() && Diagnostics::PostLoad::capture().active())
+        const bool trace = Diagnostics::enabled();
+        Diagnostics::Clock::time_point origin;
+        if (trace)
         {
+            origin = Diagnostics::Clock::now();
             render.mViewer = mViewer.get();
             render.mEngineFrame = frameNumber;
             render.mRenderFrame = mViewer->getFrameStamp()->getFrameNumber();
@@ -778,7 +811,10 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         }
         mViewer->renderingTraversals();
         if (render.mViewer)
+        {
             render.mEnd = timer->delta_s(mViewer->getStartTick(), timer->tick());
+            reportRenderOverlap(*render.mViewer, render.mRenderFrame, render.mBegin, render.mEnd, origin);
+        }
     }
 
     {
@@ -1508,6 +1544,17 @@ void OMW::Engine::go()
 
     // Setup viewer
     mViewer = new osgViewer::Viewer;
+    // Direct submission avoids handing each culled view to a separate draw
+    // thread. It trades away overlap, so select it only on explicit request
+    // and before creating any graphics contexts, including the startup view.
+    if (Misc::useFrameHandoff())
+    {
+        mViewer->setThreadingModel(osgViewer::ViewerBase::SingleThreaded);
+        Log(Debug::Info) << "Frame handoff: direct OSG submission requested";
+    }
+    Log(Debug::Info) << "Frame options: handoff=" << Misc::useFrameHandoff()
+                     << " uploads=" << Misc::useFrameUploads() << " scene=" << Misc::useFrameScene()
+                     << " lua=" << Misc::useFrameLua();
     mViewer->getCamera()->getOrCreateStateSet()->removeAttribute(osg::StateAttribute::MATERIAL);
     SceneUtil::disableFFPStateForRenderer(static_cast<osgViewer::Renderer*>(mViewer->getCamera()->getRenderer()));
     mViewer->setReleaseContextAtEndOfFrameHint(false);
