@@ -130,12 +130,17 @@ public:
  using AsyncResult=Terrain::QuadTreeWorld::ChunkManager::AsyncResult;
  struct AsyncState;std::unique_ptr<AsyncState> mAsync;
  struct SceneryBridge {};
- struct SceneryState {std::vector<osg::ref_ptr<osg::Referenced>> mRetired;std::size_t mRetiredBytes=0,mQueuedRetiredBytes=0;unsigned mCompileGeneration=0;void clear(){} };
+ struct TemplateWork {
+  unsigned mGeneration=0;
+  int publishes=0,last=0;
+  void published(int model,int ticket){assert(model==ticket);++publishes;last=ticket;}
+ };
+ struct SceneryState {TemplateWork mTemplateWork;std::vector<osg::ref_ptr<osg::Referenced>> mRetired;std::size_t mRetiredBytes=0,mQueuedRetiredBytes=0;unsigned mCompileGeneration=0;void clear(){} };
  std::unique_ptr<SceneryState> mScenery=std::make_unique<SceneryState>();
  using CacheEpoch=std::tuple<std::uint64_t,std::uint64_t,std::uint64_t>;
  struct Selection {std::uint64_t mRevision=0,mVfsRevision=0;CacheEpoch mEpoch{};};
  struct Operation {int adds=0;void add(int,bool){++adds;}} operation;
- struct PendingCompile {int mSet=0;Operation* mOperation=nullptr;};
+ struct PendingCompile {int mTicket=0,mTemplates=0;unsigned mGeneration=0;int mSet=0;Operation* mOperation=nullptr;};
  std::atomic_uint64_t mSelectionRevision{0},mGraphicsRevision{0};
  SceneUtil::SelectionRevision mSelectionRevisions;
  std::uint64_t selectionRevision(const ChunkId&);std::uint64_t selectionRevisionLocked(const ChunkId&)const;
@@ -147,7 +152,7 @@ public:
  bool updateAsyncState(double);bool canPrepareAsync()const;AsyncResult requestChunk(const ChunkRequest&,const osg::Vec3f&,double,bool=true);
  Selection selectChunk(const ChunkRequest& r,const osg::Vec3f&,const std::atomic_bool*){return {selectionRevision({r.mCenter,r.mSize,r.mActiveGrid}),scene.vfs.revision,cacheEpoch()};}
  osg::ref_ptr<osg::Node> createChunk(const ChunkRequest&,const osg::Vec3f&,const Selection&,bool,const std::atomic_bool*,bool,PendingCompile& p){
-  ++builds;if(auto f=std::exchange(duringCreate,{}))f();p.mSet=builds;p.mOperation=&operation;return new osg::Node;}
+  ++builds;if(auto f=std::exchange(duringCreate,{}))f();p.mGeneration=mScenery->mTemplateWork.mGeneration;p.mTicket=p.mTemplates=p.mSet=builds;p.mOperation=&operation;return new osg::Node;}
  osg::ref_ptr<osg::Node> fetchChunk(const ChunkRequest&,const osg::Vec3f&,bool,const std::atomic_bool*,const Selection*,bool);
 };
 ''' + function(paging, '    struct ObjectPaging::AsyncState') + ';\n' + '\n'.join(function(paging, s) for s in [
@@ -192,6 +197,7 @@ int main(){
   paging.duringCreate=[&]{if(kind==0)paging.clearCache();else if(kind==1)++paging.scene.revision;else ++paging.scene.vfs.revision;};
   auto node=paging.fetchChunk(request,{},false,nullptr,nullptr,false);
   assert(node && paging.builds==2 && paging.operation.adds==1);
+  assert(paging.mScenery->mTemplateWork.publishes==1 && paging.mScenery->mTemplateWork.last==2);
   assert(paging.fetchChunk(request,{},false,nullptr,nullptr,false).get()==node.get() && paging.builds==2);
   ++paging.scene.revision;
   assert(!paging.getCachedChunk({{},1,false}));
