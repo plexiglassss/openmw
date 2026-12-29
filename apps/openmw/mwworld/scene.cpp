@@ -1602,13 +1602,13 @@ namespace MWWorld
         const bool prepare = Misc::useTravelPreparation();
         for (auto& candidate : candidates)
         {
-            const bool leading = prepare
-                && extWorldspace == ESM::Cell::sDefaultWorldspaceId
+            const bool projected = extWorldspace == ESM::Cell::sDefaultWorldspaceId
                 && Terrain::isLeadingBorder(candidate.mLocation.mX - cellX, candidate.mLocation.mY - cellY,
                     halfGridSizePlusOne, motion.x(), motion.y(), static_cast<float>(cellSize));
             candidate.mCell = &mWorld.getWorldModel().getExterior(candidate.mLocation);
             mPreloader->preload(*candidate.mCell, mRendering.getReferenceTime(),
-                SceneUtil::PreloadPriority::ExteriorBorder, leading);
+                SceneUtil::PreloadPriority::ExteriorBorder, prepare && projected,
+                projected && Misc::useRouteGraphics());
         }
         // Promote in reverse order because WorkQueue promotions insert at the front.
         // Repeated predictions refresh retention for the cells still on the likely route.

@@ -274,6 +274,12 @@ namespace Misc
         return useCombinedPerformance() && enabled;
     }
 
+    inline bool useRouteGraphics() noexcept
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_ROUTE_GRAPHICS");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useFrameHandoff() noexcept
     {
         static const bool enabled = experimentEnabled("OPENMW_FRAME_HANDOFF");

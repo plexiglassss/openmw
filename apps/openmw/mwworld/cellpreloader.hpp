@@ -56,7 +56,8 @@ namespace MWWorld
         /// Ask a background thread to preload rendering meshes and collision shapes for objects in this cell.
         /// @note The cell itself must be in State_Loaded or State_Preloaded.
         void preload(MWWorld::CellStore& cell, double timestamp,
-            SceneUtil::PreloadPriority priority = SceneUtil::PreloadPriority::Speculative, bool leading = false);
+            SceneUtil::PreloadPriority priority = SceneUtil::PreloadPriority::Speculative, bool leading = false,
+            bool routeGraphics = false);
         void prioritize(const MWWorld::CellStore& cell, bool required = false);
         void preloadStaticExterior(ESM::ExteriorCellLocation cell, double timestamp);
         double preparationLeadTime(double configured);

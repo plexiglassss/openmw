@@ -1,7 +1,7 @@
 name: OpenMW 0.52 - cumulative custom features
 on:
   push:
-    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom, experimental/0.52-final-foh-moc, perf/0.52-scene-lua-20261227, perf/0.52-effects-audio-20261227, perf/0.52-streaming-20261228, perf/0.52-combat-rendering-20261228, perf/0.52-cell-arrival-20261228, perf/0.52-gameplay-20261228, perf/0.52-travel-20261229, perf/0.52-movement-20261229, perf/0.52-insertion-20261229, perf/0.52-handoff-20261229]
+    branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom, cumulative-startup-timing-81e17f08, perf/rc2-active-play-20261222, fix/rc2-text-input-focus-20261226, openmw-0.52-final-custom, experimental/0.52-final-foh-moc, perf/0.52-scene-lua-20261227, perf/0.52-effects-audio-20261227, perf/0.52-streaming-20261228, perf/0.52-combat-rendering-20261228, perf/0.52-cell-arrival-20261228, perf/0.52-gameplay-20261228, perf/0.52-travel-20261229, perf/0.52-movement-20261229, perf/0.52-insertion-20261229, perf/0.52-handoff-20261229, perf/0.52-route-20261229]
   pull_request:
     branches: [openmw-0.52-rc1-custom, openmw-0.52-rc2-custom]
     types: [opened, synchronize, reopened]
@@ -975,6 +975,7 @@ jobs:
           Copy-Item custom/final52/movement-plan.json install/MOVEMENT-SOURCE-PLAN.json
           Copy-Item custom/final52/insertion-plan.json install/INSERTION-SOURCE-PLAN.json
           Copy-Item custom/final52/handoff-plan.json install/HANDOFF-SOURCE-PLAN.json
+          Copy-Item custom/final52/route-plan.json install/ROUTE-SOURCE-PLAN.json
           Copy-Item custom/final52/scene-lua-plan.json install/SCENE-LUA-SOURCE-PLAN.json
           if (Test-Path custom/final52/occlusion-cache-plan.json) {
             Copy-Item custom/final52/occlusion-cache-plan.json install/OCCLUSION-CACHE-SOURCE-PLAN.json
@@ -1052,7 +1053,7 @@ jobs:
           if ($LASTEXITCODE) { throw 'Final Windows distribution inventory validation failed' }
       - uses: actions/upload-artifact@v6
         with:
-          name: openmw-0.52-${{ github.ref_name == 'perf/0.52-handoff-20261229' && 'final-handoff' || github.ref_name == 'perf/0.52-insertion-20261229' && 'final-insertion' || github.ref_name == 'perf/0.52-movement-20261229' && 'final-movement' || github.ref_name == 'perf/0.52-travel-20261229' && 'final-travel' || github.ref_name == 'perf/0.52-gameplay-20261228' && 'final-gameplay' || github.ref_name == 'perf/0.52-cell-arrival-20261228' && 'final-arrival' || github.ref_name == 'perf/0.52-combat-rendering-20261228' && 'final-combat' || github.ref_name == 'perf/0.52-streaming-20261228' && 'final-streaming' || github.ref_name == 'perf/0.52-effects-audio-20261227' && 'final-effects-audio' || github.ref_name == 'experimental/0.52-final-foh-moc' && 'final-moc-experimental' || github.ref_name == 'openmw-0.52-final-custom' && 'final' || 'rc2' }}-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
+          name: openmw-0.52-${{ github.ref_name == 'perf/0.52-route-20261229' && 'final-route' || github.ref_name == 'perf/0.52-handoff-20261229' && 'final-handoff' || github.ref_name == 'perf/0.52-insertion-20261229' && 'final-insertion' || github.ref_name == 'perf/0.52-movement-20261229' && 'final-movement' || github.ref_name == 'perf/0.52-travel-20261229' && 'final-travel' || github.ref_name == 'perf/0.52-gameplay-20261228' && 'final-gameplay' || github.ref_name == 'perf/0.52-cell-arrival-20261228' && 'final-arrival' || github.ref_name == 'perf/0.52-combat-rendering-20261228' && 'final-combat' || github.ref_name == 'perf/0.52-streaming-20261228' && 'final-streaming' || github.ref_name == 'perf/0.52-effects-audio-20261227' && 'final-effects-audio' || github.ref_name == 'experimental/0.52-final-foh-moc' && 'final-moc-experimental' || github.ref_name == 'openmw-0.52-final-custom' && 'final' || 'rc2' }}-custom-windows-complete-${{ env.CUMULATIVE_COMMIT }}
           path: install/*
           if-no-files-found: error
       - name: Retain compiled companion tools if later packaging verification fails

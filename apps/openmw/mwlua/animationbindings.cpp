@@ -1,5 +1,7 @@
 #include "animationbindings.hpp"
 
+#include <tuple>
+
 #include <components/lua/luastate.hpp>
 #include <components/lua/utilpackage.hpp>
 #include <components/misc/finitevalues.hpp>
@@ -186,6 +188,35 @@ namespace MWLua
             if (boneGroup < 0 || boneGroup >= BoneGroup::Num_BoneGroups)
                 throw std::runtime_error("Invalid bonegroup: " + std::to_string(boneGroup));
             return getConstAnimationOrThrow(object)->getActiveGroup(boneGroup);
+        };
+
+        // Resolve the actor once per query. Values only describe this instant, including
+        // any cancellations made earlier in the same Lua update. No result is retained.
+        api["getActiveBoneGroups"] = [](const LObject& object) {
+            const auto* anim = getConstAnimationOrThrow(object);
+            return std::tuple{ anim->getActiveGroup(BoneGroup::BoneGroup_RightArm),
+                anim->getActiveGroup(BoneGroup::BoneGroup_LeftArm), anim->getActiveGroup(BoneGroup::BoneGroup_Torso),
+                anim->getActiveGroup(BoneGroup::BoneGroup_LowerBody) };
+        };
+
+        // Use the full playing state. A partial-body animation can be playing even when
+        // a higher-priority group owns the active bone. The preferred name is checked
+        // first, followed by the dense string array in order, skipping that name.
+        api["firstPlayingGroup"] = [](const LObject& object, const sol::table& names,
+                                       sol::optional<std::string_view> preferred) -> sol::optional<std::string> {
+            const auto* anim = getConstAnimationOrThrow(object);
+            if (preferred && anim->isPlaying(*preferred))
+                return std::string(*preferred);
+            const std::size_t count = names.size();
+            for (std::size_t i = 1; i <= count; ++i)
+            {
+                const auto name = names.raw_get<sol::optional<std::string_view>>(i);
+                if (!name)
+                    throw std::runtime_error("Expected an array of animation group names");
+                if ((!preferred || *name != *preferred) && anim->isPlaying(*name))
+                    return std::string(*name);
+            }
+            return sol::nullopt;
         };
 
         // Clears out the animation queue, and cancel any animation currently playing from the queue

@@ -1,6 +1,10 @@
 #include "cellpreloader.hpp"
 
 #include <chrono>
+#include <iterator>
+#include <mutex>
+#include <unordered_set>
+#include <osgUtil/IncrementalCompileOperation>
 #include <components/esm/util.hpp>
 
 #include <components/diagnostics/timing.hpp>
@@ -393,6 +397,8 @@ namespace MWWorld
     class PreloadItem : public SceneUtil::WorkItem
     {
     public:
+        // The owner may change its prediction while this item is running.
+        std::atomic_bool mRouteGraphics{ false };
         std::shared_ptr<SceneUtil::PreparationSample> mTiming;
         /// Constructor to be called from the main thread.
         explicit PreloadItem(MWWorld::CellStore* cell, Resource::SceneManager* sceneManager,
@@ -469,6 +475,8 @@ namespace MWWorld
                     break;
             }
             measured.mFinished = mStage == Stage::Done || mAbort;
+            if (measured.mFinished && !mAbort && !mRouteModels.empty())
+                promoteRouteModels();
             if (measured.mFinished)
             {
                 // Release worker-only indexing state here, not in a future
@@ -485,6 +493,44 @@ namespace MWWorld
         }
 
     private:
+        // These addresses are pinned by mPreloadedObjects for this entire work
+        // item. Keep prediction work off the viewer thread. Never submit an
+        // extra request, inspect a live compile map or invoke GL on a worker.
+        std::unordered_set<const osg::Node*> mRouteModels;
+        unsigned mRouteBatches = 0;
+
+        void promoteRouteModels()
+        {
+            auto* operation = mSceneManager->getIncrementalCompileOperation();
+            if (operation && mRouteGraphics.load(std::memory_order_relaxed) && !mAbort)
+            {
+                ++mRouteBatches;
+                Diagnostics::Scope scope("graphics", "route", "prioritize");
+                osgUtil::IncrementalCompileOperation::CompileSets selected;
+                // As in CompilePriorityVisitor, list membership is protected by
+                // the ICO mutex. The subgraph is fixed before submission.
+                const std::lock_guard lock(*operation->getToCompiledMutex());
+                auto& queue = operation->getToCompile();
+                if (queue.size() > 2)
+                {
+                    // Keep the first request in place so existing work progresses.
+                    // Splice once per batch in the original relative order.
+                    for (auto it = std::next(queue.begin()); it != queue.end();)
+                    {
+                        const auto current = it++;
+                        if (mRouteModels.contains((*current)->_subgraphToCompile.get()))
+                            selected.splice(selected.end(), queue, current);
+                    }
+                    if (!selected.empty())
+                    {
+                        Diagnostics::Scope moved("graphics", "route", "promoted");
+                        queue.splice(std::next(queue.begin()), selected);
+                    }
+                }
+            }
+            mRouteModels.clear();
+        }
+
         enum class Stage { Terrain, Meshes, SheathedMeshes, Instances, AnimationRoots, AnimationFiles, ExtraScenery, Done };
 
         static VFS::Path::Normalized meshPath(VFS::Path::NormalizedView path)
@@ -727,6 +773,12 @@ namespace MWWorld
             }
             auto base = mSceneManager->getTemplate(mesh);
             mPreloadedObjects.insert(base);
+            if (mRouteBatches < 4 && mRouteGraphics.load(std::memory_order_relaxed))
+            {
+                mRouteModels.insert(base.get());
+                if (mRouteModels.size() == 16)
+                    promoteRouteModels();
+            }
             if (collision)
             {
                 if (mPreloadInstances)
@@ -959,7 +1011,8 @@ namespace MWWorld
         clearAllTasks();
     }
 
-    void CellPreloader::preload(CellStore& cell, double timestamp, SceneUtil::PreloadPriority priority, bool leading)
+    void CellPreloader::preload(CellStore& cell, double timestamp, SceneUtil::PreloadPriority priority, bool leading,
+        bool routeGraphics)
     {
         if (!mWorkQueue)
         {
@@ -978,6 +1031,9 @@ namespace MWWorld
             // Refresh useful predictions and move queued arrival work ahead without duplicating it.
             found->second.mTimeStamp = timestamp;
             found->second.mPriority.refresh(priority, timestamp);
+            if (priority == SceneUtil::PreloadPriority::ExteriorBorder)
+                if (auto* item = dynamic_cast<PreloadItem*>(found->second.mWorkItem.get()))
+                    item->mRouteGraphics.store(routeGraphics, std::memory_order_relaxed);
             return;
         }
 
@@ -1018,6 +1074,7 @@ namespace MWWorld
             travel.emplace("preload-plan", "travel-border", "snapshot");
         auto item = std::make_shared<PreloadItem>(&cell, mResourceSystem->getSceneManager(), mBulletShapeManager,
             mResourceSystem->getKeyframeManager(), mTerrain, mLandManager, mPreloadInstances, leading);
+        item->mRouteGraphics.store(routeGraphics, std::memory_order_relaxed);
         if ((cell.isExterior() && Misc::useCostAwarePreload()) || Misc::usePreloadRetention())
             item->mTiming = std::make_shared<SceneUtil::PreparationSample>();
         mWorkQueue->addWorkItem(item);

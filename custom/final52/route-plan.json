@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "baseline": "677b51fb28525fa75b6db730bb2e2b6791496126",
+  "scope": "Projected cell GL priority, paged resource preparation, local map camera reuse, Lua animation batching.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "1f76267dd6d02e33910cf718f1ff01524b287cfc",
+    ".github/workflows/route-native-linux.yml": "a5646110a04ed870a80de47fabb261315d003cf5",
+    "apps/openmw/mwlua/animationbindings.cpp": "8953de8a11a95031000d6bb199f439b15e03f569",
+    "apps/openmw/mwrender/localmap.cpp": "fbef800eee79ec4b82aecb31df5bde9ba3558ac2",
+    "apps/openmw/mwrender/localmap.hpp": "c9fdd40ceb1408f6ad53a83f2175a3df7bd0399c",
+    "apps/openmw/mwrender/objectpaging.cpp": "0befd6ce882f29ab220b0bc40b49c08480656061",
+    "apps/openmw/mwworld/cellpreloader.cpp": "46c1a50f0581c2e4ee0ade3a21c8a0959200786d",
+    "apps/openmw/mwworld/cellpreloader.hpp": "84199758f7becdf308b23a52cfa0aad59dddba86",
+    "apps/openmw/mwworld/scene.cpp": "783288bcd0daab7bf973aa6eaa0bcf9b7ade47d7",
+    "components/misc/combinedperformance.hpp": "2c5c548d24c1fab7f3989e78e2c7c79d2cc91f9b",
+    "custom/rc2/verify-source.py": "c2e2fdf10377d94335e686978c0574765b2c43b6"
+  }
+}

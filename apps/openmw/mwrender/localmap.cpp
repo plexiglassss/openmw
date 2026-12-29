@@ -66,6 +66,13 @@ namespace MWRender
         osg::Matrix mProjectionMatrix;
         osg::Matrix mViewMatrix;
         bool mActive;
+
+        // Exteriors only. Compare the actual texture, since erasing a segment and
+        // recreating it at the same coordinates must not resurrect its old camera.
+        osg::ref_ptr<osg::Texture2D> mExteriorTexture;
+        std::pair<int, int> mExteriorTile{};
+        ESM::RefId mWorldspace;
+        std::uint64_t mExteriorRevision = 0;
     };
 
     class CameraLocalUpdateCallback
@@ -196,12 +203,36 @@ namespace MWRender
         if (segment.mLastRenderNeighbourFlags != 0
             && (segment.mLastRenderNeighbourFlags & neighbourFlags) == neighbourFlags)
             return;
+        // Exploration, the map window and the HUD can request the same tile in
+        // one update. They all sample the same scene at the upcoming traversal.
+        // After the first update callback mActive is false, so new coverage in
+        // a later frame still gets a fresh texture and its own pre-render pass.
+        if (segment.mMapTexture)
+        {
+            for (const auto& rtt : mLocalMapRTTs)
+            {
+                if (rtt->mActive && rtt->mExteriorRevision == mExteriorRevision
+                    && rtt->mExteriorTexture == segment.mMapTexture
+                    && rtt->mWorldspace == cell->getCell()->getWorldSpace())
+                {
+                    Diagnostics::Scope timing("graphics", "localMap", "reusePendingCamera");
+                    segment.mLastRenderNeighbourFlags = neighbourFlags;
+                    return;
+                }
+            }
+        }
         requestExteriorMap(cell, segment);
         segment.mLastRenderNeighbourFlags = neighbourFlags;
+        auto& rtt = *mLocalMapRTTs.back();
+        rtt.mExteriorTile = { cellX, cellY };
+        rtt.mExteriorTexture = segment.mMapTexture;
+        rtt.mExteriorRevision = mExteriorRevision;
+        rtt.mWorldspace = cell->getCell()->getWorldSpace();
     }
 
     void LocalMap::addCell(MWWorld::CellStore* cell)
     {
+        ++mExteriorRevision;
         if (cell->isExterior())
             mExteriorSegments.emplace(
                 std::make_pair(cell->getCell()->getGridX(), cell->getCell()->getGridY()), MapSegment{});
@@ -214,6 +245,7 @@ namespace MWRender
 
     void LocalMap::removeCell(MWWorld::CellStore* cell)
     {
+        ++mExteriorRevision;
         saveFogOfWar(cell);
 
         if (!cell->isExterior())
@@ -258,7 +290,20 @@ namespace MWRender
                 it = mLocalMapRTTs.erase(it);
             }
             else
-                it++;
+            {
+                // Record the adjoining tiles requested since camera creation,
+                // before the scene is traversed. Never credit an old camera
+                // with neighbours added after its traversal or a grid change.
+                const auto& rtt = **it;
+                if (rtt.mExteriorTexture && rtt.mExteriorRevision == mExteriorRevision)
+                {
+                    const auto& tile = rtt.mExteriorTile;
+                    auto segment = mExteriorSegments.find(tile);
+                    if (segment != mExteriorSegments.end() && segment->second.mMapTexture == rtt.mExteriorTexture)
+                        segment->second.mLastRenderNeighbourFlags = getExteriorNeighbourFlags(tile.first, tile.second);
+                }
+                ++it;
+            }
         }
     }
 

@@ -1,6 +1,8 @@
 #include <components/diagnostics/loading.hpp>
 #include "objectpaging.hpp"
 
+#include <atomic>
+#include <memory>
 #include <optional>
 #include <typeinfo>
 #include <array>
@@ -507,10 +509,91 @@ namespace MWRender
         CacheEpoch mEpoch;
     };
 
+    namespace
+    {
+        // A template can be in the scene cache, the chunk path index and the
+        // instance map before its first draw. None of these imply a GL request.
+        // Keep only weak identities and the result of an actual submitted set.
+        struct PagedTemplateWork
+        {
+            using Operation = osgUtil::IncrementalCompileOperation;
+            enum class Status { Queued, Completed, Cancelled };
+            using Ticket = std::shared_ptr<std::atomic<Status>>;
+            struct Completion final : Operation::CompileCompletedCallback
+            {
+                Ticket mTicket = std::make_shared<std::atomic<Status>>(Status::Queued);
+                bool compileCompleted(Operation::CompileSet*) override
+                {
+                    mTicket->store(Status::Completed, std::memory_order_release);
+                    return false; // Preserve the normal OSG completion path.
+                }
+                ~Completion() override
+                {
+                    Status queued = Status::Queued;
+                    mTicket->compare_exchange_strong(queued, Status::Cancelled);
+                }
+            };
+            struct Entry
+            {
+                osg::observer_ptr<osg::Node> mTemplate;
+                Ticket mTicket;
+                bool mGeometry;
+            };
+            using Requests = std::vector<std::pair<osg::Node*, bool>>;
+            using Contexts = std::vector<std::pair<const osg::GraphicsContext*, unsigned>>;
+            std::unordered_map<osg::Node*, Entry> mEntries;
+            Contexts mContexts;
+            const Operation* mOperation = nullptr;
+            std::uint64_t mShader = 0;
+            std::uint64_t mGeneration = 0;
+
+            void reset()
+            {
+                ++mGeneration;
+                mEntries.clear();
+            }
+
+            // Caller holds mRefTrackerMutex. Never inspect a live GL compile list.
+            void filter(Requests& requests, const Operation* operation, Contexts contexts, std::uint64_t shader)
+            {
+                if (mOperation != operation || mContexts != contexts || mShader != shader)
+                {
+                    reset();
+                    mOperation = operation;
+                    mContexts = std::move(contexts);
+                    mShader = shader;
+                }
+                std::erase_if(requests, [&](const auto& request) {
+                    const auto it = mEntries.find(request.first);
+                    if (it == mEntries.end())
+                        return false;
+                    const auto& entry = it->second;
+                    osg::ref_ptr<osg::Node> original;
+                    return (!request.second || entry.mGeometry)
+                        && entry.mTicket->load(std::memory_order_acquire) != Status::Cancelled
+                        && entry.mTemplate.lock(original) && original.get() == request.first;
+                });
+            }
+
+            void published(const Requests& requests, Ticket ticket)
+            {
+                for (const auto& [node, geometry] : requests)
+                {
+                    if (mEntries.size() >= 4096 && !mEntries.contains(node))
+                        mEntries.erase(mEntries.begin());
+                    mEntries.insert_or_assign(node, Entry{ osg::observer_ptr<osg::Node>(node), ticket, geometry });
+                }
+            }
+        };
+    }
+
     struct ObjectPaging::PendingCompile
     {
         osg::ref_ptr<osgUtil::IncrementalCompileOperation> mOperation;
         osg::ref_ptr<osgUtil::IncrementalCompileOperation::CompileSet> mSet;
+        PagedTemplateWork::Requests mTemplates{};
+        PagedTemplateWork::Ticket mTicket{};
+        std::uint64_t mGeneration = 0;
     };
 
     struct ObjectPaging::SceneryBridge : osg::Referenced
@@ -545,6 +628,7 @@ namespace MWRender
         double mAheadTime = -1;
         std::size_t mAheadVisits = 0;
         std::uint64_t mCompileGeneration = 0;
+        PagedTemplateWork mTemplateWork;
         void erase(std::map<Terrain::SceneryCell, Entry>::iterator it)
         {
             mBytes -= it->second.mBytes;
@@ -554,6 +638,7 @@ namespace MWRender
         }
         void clear()
         {
+            mTemplateWork.reset();
             while (!mBridges.empty())
                 erase(mBridges.begin());
         }
@@ -1426,7 +1511,12 @@ namespace MWRender
                     if (auto cached = mCache->getRefFromObjectCache(id))
                         return static_cast<osg::Node*>(cached.get());
                     if (pending.mSet)
+                    {
                         pending.mOperation->add(pending.mSet, false);
+                        auto& work = mScenery->mTemplateWork;
+                        if (pending.mTicket && pending.mGeneration == work.mGeneration)
+                            work.published(pending.mTemplates, std::move(pending.mTicket));
+                    }
                     mCache->addEntryToObjectCache(id, node.get());
                     return node;
                 }
@@ -2086,7 +2176,6 @@ namespace MWRender
         {
             std::vector<Instance> mInstances;
             AnalyzeVisitor::Result mAnalyzeResult;
-            bool mNeedCompile = false;
         };
         typedef std::map<osg::ref_ptr<const osg::Node>, InstanceList> NodeMap;
         NodeMap nodes;
@@ -2185,7 +2274,6 @@ namespace MWRender
                     const_cast<osg::Node*>(nodePtr)->accept(analyzeVisitor);
                     emplaced.first->second.mAnalyzeResult = analyzeVisitor.retrieveResult();
                 }
-                emplaced.first->second.mNeedCompile = compile && nodePtr->referenceCount() <= 2;
             }
             else if (!bridge)
                 analyzeVisitor.addInstance(emplaced.first->second.mAnalyzeResult);
@@ -2360,14 +2448,8 @@ namespace MWRender
                 // in addition, we hint to the cache that it's still being used and should be kept in cache
                 templateRefs.emplace_back(cnode);
 
-                if (pair.second.mNeedCompile)
-                {
-                    int mode = osgUtil::GLObjectsVisitor::COMPILE_STATE_ATTRIBUTES;
-                    if (!merge)
-                        mode |= osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
-                    stateToCompile._mode = mode;
-                    const_cast<osg::Node*>(cnode)->accept(stateToCompile);
-                }
+                if (compile)
+                    pending.mTemplates.emplace_back(const_cast<osg::Node*>(cnode), !merge);
             }
         }
 
@@ -2375,6 +2457,40 @@ namespace MWRender
 
         if (abort && abort->load(std::memory_order_relaxed))
             return nullptr;
+        auto* const ico = mSceneManager->getIncrementalCompileOperation();
+        if (ico && !pending.mTemplates.empty())
+        {
+            PagedTemplateWork::Contexts contexts;
+            for (auto* context : ico->getContextSet())
+                if (context && context->getState())
+                    contexts.emplace_back(context, context->getState()->getContextID());
+            if (!contexts.empty())
+            {
+                const auto shader = mSceneManager->getShaderManager().compileRevision();
+                const std::lock_guard lock(mRefTrackerMutex);
+                auto& work = mScenery->mTemplateWork;
+                work.filter(pending.mTemplates, ico, std::move(contexts), shader);
+                pending.mGeneration = work.mGeneration;
+            }
+            else
+                pending.mTemplates.clear();
+
+            std::optional<Diagnostics::Scope> preparingTemplates;
+            if (!pending.mTemplates.empty())
+                preparingTemplates.emplace("graphics", "paged", "prepareTemplates");
+            // One local visitor deduplicates dependencies inside the chunk.
+            // Do not mark shared templates or mutate images from a paging worker.
+            stateToCompile._assignPBOToImages = false;
+            for (const auto& [node, geometry] : pending.mTemplates)
+            {
+                if (abort && abort->load(std::memory_order_relaxed))
+                    return nullptr;
+                stateToCompile._mode = osgUtil::GLObjectsVisitor::COMPILE_STATE_ATTRIBUTES;
+                if (geometry)
+                    stateToCompile._mode |= osgUtil::GLObjectsVisitor::COMPILE_DISPLAY_LISTS;
+                node->accept(stateToCompile);
+            }
+        }
         if (mergeGroup->getNumChildren())
         {
             SceneUtil::Optimizer optimizer;
@@ -2407,11 +2523,16 @@ namespace MWRender
             }
         }
 
-        osgUtil::IncrementalCompileOperation* const ico = mSceneManager->getIncrementalCompileOperation();
         if (!stateToCompile.empty() && ico)
         {
             Diagnostics::Loading::Timer compileLoading(Diagnostics::Loading::Stage::ObjectCompile);
             auto compileSet = SceneUtil::prepareCompileSet(*ico, group, &stateToCompile);
+            if (!pending.mTemplates.empty())
+            {
+                osg::ref_ptr<PagedTemplateWork::Completion> completion = new PagedTemplateWork::Completion;
+                pending.mTicket = completion->mTicket;
+                compileSet->_compileCompletedCallback = completion;
+            }
             pending.mOperation = ico;
             pending.mSet = std::move(compileSet);
         }

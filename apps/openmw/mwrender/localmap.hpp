@@ -120,6 +120,8 @@ namespace MWRender
 
         typedef std::vector<osg::ref_ptr<LocalMapRenderToTexture>> RTTVector;
         RTTVector mLocalMapRTTs;
+        // A pending camera may only serve requests from the same exterior scene.
+        std::uint64_t mExteriorRevision = 0;
 
         enum NeighbourCellFlag : std::uint8_t
         {
