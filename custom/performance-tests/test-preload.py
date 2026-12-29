@@ -13,6 +13,7 @@ preamble = r'''
 #include <components/vfs/pathutil.hpp>
 #include <components/misc/resourcehelpers.hpp>
 #include <components/sceneutil/preparationcost.hpp>
+#include <components/diagnostics/timing.hpp>
 #include <cassert>
 #include <array>
 #include <map>
@@ -52,6 +53,7 @@ struct Manager {
 };
 }
 namespace Misc {
+inline constexpr std::size_t sceneryPerCell=24;
 bool useCellRenderPreparation() {return true;}
 bool warmModelEstimates(){return true;}
 bool sliced=true;bool useSlicedCellPreload(){return sliced;}
@@ -104,7 +106,7 @@ auto* mKeyframeManager=&keyframes;
 auto* mTerrain=&terrain;
 auto* mLandManager=&land;
 std::unique_ptr<int> mTerrainView;
-bool mIsExterior=false,mPreloadInstances=true,mPreloadAdditionalAnimations=false;
+bool mIsExterior=false,mPreloadInstances=true,mPreloadAdditionalAnimations=false,mLeading=false;
 CellLocation mCellLocation;
 int mCellId=0;
 std::vector<NormalizedView> mMeshes;
@@ -121,6 +123,7 @@ tests = r'''
 };
 void run(bool scenery=false) { mTiming=std::make_shared<SceneUtil::PreparationSample>();mCollisionScales.resize(mMeshes.size(),1.f); PreloadWork work(scenery);work.doWork(); }
 void reset() {
+ mLeading=false;
  scene.room=true;scene.failEstimate=false;scene.estimates=0;
  corrections=actorCorrections=templates=instances=shapes=keys=attempts=0;
  scene.vfs.checks=0; requestedTemplates.clear(); mAbort=false; failOnce=false; abortOnInstance=false; abortOnKey=false; failKeyOnce=false;
@@ -131,6 +134,18 @@ void reset() {
  scene.vfs.files={"meshes/a.nif","meshes/xanim.nif","meshes/xanim.kf"};
 }
 int main() {
+ // Leading border jobs reserve the extra scenery pass until animations finish.
+ reset();mLeading=true;mPreloadAdditionalAnimations=true;
+ mMeshes.assign(96,NormalizedView("a.nif"));mInstanceMeshes=mMeshes;
+ mAnimationMeshes={NormalizedView("a.nif")};scene.vfs.files.insert("animations/a/idle.kf");
+ run(true);assert(keys==1 && clonesBeforeFirstKey==24 && renderClones==96 && instances==96);
+ reset();mLeading=true;mPreloadAdditionalAnimations=true;abortOnKey=true;
+ mMeshes.assign(96,NormalizedView("a.nif"));mInstanceMeshes=mMeshes;
+ mAnimationMeshes={NormalizedView("a.nif")};scene.vfs.files.insert("animations/a/idle.kf");
+ run(true);assert(keys==1 && renderClones==24 && mAbort && !mTiming->mSuccessful);
+ reset();mLeading=true;mMeshes={NormalizedView("direct.nif")};mInstanceMeshes=mMeshes;
+ scene.vfs.files.insert({"meshes/direct.nif","meshes/xdirect.nif","meshes/xdirect.kf"});
+ run();assert(templates==2 && instances==2 && renderClones==2 && keys==1);
  reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;run(true);
  assert(scene.estimates==1 && instances==1 && renderClones==1);
  reset();mMeshes={NormalizedView("a.nif")};mInstanceMeshes=mMeshes;scene.room=false;run(true);

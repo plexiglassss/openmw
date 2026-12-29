@@ -17,6 +17,8 @@
     "apps/openmw/mwworld/scene.cpp": "1955906183038e07f21332e1556486d63c06c42d",
     "components/misc/combinedperformance.hpp": "323289e9d11f0ab1f1955e14ca4ff15fe7f5af21",
     "components/terrain/preloadprediction.hpp": "a745adaa3425a551816287e64021fc92465c8f5a",
+    "custom/map-icon-visibility/test-door-refresh.py": "c9103d0cfbb2a8d3f131494753f796a24e6b3726",
+    "custom/performance-tests/test-preload.py": "68241acbd2060910ba8a5d29dfc57238843f6394",
     "custom/performance-tests/test-transition-preload.py": "dc0476a73b0bbc6d2042f1f36fbbbfdd0e2e1631",
     "custom/rc2/verify-source.py": "c15e6a50c84f0b019a4ecccf45bdfa67c5bca0fc"
   }

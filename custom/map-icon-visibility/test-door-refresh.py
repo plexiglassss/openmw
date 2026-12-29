@@ -131,7 +131,7 @@ struct MapRenderer {
 };
 struct LocalMapBase {
     using MarkerUserData=MarkerData;
-    struct MapEntry {MyGUI::Widget* mMapWidget;MyGUI::Widget* mFogWidget;int mCellX=0,mCellY=0;std::optional<int> mMapTexture,mFogTexture;};
+    struct MapEntry {MyGUI::Widget* mMapWidget;MyGUI::Widget* mFogWidget;int mCellX=0,mCellY=0;std::optional<int> mMapTexture,mFogTexture;bool mDeferredMap=false;};
     const MWWorld::Cell* mActiveCell=nullptr;
     bool mNeedDoorMarkersUpdate=false,mInteriorDoorMarkersReady=false;float mMarkerUpdateTimer=0;
     MyGUI::Widget local;MyGUI::Widget* mLocalMap=&local;MapRenderer renderer;MapRenderer* mLocalMapRender=&renderer;
@@ -211,7 +211,10 @@ int main(){
     {
         MapWindow map;MWWorld::Cell exterior{"outside",true};auto& world=MWBase::Environment::get().world;
         world.exteriors[{0,0}]={door("cave",0,0)};world.exteriors[{1,0}]={door("tomb",1,0)};
+        // A tile reused after crossing a boundary cannot inherit an old pending draw.
+        map.addMapEntry().mDeferredMap=true;
         map.setActiveCell(exterior);
+        for(const auto& entry:map.mMaps)require(!entry.mDeferredMap,"reused map entries drop deferred requests");
         for(auto& entry:map.mMaps)entry.mMapWidget->visible=entry.mCellX==0&&entry.mCellY==0;
         map.onFrame(0);const auto first=map.mExteriorDoorMarkerWidgets;
         for(int i=0;i<100;++i){map.onMouseDrag(nullptr,i,0,MyGUI::MouseButton::Left);map.onFrame(0);}
