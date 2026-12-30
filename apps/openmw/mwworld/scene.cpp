@@ -101,8 +101,8 @@ namespace
         }
     };
 
-    // Only used by the object insertion loop during a moving exterior grid
-    // change. Let the real listener decide when to show the first frame.
+    // Only used by the exterior grid's object insertion loop. Let the
+    // real listener decide when to show the first frame.
     // After an expensive repaint, advance insertion before asking it to
     // traverse the whole loading view again. Never sleep or defer game work.
     class GridInsertionProgress final : public Loading::Listener
@@ -937,10 +937,12 @@ namespace MWWorld
 
         transition.phase("paged objects and postponed physics");
 
-        // ScopedLoad retains the original listener. Door/saved arrivals,
-        // tests and direct teleports keep their existing progress path.
+        // ScopedLoad retains the original listener. In-game landings can
+        // repaint as often as moving grids while inserting a full set of cells.
+        // Keep the original progress path when there is no previous cell.
         GridInsertionProgress progress(*loadingListener);
-        if (!landing && mChangeCellGridRequest.has_value() && Misc::useCombinedPerformance())
+        const bool batchInsertion = landing ? mCurrentCell != nullptr : mChangeCellGridRequest.has_value();
+        if (batchInsertion && Misc::useCombinedPerformance())
             loadingListener = &progress;
 
         for (const auto& [x, y] : cellsPositionsToLoad)

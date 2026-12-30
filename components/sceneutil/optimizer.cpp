@@ -1329,9 +1329,7 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
             if (itr->second.empty()) continue;
             if (itr->second.size()==1)
             {
-                mergeList.push_back(DuplicateList());
-                DuplicateList* duplicateList = &mergeList.back();
-                duplicateList->push_back(itr->second[0]);
+                mergeList.push_back(std::move(itr->second));
                 continue;
             }
 
@@ -1370,10 +1368,10 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
                 }
             }
 
-            // copy the group in the mergeListChecked
+            // Transfer ownership of each compatibility group without retaining every drawable again.
             for(MergeList::iterator eachMergeList=mergeListTmp.begin();eachMergeList!=mergeListTmp.end();++eachMergeList)
             {
-                mergeListChecked.push_back(*eachMergeList);
+                mergeListChecked.push_back(std::move(*eachMergeList));
             }
         }
 
@@ -1390,29 +1388,31 @@ bool Optimizer::MergeGeometryVisitor::mergeGroup(osg::Group& group)
 
             if (duplicateList.size()==1)
             {
-                mergeList.push_back(duplicateList);
+                mergeList.push_back(std::move(duplicateList));
                 continue;
             }
 
             unsigned int totalNumberVertices = 0;
-            DuplicateList subset;
-            for(DuplicateList::iterator ditr = duplicateList.begin();
-                ditr != duplicateList.end();
-                ++ditr)
+            // Most groups fit in one batch. Keep their original storage and
+            // materialize subranges only where the vertex limit forces a split.
+            auto first = duplicateList.begin();
+            for (auto it = first; it != duplicateList.end(); ++it)
             {
-                osg::Geometry* geometry = ditr->get();
-                unsigned int numVertices = (geometry->getVertexArray() ? geometry->getVertexArray()->getNumElements() : 0);
-                if ((totalNumberVertices+numVertices)>_targetMaximumNumberOfVertices && !subset.empty())
+                osg::Geometry* geometry = it->get();
+                const unsigned int numVertices = geometry->getVertexArray() ? geometry->getVertexArray()->getNumElements() : 0;
+                if (totalNumberVertices + numVertices > _targetMaximumNumberOfVertices && first != it)
                 {
-                    mergeList.push_back(subset);
-                    subset.clear();
+                    mergeList.emplace_back(first, it);
+                    first = it;
                     totalNumberVertices = 0;
                 }
                 totalNumberVertices += numVertices;
-                subset.push_back(geometry);
-                if (subset.size()>1) needToDoMerge = true;
+                if (first != it) needToDoMerge = true;
             }
-            if (!subset.empty()) mergeList.push_back(std::move(subset));
+            if (first == duplicateList.begin())
+                mergeList.push_back(std::move(duplicateList));
+            else
+                mergeList.emplace_back(first, duplicateList.end());
         }
 
         if (needToDoMerge)
@@ -1892,8 +1892,9 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
                     osg::DrawElementsUInt* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
-                    std::copy(primitiveUByte->begin(),primitiveUByte->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->reserve(primitiveUByte->size());
+                    std::transform(primitiveUByte->begin(), primitiveUByte->end(), std::back_inserter(*new_primitive),
+                        [base](unsigned int index) { return index + base; });
                     (*primItr) = new_primitive;
                 } else if ((base+currentMaximum)>=256)
                 {
@@ -1901,8 +1902,9 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
                     osg::DrawElementsUShort* new_primitive = new osg::DrawElementsUShort(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
-                    std::copy(primitiveUByte->begin(),primitiveUByte->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->reserve(primitiveUByte->size());
+                    std::transform(primitiveUByte->begin(), primitiveUByte->end(), std::back_inserter(*new_primitive),
+                        [base](unsigned int index) { return index + base; });
                     (*primItr) = new_primitive;
                 }
                 else
@@ -1929,8 +1931,9 @@ bool Optimizer::MergeGeometryVisitor::mergeGeometry(osg::Geometry& lhs, osg::Geo
                     osg::DrawElementsUInt* new_primitive = new osg::DrawElementsUInt(primitive->getMode());
                     if (!ebo) ebo = new osg::ElementBufferObject;
                     new_primitive->setElementBufferObject(ebo);
-                    std::copy(primitiveUShort->begin(),primitiveUShort->end(),std::back_inserter(*new_primitive));
-                    new_primitive->offsetIndices(base);
+                    new_primitive->reserve(primitiveUShort->size());
+                    std::transform(primitiveUShort->begin(), primitiveUShort->end(), std::back_inserter(*new_primitive),
+                        [base](unsigned int index) { return index + base; });
                     (*primItr) = new_primitive;
                 }
                 else

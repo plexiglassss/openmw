@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "baseline": "9ccd6ca1d2e35906e4d5a56c580380571cb150a6",
+  "scope": "P17 on P16. Reuse input metadata and avoid redundant gameplay event pumping. Reduce repeated exterior loading paints, terrain look-ahead and geometry merging work.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "15b3a68a7b92ab327d14ebec69257d79d95e051c",
+    ".github/workflows/route-native-linux.yml": "da0c0f34629e2bf76f655991336258dfb6462399",
+    "apps/openmw/mwworld/scene.cpp": "c910ab860a518367789a91f0b6c96aa4ddf124d6",
+    "components/lua/inputactions.cpp": "d35554fba192d007d2e63249714a7d39644f5e29",
+    "components/sceneutil/optimizer.cpp": "10c07ad68381b5bd38ea74d21c646b17d626967e",
+    "components/sdlutil/sdlinputwrapper.cpp": "992cc0c4013dce024cc62b876092fe625d3eb72d",
+    "components/terrain/quadtreeworld.cpp": "6a867b91b88888d62aae2f49a19a899118934cec",
+    "custom/rc2/verify-source.py": "f3b1601a651375b88956480837a0da7bfd07d75e"
+  }
+}

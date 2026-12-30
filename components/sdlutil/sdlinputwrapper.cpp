@@ -3,6 +3,7 @@
 #include <SDL_hints.h>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/settings/values.hpp>
 
 #include <osgViewer/Viewer>
@@ -56,7 +57,10 @@ namespace SDLUtil
     {
         mViewer->getEventQueue()->frame(0.f);
 
-        SDL_PumpEvents();
+        // SDL_PollEvent already pumps devices when we drain the gameplay queue.
+        // The loading path uses SDL_PeepEvents and still needs an explicit pump.
+        if (windowEventsOnly || !Misc::useCombinedPerformance())
+            SDL_PumpEvents();
 
         SDL_Event evt;
 

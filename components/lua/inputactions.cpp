@@ -95,6 +95,12 @@ namespace LuaUtil
 
         namespace
         {
+            bool useDirectActionReads()
+            {
+                static const bool enabled = Misc::enabledUnlessZero("OPENMW_FRAME_LUA");
+                return Misc::useCombinedPerformance() && enabled;
+            }
+
             template <class Object>
             bool checkActionValue(const Object& value, Type type)
             {
@@ -117,7 +123,7 @@ namespace LuaUtil
             {
                 // The caller keeps the value alive. Avoid a transient Lua registry
                 // reference per action, while preserving invalid-value reporting.
-                if (Misc::useFrameLua())
+                if (useDirectActionReads())
                     return checkActionValue(value, type);
                 return checkActionValue(sol::object(value), type);
             }
@@ -192,7 +198,7 @@ namespace LuaUtil
             Id id = safeIdByKey(key);
             // Only the type is needed. Copying Info also copies its four strings
             // and the Lua reference for the default value on every key poll.
-            const Type actual = Misc::useFrameLua() ? mInfo[id].mType : Info(mInfo[id]).mType;
+            const Type actual = useDirectActionReads() ? mInfo[id].mType : Info(mInfo[id]).mType;
             if (actual != type)
             {
                 std::string message("Attempt to get value of type \"");

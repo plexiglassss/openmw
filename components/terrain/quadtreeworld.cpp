@@ -513,14 +513,20 @@ namespace Terrain
             for (unsigned i = 0; i < ahead.getNumEntries(); ++i)
             {
                 auto& entry = ahead.getEntry(i);
-                updateRenderingLod(entry, &ahead);
                 const auto request = getChunkRequest(entry, grid);
                 const Key key{ request.mCenter, request.mSize };
                 if (request.mActiveGrid || visible.contains(key))
                     continue;
                 const auto delta = request.mCenter * cellWorldSize
                     - osg::Vec2f(plan->mPredicted.x(), plan->mPredicted.y());
-                candidates.try_emplace(key, Candidate{ request, target, delta.length2() });
+                const auto [it, inserted] = candidates.try_emplace(key, Candidate{ request, target, delta.length2() });
+                if (inserted)
+                {
+                    // Only the winning forecast needs stitching. The full view
+                    // still supplies its neighbours, including skipped entries.
+                    updateRenderingLod(entry, &ahead);
+                    it->second.mRequest.mLodFlags = entry.mLodFlags;
+                }
             }
         };
         // Forecast actual future LOD identities as well as the outer ring. A
