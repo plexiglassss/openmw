@@ -5,7 +5,7 @@
   "candidate_blobs": {
     ".github/workflows/push.yml": "547d43d369789145b6f6ab31d722073b9e48d512",
     ".github/workflows/route-native-linux.yml": "dce87fac0e9be859cd711be2e7b62da0a164ebf8",
-    "apps/openmw/engine.cpp": "fcc7a5cf8e7890734df1b59505062d05da97d733",
+    "apps/openmw/engine.cpp": "77c893144f42a763af14c1ed76565f54b6382037",
     "components/misc/combinedperformance.hpp": "2e99a3799927084a6344e3ef05596bc77d077a11",
     "components/sceneutil/compilepriority.cpp": "c9f6fa89b6adadf395cbfa048633e946390afe90",
     "components/sceneutil/lightmanager.cpp": "b25ae18d1be1ad508c978d164ac8830fa2da6d8d",

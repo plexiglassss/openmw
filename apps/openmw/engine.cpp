@@ -95,6 +95,7 @@
 #include "mwsound/constants.hpp"
 #include "mwsound/soundmanagerimp.hpp"
 
+#include "mwbase/luamanager.hpp"
 #include "mwmechanics/creaturestats.hpp"
 #include "mwmechanics/movement.hpp"
 #include "mwrender/camera.hpp"
@@ -133,6 +134,7 @@ namespace
         int mView = 0;
         osg::Vec3d mPlayer;
         osg::Vec3d mCamera;
+        float mStep = 0;
         double mYaw = 0;
         double mPitch = 0;
     };
@@ -166,6 +168,7 @@ namespace
         MotionSample now;
         now.mCell = actor.getCell();
         now.mFrame = frameNumber;
+        now.mStep = step;
         now.mView = static_cast<int>(mode);
         const auto& pos = actor.getRefData().getPosition();
         now.mPlayer.set(pos.pos[0], pos.pos[1], pos.pos[2]);
@@ -187,6 +190,9 @@ namespace
         {
             constexpr double pi = 3.14159265358979323846;
             const double yaw = std::remainder(now.mYaw - last.mYaw, 2 * pi);
+            // The camera follows the preceding simulation step. Keep that
+            // interval distinct from the current update and viewer duration.
+            set("Motion interval", last.mStep);
             set("Motion turn", std::hypot(yaw, now.mPitch - last.mPitch) * (180.0 / pi));
             set("Motion player", moved);
             set("Motion camera", shifted);
@@ -773,10 +779,22 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
             const MWWorld::Ptr actor = mWorld->getPlayerPtr();
             if (!actor.isEmpty() && actor.isInCell())
             {
-                const auto& input = actor.getClass().getMovementSettings(actor);
-                const bool moving = std::abs(input.mPosition[0]) > 0.001f || std::abs(input.mPosition[1]) > 0.001f;
-                motionRequest = !moving ? 0
-                    : actor.getClass().getCreatureStats(actor).getStance(MWMechanics::CreatureStats::Stance_Run) ? 2 : 1;
+                // Player movement comes from Lua. Actors::updateLuaControls
+                // copies changed controls into Movement later in this update.
+                const auto* controls = mEnvironment.getLuaManager()->getActorControls(actor);
+                if (controls && controls->mChanged)
+                {
+                    const bool moving
+                        = std::abs(controls->mSideMovement) > 0.001f || std::abs(controls->mMovement) > 0.001f;
+                    motionRequest = moving ? (controls->mRun ? 2 : 1) : 0;
+                }
+                else
+                {
+                    const auto& input = actor.getClass().getMovementSettings(actor);
+                    const bool moving = std::abs(input.mPosition[0]) > 0.001f || std::abs(input.mPosition[1]) > 0.001f;
+                    const auto& creatureStats = actor.getClass().getCreatureStats(actor);
+                    motionRequest = moving ? (creatureStats.getStance(MWMechanics::CreatureStats::Stance_Run) ? 2 : 1) : 0;
+                }
             }
         }
 
