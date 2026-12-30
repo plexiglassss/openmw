@@ -68,6 +68,11 @@ if combat_plan.is_file():
 # Bind each P16 lighting change to both the P15 bytes and the current
 # source plan. Earlier RC2 and 0.52 release checks still run independently.
 p16_updates = {}
+p19_updates = {}
+p19_plan = final_plan_path.with_name("p19-plan.json")
+p19_anchor = "9ccd6ca1d2e35906e4d5a56c580380571cb150a6"
+p19_object = "files/shaders/compatibility/objects.vert"
+p19_digest = "544d450dc003c65a4c8516b0f862be26214682381c6a483de0ed2609e30926e6"
 p16_plan = final_plan_path.with_name("p16-plan.json")
 p16_anchor = '3a7df38b22f165c8e6c25184c074e5ce538320b9'
 p16_digests = {
@@ -83,18 +88,34 @@ if p16_plan.is_file():
     for source, digest in p16_digests.items():
         target = "resources/" + source.removeprefix("files/")
         old = subprocess.check_output(["git", "show", p16_anchor + ":" + source], cwd=source_root)
-        new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
-        blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+        # P16 owns the inherited shader bytes. P19 replaces only the object vertex stage.
+        updated = p19_plan.is_file() and source == p19_object
+        revision = p19_anchor if updated else "HEAD"
+        new = subprocess.check_output(["git", "show", revision + ":" + source], cwd=source_root)
+        blob = subprocess.check_output(["git", "rev-parse", revision + ":" + source], cwd=source_root, text=True).strip()
         prior = reviewed_updates.get(target, baseline["stable_sha256"][target])
         if (hashlib.sha256(old).hexdigest() != prior or hashlib.sha256(new).hexdigest() != digest
-                or p16["candidate_blobs"][source] != blob or (root / target).read_bytes() != new):
+                or p16["candidate_blobs"][source] != blob):
             raise SystemExit("P16 shader mismatch: " + target)
+        installed = (root / target).read_bytes()
+        if updated:
+            plan19 = json.loads(p19_plan.read_bytes())
+            current = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+            current_blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+            if (plan19["baseline"] != p19_anchor or (root / "P19-SOURCE-PLAN.json").read_bytes() != p19_plan.read_bytes()
+                    or hashlib.sha256(current).hexdigest() != p19_digest
+                    or plan19["candidate_blobs"][source] != current_blob or installed != current):
+                raise SystemExit("P19 object shader mismatch: " + target)
+            p19_updates[target] = p19_digest
+        elif installed != new:
+            raise SystemExit("P16 installed shader mismatch: " + target)
         p16_updates[target] = digest
         # Preserve the historical check above, report only current hashes here.
         reviewed_updates.pop(target, None)
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
+    expected = p19_updates.get(name, expected)
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -109,6 +130,7 @@ report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_art
           "baseline_archive_sha256": baseline["archive_sha256"], "candidate_commit": commit,
           "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates) - len(p16_updates),
           "p16_resources_verified": p16_updates,
+          "p19_resources_verified": p19_updates,
           "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),

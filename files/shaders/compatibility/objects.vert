@@ -108,8 +108,29 @@ centroid varying vec4 passColor;
 void main(void)
 {
     Material material = getMaterial();
-    mat4 rigMatrix = openmwRigMatrix();
-    vec4 modelPosition = rigMatrix * gl_Vertex;
+    vec4 modelPosition = gl_Vertex;
+    passNormal = gl_Normal.xyz;
+#if @normalMap || @fallbackNormalMap || @diffuseParallax
+    passTangent = gl_MultiTexCoord7.xyzw;
+#if @fallbackTangent
+    if (useFallbackNormalMap())
+        passTangent = fallbackTangent;
+#endif
+#endif
+
+#if @gpuSkinning
+    // The same program also draws rigid geometry. Keep the matrix work
+    // inside the draw-wide branch so those vertices pass through directly.
+    if (openmwRigEnabled)
+    {
+        mat4 rigMatrix = openmwRigMatrix();
+        modelPosition = rigMatrix * modelPosition;
+        passNormal = mat3(rigMatrix) * passNormal;
+#if @normalMap || @fallbackNormalMap || @diffuseParallax
+        passTangent.xyz = mat3(rigMatrix) * passTangent.xyz;
+#endif
+    }
+#endif
 
 #if @particleOcclusion
     mat4 model = osg_ViewMatrixInverse * gl_ModelViewMatrix;
@@ -122,16 +143,8 @@ void main(void)
     gl_ClipVertex = viewPos;
     passColor = gl_Color;
     passViewPos = viewPos.xyz;
-    passNormal = mat3(rigMatrix) * gl_Normal.xyz;
     normalToViewMatrix = gl_NormalMatrix;
-
 #if @normalMap || @fallbackNormalMap || @diffuseParallax
-    passTangent = gl_MultiTexCoord7.xyzw;
-#if @fallbackTangent
-    if (useFallbackNormalMap())
-        passTangent = fallbackTangent;
-#endif
-    passTangent.xyz = mat3(rigMatrix) * passTangent.xyz;
     normalToViewMatrix *= generateTangentSpace(passTangent, passNormal);
 #endif
 

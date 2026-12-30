@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "baseline": "9ccd6ca1d2e35906e4d5a56c580380571cb150a6",
+  "scope": "P19 directly on P16. Bypass bone transformations for rigid geometry in the shared object shader. Animated meshes keep the P16 deformation and lighting paths.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "862c1601920909863f9f6ce3ecf4a320b96f853f",
+    ".github/workflows/route-native-linux.yml": "1e4cf7fd73f16b8c2e1bb7d7d626af6ac4f5aad8",
+    "custom/rc2/verify-source.py": "12a2df79c1660c8fb697b941e3311aa946c1649b",
+    "custom/rc2/verify-startup-package.py": "69bd712399acc138f494fcd51a4c8b5bf5a0487d",
+    "files/shaders/compatibility/objects.vert": "bb4743cd40b8fa0eac1b06fd3389ebc5a42fd64a"
+  }
+}
