@@ -11,6 +11,7 @@
 #include <components/esm4/loadcell.hpp>
 #include <components/esm4/loaddoor.hpp>
 
+#include <algorithm>
 #include <array>
 
 #include <atomic>
@@ -42,6 +43,7 @@
 #include <components/vfs/pathutil.hpp>
 
 #include "../mwbase/environment.hpp"
+#include "../mwbase/inputmanager.hpp"
 #include "../mwbase/luamanager.hpp"
 #include "../mwbase/mechanicsmanager.hpp"
 #include "../mwbase/soundmanager.hpp"
@@ -96,6 +98,69 @@ namespace
         {
             Log(Debug::Info) << "Cell transition " << mName << ": total = "
                              << std::chrono::duration<double, std::milli>(Clock::now() - mStart).count() << " ms";
+        }
+    };
+
+    // Only used by the object insertion loop during a moving exterior grid
+    // change. Let the real listener decide when to show the first frame.
+    // After an expensive repaint, advance insertion before asking it to
+    // traverse the whole loading view again. Never sleep or defer game work.
+    class GridInsertionProgress final : public Loading::Listener
+    {
+        using Clock = std::chrono::steady_clock;
+        using Milliseconds = std::chrono::duration<double, std::milli>;
+
+        Loading::Listener& mListener;
+        std::size_t mPending = 0;
+        Clock::time_point mPaintAfter{};
+        Clock::time_point mInputAfter{};
+
+    public:
+        explicit GridInsertionProgress(Loading::Listener& listener) : mListener(listener) {}
+
+        void increaseProgress(std::size_t increase) override
+        {
+            mPending += increase;
+            const auto start = Clock::now();
+            if (start < mPaintAfter)
+            {
+                // Match the loading screen's normal input cadence, even if
+                // consecutive object counts share the next presentation.
+                if (start >= mInputAfter)
+                {
+                    Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingInput);
+                    MWBase::Environment::get().getInputManager()->update(0, true, true);
+                    mInputAfter = Clock::now() + inputPeriod();
+                }
+                return;
+            }
+
+            flush();
+            const auto end = Clock::now();
+            const auto elapsed = end - start;
+            if (elapsed > std::chrono::microseconds(8333))
+            {
+                mInputAfter = end + inputPeriod();
+                mPaintAfter = end + std::min(elapsed, std::chrono::duration_cast<Clock::duration>(
+                    std::chrono::milliseconds(50)));
+            }
+        }
+
+        void flush()
+        {
+            if (mPending != 0)
+            {
+                mListener.increaseProgress(mPending);
+                mPending = 0;
+            }
+        }
+
+    private:
+        static Clock::duration inputPeriod()
+        {
+            const double limit = MWBase::Environment::get().getFrameRateLimit();
+            const double rate = limit > 0.0 ? std::clamp(limit, 20.0, 120.0) : 120.0;
+            return std::chrono::duration_cast<Clock::duration>(Milliseconds(1000.0 / rate));
         }
     };
 
@@ -872,6 +937,12 @@ namespace MWWorld
 
         transition.phase("paged objects and postponed physics");
 
+        // ScopedLoad retains the original listener. Door/saved arrivals,
+        // tests and direct teleports keep their existing progress path.
+        GridInsertionProgress progress(*loadingListener);
+        if (!landing && mChangeCellGridRequest.has_value() && Misc::useCombinedPerformance())
+            loadingListener = &progress;
+
         for (const auto& [x, y] : cellsPositionsToLoad)
         {
             ESM::ExteriorCellLocation indexToLoad = { x, y, playerCellIndex.mWorldspace };
@@ -882,6 +953,8 @@ namespace MWWorld
             }
         }
 
+        // Include the final delivery in the grid timer before navigation.
+        progress.flush();
         transition.phase("insert destination cells");
         mNavigator.update(pos, navigatorUpdateGuard.get());
 

@@ -33,7 +33,10 @@ if final_plan_path.exists():
         if installed not in baseline["stable_sha256"] or source not in final["merged_blobs"]:
             raise SystemExit("Unbound final release package update: " + installed)
         old = subprocess.check_output(["git", "show", final["custom_rc2"] + ":" + source], cwd=source_root)
-        new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+        revision = "HEAD"
+        if source == "files/shaders/lib/core/lighting_vertex_impl.glsl" and final_plan_path.with_name("p16-plan.json").is_file():
+            revision = "3a7df38b22f165c8e6c25184c074e5ce538320b9"
+        new = subprocess.check_output(["git", "show", revision + ":" + source], cwd=source_root)
         official = subprocess.check_output(["git", "show", final["upstream_final"] + ":" + source], cwd=source_root)
         if (hashlib.sha256(old).hexdigest() != baseline["stable_sha256"][installed]
             or new != official or new == old):
@@ -62,9 +65,36 @@ if combat_plan.is_file():
         or (root / target).read_bytes() != new):
         raise SystemExit("Unreviewed combat shader, baseline or plan")
     custom_updates[target] = replacement
+# Bind each P16 lighting change to both the P15 bytes and the current
+# source plan. Earlier RC2 and 0.52 release checks still run independently.
+p16_updates = {}
+p16_plan = final_plan_path.with_name("p16-plan.json")
+p16_anchor = '3a7df38b22f165c8e6c25184c074e5ce538320b9'
+p16_digests = {
+    "files/shaders/compatibility/objects.vert": "21aa83f267f861c419c213cab1b6417a040accb769c5b9d5440ef2f30d454bb8",
+    "files/shaders/lib/core/lighting_vertex_impl.glsl": "8d5e6af7cd2095a28afe783674f4182e20e5d13ed88f0503600602b2a97a5bd4",
+    "files/shaders/lib/core/vertex.h.glsl": "039a1cd562f8858be00b7a63de4c55479e696d2cdd7724b3618c940f9d5f34f6",
+    "files/shaders/lib/light/util.glsl": "f32b373999fd40bbb7c6e2d91891b5e6c6c0e29ba9b291914b503c2ce93fcfb3"
+}
+if p16_plan.is_file():
+    p16 = json.loads(p16_plan.read_bytes())
+    if p16["baseline"] != p16_anchor or (root / "P16-SOURCE-PLAN.json").read_bytes() != p16_plan.read_bytes():
+        raise SystemExit("P16 baseline or installed plan mismatch")
+    for source, digest in p16_digests.items():
+        target = "resources/" + source.removeprefix("files/")
+        old = subprocess.check_output(["git", "show", p16_anchor + ":" + source], cwd=source_root)
+        new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+        blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+        prior = reviewed_updates.get(target, baseline["stable_sha256"][target])
+        if (hashlib.sha256(old).hexdigest() != prior or hashlib.sha256(new).hexdigest() != digest
+                or p16["candidate_blobs"][source] != blob or (root / target).read_bytes() != new):
+            raise SystemExit("P16 shader mismatch: " + target)
+        p16_updates[target] = digest
+        # Preserve the historical check above, report only current hashes here.
+        reviewed_updates.pop(target, None)
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
-    expected = custom_updates.get(name, reviewed_updates.get(name, digest))
+    expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -77,7 +107,8 @@ for name, expected in baseline["adapter_manifests"].items():
         raise SystemExit("Adapter manifest changed beyond new revision registration: " + name)
 report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_artifact": baseline["artifact"],
           "baseline_archive_sha256": baseline["archive_sha256"], "candidate_commit": commit,
-          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates),
+          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates) - len(p16_updates),
+          "p16_resources_verified": p16_updates,
           "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),

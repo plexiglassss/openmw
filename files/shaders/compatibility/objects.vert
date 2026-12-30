@@ -210,9 +210,13 @@ void main(void)
             vec3 ambientColor = getAmbientColor(material, passColor).rgb;
             vec3 specularColor = getSpecularColor(material, passColor).rgb;
 
+            // Test the effective material, including vertex-colour overrides,
+            // before doing half-vector normalization and pow for every light.
+            bool needsSpecular = material.specStrength != 0.0 && specularColor != vec3(0.0);
             vec3 sunDiffuse, sunAmbient, sunSpecular, pointDiffuse, pointAmbient, pointSpecular;
-            directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, sunSpecular);
-            pointLighting(screenCoord, viewDir, passViewPos, viewNormal, shininess, pointDiffuse, pointAmbient, pointSpecular);
+            directionalLighting(viewDir, viewNormal, shininess, needsSpecular, sunDiffuse, sunAmbient, sunSpecular);
+            pointLighting(screenCoord, viewDir, passViewPos, viewNormal, shininess, needsSpecular,
+                pointDiffuse, pointAmbient, pointSpecular);
             shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor * material.emissiveMult;
             shadedSpecular = specularColor * pointSpecular * material.specStrength;
             passLighting = shadedLighting + diffuseColor * sunDiffuse;

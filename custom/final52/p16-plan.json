@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "baseline": "3a7df38b22f165c8e6c25184c074e5ce538320b9",
+  "scope": "P16 on P15. Skip zero specular lighting work, avoid drawing hidden neighbouring map tiles and coalesce slow progress repaints on moving exterior grid shifts.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "ce9ed8d15572bcb66fef67f9516459ff403aa38d",
+    ".github/workflows/route-native-linux.yml": "265772ce941fe3cf6f635bdd4a70a8a0528df8d4",
+    "apps/openmw/mwgui/mapwindow.cpp": "45ea55034dba9002c3fe5cbad21df6be52984ef2",
+    "apps/openmw/mwworld/scene.cpp": "129b255c973e0ef3167599d8636de39899522e11",
+    "custom/rc2/verify-source.py": "ae2fe93ce641f3f0e4ce90dc1b6c87ea26298a22",
+    "custom/rc2/verify-startup-package.py": "ff9c4ddd6347d6b6f7bd763fca7b16fb8031494a",
+    "files/shaders/compatibility/objects.vert": "4810c4552b20364a92397996b5e1581e00fa6df2",
+    "files/shaders/lib/core/lighting_vertex_impl.glsl": "22d1098f82856b8044a1c9915112305d5afe924e",
+    "files/shaders/lib/core/vertex.h.glsl": "b7b8611554698859b31f16385da39b56ca81e271",
+    "files/shaders/lib/light/util.glsl": "f1bf84b6856a707b6fd0979be86e5473087fdadf"
+  }
+}

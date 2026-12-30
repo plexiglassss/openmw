@@ -14,7 +14,8 @@ uniform float near;
 uniform vec2 screenRes;
 uniform vec3 gridSize;
 
-void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, bool needsSpecular,
+    out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
 {
     diffuseLight = vec3(0.0);
     ambientLight = vec3(0.0);
@@ -22,10 +23,11 @@ void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, out vec
 
     // Copied member by member: Intel's Gen8 Windows GL driver reads a uniform struct copied whole as zeros.
     calcDirectionalLighting(DirectionalLight(sun.position, sun.diffuse, sun.ambient, sun.specular), viewDir, viewNormal,
-        shininess, diffuseLight, ambientLight, specularLight);
+        shininess, needsSpecular, diffuseLight, ambientLight, specularLight);
 }
 
-void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, bool needsSpecular,
+    out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
 {
     diffuseLight = vec3(0.0);
     ambientLight = vec3(0.0);
@@ -53,6 +55,17 @@ void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal
         );
 #endif
 
-        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, diffuseLight, ambientLight, specularLight);
+        calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, needsSpecular,
+            diffuseLight, ambientLight, specularLight);
     }
+}
+
+void directionalLighting(vec3 viewDir, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+{
+    directionalLighting(viewDir, viewNormal, shininess, true, diffuseLight, ambientLight, specularLight);
+}
+
+void pointLighting(vec2 screenCoord, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, out vec3 diffuseLight, out vec3 ambientLight, out vec3 specularLight)
+{
+    pointLighting(screenCoord, viewDir, viewPos, viewNormal, shininess, true, diffuseLight, ambientLight, specularLight);
 }

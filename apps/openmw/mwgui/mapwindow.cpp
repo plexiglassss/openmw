@@ -1,6 +1,7 @@
 #include "mapwindow.hpp"
 
 #include <chrono>
+#include <cstdlib>
 #include "mapimagemarker.hpp"
 
 #include <osg/Texture2D>
@@ -691,7 +692,13 @@ namespace MWGui
         // report visible. A closed map window and the world-map tab also have
         // no use for neighbour cameras. Leave explicit cell exploration alone.
         bool defer = false;
-        if (Misc::useTravelRender() && mActiveCell->isExterior())
+        // Preserve the current tile for exploration. Neighbour colour
+        // textures have no consumer while the map or its parent is hidden.
+        // Keep explicit travel-render overrides and the combined off switch.
+        static const bool deferNeighbours
+            = Misc::useRouteGraphics() && std::getenv("OPENMW_TRAVEL_RENDER") == nullptr;
+        const bool allHiddenTiles = Misc::useTravelRender();
+        if ((allHiddenTiles || deferNeighbours) && mActiveCell->isExterior())
         {
             for (MyGUI::Widget* w = mLocalMap; w; w = w->getParent())
             {
@@ -709,7 +716,8 @@ namespace MWGui
             if (!entry.mMapWidget->getVisible() || widgetCropped(entry.mMapWidget, mLocalMap))
                 continue;
 
-            if (!entry.mMapTexture && defer)
+            if (!entry.mMapTexture && defer
+                && (allHiddenTiles || entry.mCellX != mActiveCell->getGridX() || entry.mCellY != mActiveCell->getGridY()))
             {
                 // The normal update below still attaches fog and schedules
                 // marker work. Keep the map optional disengaged to retry on

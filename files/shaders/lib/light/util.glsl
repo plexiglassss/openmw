@@ -60,11 +60,17 @@ int getClusterTileIndex(vec2 screenRes, vec3 gridSize, float near, vec2 screenCo
     return tileIndex;
 }
 
-void calcDirectionalLighting(DirectionalLight light, vec3 viewDir, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
+void calcDirectionalLighting(DirectionalLight light, vec3 viewDir, vec3 viewNormal, float shininess, bool needsSpecular,
+    inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
     vec3 dir = normalize(light.position.xyz);
     ambientLight += light.ambient.xyz;
     diffuseLight += light.diffuse.xyz * lambert(viewNormal, dir, viewDir);
-    specularLight += light.specular.xyz * specularIntensity(viewNormal, viewDir, shininess, dir);
+    if (needsSpecular)
+        specularLight += light.specular.xyz * specularIntensity(viewNormal, viewDir, shininess, dir);
+}
+
+void calcDirectionalLighting(DirectionalLight light, vec3 viewDir, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
+    calcDirectionalLighting(light, viewDir, viewNormal, shininess, true, diffuseLight, ambientLight, specularLight);
 }
 
 // Ensure lights with bounds crossing the far cluster plane fade out.
@@ -77,7 +83,8 @@ float clusterFade(vec3 viewPos, float radius) {
 #endif
 }
 
-void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
+void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, bool needsSpecular,
+    inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
     vec3 lightPos = light.position.xyz - viewPos;
     float lightDistance = length(lightPos);
 
@@ -93,7 +100,12 @@ void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNo
 
     diffuseLight += light.diffuse.xyz * lambert(viewNormal, lightDir, viewDir) * attenuation;
     ambientLight += light.ambient.xyz * attenuation;
-    specularLight += light.specular.xyz * specularIntensity(viewNormal, viewDir, shininess, lightDir) * attenuation;
+    if (needsSpecular)
+        specularLight += light.specular.xyz * specularIntensity(viewNormal, viewDir, shininess, lightDir) * attenuation;
+}
+
+void calcPointLighting(PointLight light, vec3 viewDir, vec3 viewPos, vec3 viewNormal, float shininess, inout vec3 diffuseLight, inout vec3 ambientLight, inout vec3 specularLight) {
+    calcPointLighting(light, viewDir, viewPos, viewNormal, shininess, true, diffuseLight, ambientLight, specularLight);
 }
 
 #endif
