@@ -299,6 +299,66 @@ namespace
         right->releaseGLObjects(context->getState());operation->removeGraphicsContext(context);
     }
 
+#ifdef OSG_GL_DISPLAYLISTS_AVAILABLE
+    TEST(GranularCompilation, FirstDrawCanSatisfyPendingDisplayListUntilInvalidated)
+    {
+        struct CountedTriangles final : osg::DrawArrays
+        {
+            mutable int mCalls = 0;
+            CountedTriangles() : osg::DrawArrays(GL_TRIANGLES, 0, 3) {}
+            void draw(osg::State& state, bool useBuffers) const override
+            {
+                ++mCalls;
+                osg::DrawArrays::draw(state, useBuffers);
+            }
+        };
+        osg::ref_ptr<Context> context = new Context;
+        auto* state = context->getState();
+        osg::ref_ptr<osgUtil::IncrementalCompileOperation> operation = new osgUtil::IncrementalCompileOperation;
+        osg::ref_ptr<osg::Geometry> geometry = new osg::Geometry;
+        geometry->setUseDisplayList(true);
+        geometry->setUseVertexBufferObjects(false);
+        geometry->setUseVertexArrayObject(false);
+        const std::array<osg::Vec3f, 3> vertices{ osg::Vec3f(-1,-1,0), {1,-1,0}, {0,1,0} };
+        geometry->setVertexArray(new osg::Vec3Array(vertices.begin(), vertices.end()));
+        osg::ref_ptr<CountedTriangles> triangles = new CountedTriangles;
+        geometry->addPrimitiveSet(triangles);
+        auto queue = [&] {
+            osg::ref_ptr<SceneUtil::ResourceCompileSet> set = new SceneUtil::ResourceCompileSet(geometry);
+            set->_compileMap[context].add(geometry);
+            set->splitCompileOperations();
+            return set;
+        };
+        auto finish = [&](SceneUtil::ResourceCompileSet* set) {
+            osgUtil::IncrementalCompileOperation::CompileInfo info(context, operation);
+            info.compileAll = true;
+            EXPECT_TRUE(set->_compileMap[context].compile(info));
+            EXPECT_EQ(glIsList(geometry->getDisplayList(0)), GL_TRUE);
+        };
+        auto pending = queue();
+        osg::RenderInfo render(state, nullptr);
+        state->apply();
+        geometry->draw(render);
+        ASSERT_EQ(triangles->mCalls, 1);
+        ASSERT_EQ(glIsList(geometry->getDisplayList(0)), GL_TRUE);
+        finish(pending);
+        EXPECT_EQ(triangles->mCalls, 1);
+        pending = queue();
+        geometry->dirtyGLObjects();
+        finish(pending);
+        EXPECT_EQ(triangles->mCalls, 2);
+        pending = queue();
+        geometry->releaseGLObjects(state);
+        finish(pending);
+        EXPECT_EQ(triangles->mCalls, 3);
+        pending = queue();
+        geometry->getVertexArray()->dirty();
+        finish(pending);
+        EXPECT_EQ(triangles->mCalls, 4);
+        EXPECT_EQ(glGetError(), static_cast<GLenum>(GL_NO_ERROR));
+    }
+#endif
+
     TEST(GranularCompilation, BufferStepsPreserveBindingsAndDoNotCompleteTheDrawable)
     {
         osg::ref_ptr<Context> context = new Context;

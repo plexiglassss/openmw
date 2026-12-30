@@ -76,6 +76,43 @@ namespace SceneUtil
             }
         };
 
+#ifdef OSG_GL_DISPLAYLISTS_AVAILABLE
+        // A visible draw can win the race with a queued precompile. OSG's regular
+        // draw path reuses that display list, but compileGLObjects deletes it and
+        // rebuilds it. Check at execution on the graphics thread, never at enqueue.
+        bool alreadyDrawn(const osg::Geometry& geometry, const osg::State& state)
+        {
+            if (geometry.getDataVariance() == osg::Object::DYNAMIC
+                || geometry.getDrawCallback() || geometry.getUpdateCallback() || geometry.getCullCallback()
+                || !geometry.getUseDisplayList() || !geometry.getSupportsDisplayList()
+                || geometry.getUseVertexBufferObjects() || geometry.getUseVertexArrayObject()
+                || state.useVertexBufferObject(false) || state.useVertexArrayObject(false))
+                return false;
+
+            // OSG clears this slot on dirtyGLObjects or context release. Do not
+            // cache an ID across frames or infer readiness from another context.
+            const GLuint list = geometry.getDisplayList(state.getContextID());
+            if (!list)
+                return false;
+
+            // An array can also be dirtied independently of the geometry. Be
+            // conservative even if the edit happened before the first draw.
+            const auto changed = [](const osg::BufferData* data) {
+                return data && (data->getModifiedCount() != 0 || data->getDataVariance() == osg::Object::DYNAMIC);
+            };
+            if (changed(geometry.getVertexArray()) || changed(geometry.getNormalArray())
+                || changed(geometry.getColorArray()) || changed(geometry.getSecondaryColorArray())
+                || changed(geometry.getFogCoordArray()))
+                return false;
+            const auto modified = [&](const auto& data) { return changed(data.get()); };
+            for (const auto* arrays : { &geometry.getTexCoordArrayList(), &geometry.getVertexAttribArrayList() })
+                if (std::any_of(arrays->begin(), arrays->end(), modified))
+                    return false;
+            const auto& primitives = geometry.getPrimitiveSetList();
+            return !std::any_of(primitives.begin(), primitives.end(), modified) && glIsList(list) == GL_TRUE;
+        }
+#endif
+
         class MeasuredCompile final : public Operation::CompileOp
         {
             osg::ref_ptr<Operation::CompileOp> mOperation;
@@ -86,6 +123,20 @@ namespace SceneUtil
             { return mOperation->estimatedTimeForCompile(info); }
             bool compile(Operation::CompileInfo& info) override
             {
+#ifdef OSG_GL_DISPLAYLISTS_AVAILABLE
+                static const bool reuse = Misc::useGranularCompile() && Misc::enabledUnlessZero("OPENMW_FIRST_VIEW_REUSE");
+                if (reuse && typeid(*mOperation) == typeid(Operation::CompileDrawableOp))
+                {
+                    const auto& draw = static_cast<const Operation::CompileDrawableOp&>(*mOperation);
+                    const auto* geometry = draw._drawable->asGeometry();
+                    if (geometry && typeid(*geometry) == typeid(osg::Geometry)
+                        && info.getState()->getGraphicsContext() && alreadyDrawn(*geometry, *info.getState()))
+                    {
+                        Diagnostics::Scope reused("graphics", "preparation", "reuseDisplayList");
+                        return true;
+                    }
+                }
+#endif
                 Diagnostics::Scope timing("graphics", "preparation", mStage);
                 return mOperation->compile(info);
             }
@@ -139,8 +190,8 @@ namespace SceneUtil
                 }
                 else if (dynamic_cast<const Operation::CompileTextureOp*>(operation.get()))
                     stage = "texture";
-                // Never replace virtual finalization: VAO setup, custom drawables,
-                // program reflection and texture behavior remain owned by OSG.
+                // VAO setup, custom drawables, program reflection and texture
+                // behavior remain owned by OSG, including on repeated requests.
                 split.emplace_back(new MeasuredCompile(operation, stage));
             }
             list._compileOps.swap(split);

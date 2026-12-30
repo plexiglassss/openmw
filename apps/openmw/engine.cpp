@@ -10,6 +10,8 @@
 #include <atomic>
 #include <cerrno>
 #include <chrono>
+#include <cmath>
+#include <osg/Stats>
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
@@ -93,6 +95,11 @@
 #include "mwsound/constants.hpp"
 #include "mwsound/soundmanagerimp.hpp"
 
+#include "mwmechanics/creaturestats.hpp"
+#include "mwmechanics/movement.hpp"
+#include "mwrender/camera.hpp"
+#include "mwworld/cellstore.hpp"
+#include "mwworld/player.hpp"
 #include "mwworld/class.hpp"
 #include "mwworld/datetimemanager.hpp"
 #include "mwworld/worldimp.hpp"
@@ -116,6 +123,77 @@
 
 namespace
 {
+    // Only AutoTrace requests these optional viewer attributes. No raw player
+    // coordinates or object identifiers are written. One snapshot per viewer
+    // frame, after camera update but before Lua can resume on a worker thread.
+    struct MotionSample
+    {
+        const MWWorld::CellStore* mCell = nullptr;
+        unsigned int mFrame = 0;
+        int mView = 0;
+        osg::Vec3d mPlayer;
+        osg::Vec3d mCamera;
+        double mYaw = 0;
+        double mPitch = 0;
+    };
+
+    void reportMotion(osg::Stats& stats, unsigned int frameNumber, float step,
+        MWBase::World& world, bool playing, int request)
+    {
+        static thread_local MotionSample last;
+        const auto set = [&](const char* key, double value) { stats.setAttribute(frameNumber, key, value); };
+        if (!playing || step <= 0 || request < 0 || !world.getCamera())
+        {
+            set("Motion valid", 0);
+            last = {};
+            return;
+        }
+        const MWWorld::Ptr actor = world.getPlayerPtr();
+        if (actor.isEmpty() || !actor.isInCell())
+        {
+            set("Motion valid", 0);
+            last = {};
+            return;
+        }
+        const auto& cam = *world.getCamera();
+        const auto mode = cam.getMode();
+        if (mode != MWRender::Camera::Mode::FirstPerson && mode != MWRender::Camera::Mode::ThirdPerson)
+        {
+            set("Motion valid", 0);
+            last = {};
+            return;
+        }
+        MotionSample now;
+        now.mCell = actor.getCell();
+        now.mFrame = frameNumber;
+        now.mView = static_cast<int>(mode);
+        const auto& pos = actor.getRefData().getPosition();
+        now.mPlayer.set(pos.pos[0], pos.pos[1], pos.pos[2]);
+        now.mCamera = cam.getPosition();
+        now.mYaw = cam.getYaw();
+        now.mPitch = cam.getPitch();
+        const double moved = (now.mPlayer - last.mPlayer).length();
+        const double shifted = (now.mCamera - last.mCamera).length();
+        const bool continuous = last.mCell == now.mCell && last.mFrame + 1 == now.mFrame
+            && now.mView == last.mView && !world.getPlayer().wasTeleported()
+            && moved <= 128.0 + 8192.0 * step && shifted <= moved + 512.0;
+        set("Motion valid", 1);
+        set("Motion outside", now.mCell->isExterior() ? 1 : 0);
+        set("Motion request", request);
+        set("Motion view", now.mView);
+        set("Motion step", step);
+        set("Motion continuous", continuous ? 1 : 0);
+        if (continuous)
+        {
+            constexpr double pi = 3.14159265358979323846;
+            const double yaw = std::remainder(now.mYaw - last.mYaw, 2 * pi);
+            set("Motion turn", std::hypot(yaw, now.mPitch - last.mPitch) * (180.0 / pi));
+            set("Motion player", moved);
+            set("Motion camera", shifted);
+        }
+        last = now;
+    }
+
     std::string postLoadLoopTotals(const std::array<double, Diagnostics::PostLoad::loopPhaseCount>& totals)
     {
         std::ostringstream text;
@@ -584,6 +662,11 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
     osg::Stats* const stats = mViewer->getViewerStats();
     Misc::FrameStats& frameStats = *mFrameStats;
 
+    static const bool captureMotion = [] {
+        const char* value = std::getenv("OPENMW_MOTION_STATS");
+        return value && std::string_view(value) == "1" && std::getenv("OPENMW_OSG_STATS_FILE");
+    }();
+    int motionRequest = -1;
     mEnvironment.setFrameDuration(frametime);
 
     try
@@ -680,6 +763,20 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
                     mWorld->advanceTime(hours, true);
                     mWorld->rechargeItems(frametime, true);
                 }
+            }
+        }
+
+        // Sample controls before the character controller consumes them.
+        if (captureMotion && !paused && !mWindowManager->isGuiMode()
+            && mStateManager->getState() == MWBase::StateManager::State_Running)
+        {
+            const MWWorld::Ptr actor = mWorld->getPlayerPtr();
+            if (!actor.isEmpty() && actor.isInCell())
+            {
+                const auto& input = actor.getClass().getMovementSettings(actor);
+                const bool moving = std::abs(input.mPosition[0]) > 0.001f || std::abs(input.mPosition[1]) > 0.001f;
+                motionRequest = !moving ? 0
+                    : actor.getClass().getCreatureStats(actor).getStance(MWMechanics::CreatureStats::Stance_Run) ? 2 : 1;
             }
         }
 
@@ -787,6 +884,14 @@ bool OMW::Engine::frame(unsigned frameNumber, float frametime)
         Diagnostics::PostLoad::Scope postLoadPhase(Phase::Focus);
         Diagnostics::ThreadSample sample("frameFocus");
         mWorld->updateFocusObject();
+    }
+
+    if (captureMotion)
+    {
+        const bool playing = mStateManager->getState() == MWBase::StateManager::State_Running
+            && !mWindowManager->isGuiMode() && !mWorld->getTimeManager()->isPaused()
+            && mViewer->getFrameStamp()->getFrameNumber() == frameNumber;
+        reportMotion(*stats, frameNumber, frametime, *mWorld, playing, motionRequest);
     }
 
     // if there is a separate Lua thread, it starts the update now

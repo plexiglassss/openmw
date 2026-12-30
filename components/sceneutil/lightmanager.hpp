@@ -2,9 +2,11 @@
 #define OPENMW_COMPONENTS_SCENEUTIL_LIGHTMANAGER_H
 
 #include <array>
+#include <map>
 #include <memory>
 #include <set>
 #include <unordered_map>
+#include <vector>
 
 #include <osg/BufferIndexBinding>
 #include <osg/BufferTemplate>
@@ -283,9 +285,15 @@ namespace SceneUtil
         std::vector<LightSourceTransform> mLights;
 
         using LightSourceViewBoundCollection = std::vector<LightSourceViewBound>;
-        std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection> mLightsInViewSpace;
+        using ViewLights = std::map<osg::observer_ptr<osg::Camera>, LightSourceViewBoundCollection>;
+        using LightStates = std::map<std::pair<const osg::RefMatrix*, std::vector<int>>, osg::ref_ptr<osg::StateSet>>;
+        ViewLights mLightsInViewSpace;
+        LightStates mLightListStateSets;
 
-        std::map<std::pair<const osg::RefMatrix*, std::vector<int>>, osg::ref_ptr<osg::StateSet>> mLightListStateSets;
+        // Non-owning hints into stable map nodes. Invalidated before the maps
+        // are cleared on update. These hold no state from earlier frames.
+        const ViewLights::value_type* mRecentViewLights = nullptr;
+        std::array<const LightStates::value_type*, 32> mRecentLightStates{};
 
         size_t mLightingMask;
 

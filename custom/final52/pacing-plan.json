@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "baseline": "47ce1f4da0613bdc271a78fe3c8895c17f02b8cf",
+  "scope": "Per-view lighting reuse, first-draw preparation, opt-in motion stats and offline frame pacing comparisons.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "547d43d369789145b6f6ab31d722073b9e48d512",
+    ".github/workflows/route-native-linux.yml": "dce87fac0e9be859cd711be2e7b62da0a164ebf8",
+    "apps/openmw/engine.cpp": "fcc7a5cf8e7890734df1b59505062d05da97d733",
+    "components/misc/combinedperformance.hpp": "2e99a3799927084a6344e3ef05596bc77d077a11",
+    "components/sceneutil/compilepriority.cpp": "c9f6fa89b6adadf395cbfa048633e946390afe90",
+    "components/sceneutil/lightmanager.cpp": "b25ae18d1be1ad508c978d164ac8830fa2da6d8d",
+    "components/sceneutil/lightmanager.hpp": "7b66867d67306960f6f88518244fab96799d8520",
+    "custom/cell-streaming/scenery-graphics.cpp": "f8cbca64d4e4cc2c13f5411f7f14bf51be079b11",
+    "custom/performance-tests/compare-pacing.py": "acbef4a6a4702e99b65898678f8477ad22f11fb0",
+    "custom/performance-tests/test-pacing.py": "5ecfd15d844e356938305bae567886d86c5a73d2",
+    "custom/rc2/verify-source.py": "4ad7a1e2126ec1e6ee3be7ffe58c5e2dec7e5348"
+  }
+}

@@ -513,6 +513,8 @@ namespace SceneUtil
         if (mPPLightBuffer)
             mPPLightBuffer->clear(frameNum);
 
+        mRecentViewLights = nullptr;
+        mRecentLightStates.fill(nullptr);
         mLights.clear();
         mLightsInViewSpace.clear();
         mLightListStateSets.clear();
@@ -542,6 +544,26 @@ namespace SceneUtil
     osg::ref_ptr<osg::StateSet> LightManager::getLightListStateSet(
         const LightList& lightList, size_t frameNum, const osg::RefMatrix* viewMatrix)
     {
+        // Nearby scene nodes frequently have exactly the same lights. Check
+        // the full key before constructing a vector or walking the state map.
+        // A collision only costs a normal lookup. Never reorder tied lights.
+        const bool paced = Misc::usePacedLights() && !lightList.empty();
+        size_t slot = 0;
+        if (paced)
+        {
+            slot = (static_cast<size_t>(lightList.front()->mLightSource->getId()) + lightList.size())
+                % mRecentLightStates.size();
+            const auto* entry = mRecentLightStates[slot];
+            if (entry && entry->first.first == viewMatrix)
+            {
+                const auto& ids = entry->first.second;
+                if (ids.size() == lightList.size()
+                    && std::equal(ids.begin(), ids.end(), lightList.begin(),
+                        [](int id, const LightSourceViewBound* bound) { return id == bound->mLightSource->getId(); }))
+                    return entry->second;
+            }
+        }
+
         LightStateKey local;
         LightStateKey& key = Misc::useFrameScene() ? getLightLookupKey() : local;
         key.first = viewMatrix;
@@ -556,7 +578,16 @@ namespace SceneUtil
             return found->second;
 
         osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
-        osg::ref_ptr<osg::Uniform> data = generateLightBufferUniform();
+        // Both object lighting stages read only [0, PointLightCount). This
+        // state belongs to a single ordered list. Longer lists always create
+        // or retrieve their own state, never resize a uniform in use by draw.
+        // Leave the root fallback and the shader array declaration unchanged.
+        const int count = static_cast<int>(lightList.size());
+        osg::ref_ptr<osg::Uniform> data;
+        if (paced && count < getMaxLights())
+            data = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", count);
+        else
+            data = generateLightBufferUniform();
 
         for (size_t i = 0; i < lightList.size(); ++i)
         {
@@ -574,9 +605,11 @@ namespace SceneUtil
         }
 
         stateset->addUniform(data);
-        stateset->addUniform(new osg::Uniform("PointLightCount", static_cast<int>(lightList.size())));
+        stateset->addUniform(new osg::Uniform("PointLightCount", count));
 
         found->second = stateset;
+        if (paced)
+            mRecentLightStates[slot] = &*found;
         return stateset;
     }
 
@@ -584,6 +617,12 @@ namespace SceneUtil
         osgUtil::CullVisitor* cv, const osg::RefMatrix* viewMatrix, size_t frameNum)
     {
         osg::Camera* camera = cv->getCurrentCamera();
+
+        // The observer stored in the map already tracks this camera. This
+        // path also works after another view has populated its own entry.
+        if (Misc::usePacedLights() && camera && mRecentViewLights && mRecentViewLights->first.valid()
+            && mRecentViewLights->first.get() == camera)
+            return mRecentViewLights->second;
 
         // Usually all visible objects use the same camera. Consult the live
         // observer already held in this frame's map before creating another.
@@ -661,6 +700,8 @@ namespace SceneUtil
             }
         }
 
+        if (Misc::usePacedLights())
+            mRecentViewLights = &*it;
         return it->second;
     }
 
@@ -734,6 +775,11 @@ namespace SceneUtil
         {
             mLastFrameNumber = cv->getTraversalNumber();
 
+            const auto& lights = mLightManager->getLightsInViewSpace(cv, viewMatrix, mLastFrameNumber);
+            mLightList.clear();
+            if (Misc::usePacedLights() && lights.empty())
+                return false;
+
             // Get the node bounds in view space
             // NB: do not node->getBound() * modelView, that would apply the node's transformation twice
             osg::BoundingSphere nodeBound;
@@ -748,10 +794,6 @@ namespace SceneUtil
 
             transformBoundingSphere(*cv->getModelViewMatrix(), nodeBound);
 
-            const std::vector<LightManager::LightSourceViewBound>& lights
-                = mLightManager->getLightsInViewSpace(cv, viewMatrix, mLastFrameNumber);
-
-            mLightList.clear();
             if (Misc::useFrameScene() && mIgnoredLightSources.empty())
             {
                 // The common case has no self-light exclusions. Keep the

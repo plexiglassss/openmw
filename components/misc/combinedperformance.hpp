@@ -49,6 +49,12 @@ namespace Misc
         return !value || std::string_view(value) != "0";
     }
 
+    inline bool usePacedLights()
+    {
+        static const bool enabled = enabledUnlessZero("OPENMW_PACED_LIGHTS");
+        return useCombinedPerformance() && enabled;
+    }
+
     inline bool useBatchedVisualRays()
     {
         static const bool enabled = enabledUnlessZero("OPENMW_BATCHED_VISUAL_RAYS");
