@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "baseline": "9ccd6ca1d2e35906e4d5a56c580380571cb150a6",
+  "scope": "P18 directly on P16. Avoid repeat draws when no postpass consumer is active and skip water sorting without water. Limit skin palette uploads to used bones. Refresh exact ordered light list hints after cache collisions.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "1a827edb2854ca759e31e17fa5cb4e8574818a7a",
+    ".github/workflows/route-native-linux.yml": "6532d736dc12d59521cd1d2b83fda68edda47cd1",
+    "apps/openmw/mwrender/postprocessor.cpp": "68571c42af659bc1d4c23ed43ff4f785fe203f30",
+    "apps/openmw/mwrender/transparentpass.cpp": "4a4464303e19daca79e5102a6524ec66c05889cc",
+    "apps/openmw/mwrender/transparentpass.hpp": "989de97b7a542d4a60bd909d5eb29c4abf6e5696",
+    "apps/openmw/mwrender/waterawaretransparentbin.cpp": "5324f44602f1ffaa56e1f81390742fc29c4dd1c9",
+    "components/sceneutil/lightmanager.cpp": "d63f841a6cfd446f8668510a9e0ab0a40fe38328",
+    "components/sceneutil/riggeometry.cpp": "f04597273aa8e6a87381eba0512b09e51a0e1a69",
+    "custom/rc2/verify-source.py": "9f9b55246f65f61d1090ad7c0f8ac2bbd72020b7"
+  }
+}

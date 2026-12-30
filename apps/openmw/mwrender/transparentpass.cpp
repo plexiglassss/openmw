@@ -1,5 +1,6 @@
 #include "transparentpass.hpp"
 
+#include "renderbin.hpp"
 #include "water.hpp"
 
 #include <osg/AlphaFunc>
@@ -79,16 +80,33 @@ namespace MWRender
         if (!mPostPass)
             return;
 
-        opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+        if (!mNeedsPostDepth[frameId] && bin->getParent() == bin->getStage()
+            && bin->getBinNum() == RenderBin_DepthSorted)
+        {
+            // Distortion has a dummy bin even when no effect is visible.
+            // Preserve the postpass for actual effects, first-person geometry
+            // and custom late bins that could sample the updated depth texture.
+            const auto& bins = bin->getStage()->getRenderBinList();
+            bool lateConsumer = false;
+            for (auto it = bins.upper_bound(RenderBin_DepthSorted); it != bins.end(); ++it)
+            {
+                const auto& late = it->second;
+                if (it->first == RenderBin_OcclusionQuery || it->first == RenderBin_SunGlare)
+                    continue;
+                if (it->first != RenderBin_Distortion || !late->getRenderLeafList().empty()
+                    || !late->getStateGraphList().empty() || !late->getRenderBinList().empty())
+                {
+                    lateConsumer = true;
+                    break;
+                }
+            }
+            if (!lateConsumer)
+                return;
+        }
 
-        // draw transparent post-pass to populate a postprocess friendly depth texture with alpha-clipped geometry
-
-        unsigned int numToPop = previous ? osgUtil::StateGraph::numToPop(previous->_parent) : 0;
-        if (numToPop > 1)
-            numToPop--;
-        unsigned int insertStateSetPosition = state.getStateSetStackSize() - numToPop;
-
-        state.insertStateSet(insertStateSetPosition, mStateSet);
+        // Delay the framebuffer switch until there is something to replay.
+        bool started = false;
+        unsigned int insertStateSetPosition = 0;
         for (auto rit = bin->getRenderLeafList().begin(); rit != bin->getRenderLeafList().end(); rit++)
         {
             osgUtil::RenderLeaf* rl = *rit;
@@ -108,9 +126,23 @@ namespace MWRender
                     continue;
             }
 
+            if (!started)
+            {
+                opaqueFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER);
+                unsigned int numToPop = previous ? osgUtil::StateGraph::numToPop(previous->_parent) : 0;
+                if (numToPop > 1)
+                    numToPop--;
+                insertStateSetPosition = state.getStateSetStackSize() - numToPop;
+                state.insertStateSet(insertStateSetPosition, mStateSet);
+                started = true;
+            }
+
             rl->render(renderInfo, previous);
             previous = rl;
         }
+        if (!started)
+            return;
+
         state.removeStateSet(insertStateSetPosition);
 
         msaaFbo ? msaaFbo->apply(state, osg::FrameBufferObject::DRAW_FRAMEBUFFER)

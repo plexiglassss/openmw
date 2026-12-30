@@ -32,6 +32,8 @@ namespace MWRender
         void drawImplementation(
             osgUtil::RenderBin* bin, osg::RenderInfo& renderInfo, osgUtil::RenderLeaf*& previous) override;
 
+        // Mirrors the two FBO slots. Until the first cull, retain the normal depth pass.
+        std::array<bool, 2> mNeedsPostDepth{ true, true };
         std::array<osg::ref_ptr<osg::FrameBufferObject>, 2> mFbo;
         std::array<osg::ref_ptr<osg::FrameBufferObject>, 2> mMsaaFbo;
         std::array<osg::ref_ptr<osg::FrameBufferObject>, 2> mOpaqueFbo;

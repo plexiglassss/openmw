@@ -553,8 +553,11 @@ namespace SceneUtil
         size_t slot = 0;
         if (paced)
         {
-            slot = (static_cast<size_t>(lightList.front()->mLightSource->getId()) + lightList.size())
-                % mRecentLightStates.size();
+            // Adjacent objects often share the first light and list length.
+            // Use both ends for placement, keeping the full ordered key check.
+            const auto first = static_cast<size_t>(lightList.front()->mLightSource->getId());
+            const auto last = static_cast<size_t>(lightList.back()->mLightSource->getId());
+            slot = (first * 17 + last * 6 + lightList.size()) % mRecentLightStates.size();
             const auto* entry = mRecentLightStates[slot];
             if (entry && entry->first.first == viewMatrix)
             {
@@ -577,7 +580,13 @@ namespace SceneUtil
         auto [found, inserted] = mLightListStateSets.try_emplace(std::move(key));
         key.first = nullptr;
         if (!inserted)
+        {
+            // A collision or another camera may have displaced this list.
+            // Restore its hint so the next object can skip the map lookup.
+            if (paced)
+                mRecentLightStates[slot] = &*found;
             return found->second;
+        }
 
         const int count = static_cast<int>(lightList.size());
         osg::ref_ptr<osg::StateSet> stateset;

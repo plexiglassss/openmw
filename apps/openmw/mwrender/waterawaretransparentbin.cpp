@@ -1,5 +1,7 @@
 #include "waterawaretransparentbin.hpp"
 
+#include <algorithm>
+
 #include <osg/BoundingBox>
 #include <osg/ClipPlane>
 #include <osg/Plane>
@@ -65,6 +67,16 @@ namespace MWRender
         mAboveWaterLeaves.clear();
         mStraddlingLeaves.clear();
 
+        // With no visible water leaf, drawImplementation uses the original
+        // depth-sorted list. Avoid transforming eight corners per transparent
+        // drawable or copying that list into scratch storage in this case.
+        const osg::Drawable* waterDrawable = mWater->getDrawable();
+        if (!waterDrawable || std::none_of(_renderLeafList.begin(), _renderLeafList.end(),
+                [waterDrawable](const osgUtil::RenderLeaf* leaf) {
+                    return leaf && leaf->_drawable.get() == waterDrawable && leaf->_modelview;
+                }))
+            return;
+
         const osg::Matrixd inverseView = osg::Matrixd::inverse(*getStage()->getInitialViewMatrix());
         const double waterHeight = mWater->getHeight();
         const osg::Vec3d cameraPosition = osg::Vec3d() * inverseView;
@@ -76,7 +88,7 @@ namespace MWRender
             if (!leaf || !leaf->_drawable || !leaf->_modelview)
                 continue;
 
-            if (leaf->_drawable == mWater->getDrawable())
+            if (leaf->_drawable.get() == waterDrawable)
                 mWaterLeaves.push_back(leaf);
             else
             {
@@ -89,14 +101,6 @@ namespace MWRender
                 else
                     mStraddlingLeaves.push_back(leaf);
             }
-        }
-
-        if (mWaterLeaves.empty())
-        {
-            mCameraUnderwater = false;
-            mUnderwaterLeaves.clear();
-            mStraddlingLeaves.clear();
-            mAboveWaterLeaves = _renderLeafList;
         }
     }
 

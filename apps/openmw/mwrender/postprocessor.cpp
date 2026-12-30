@@ -12,9 +12,11 @@
 #include <osg/Texture3D>
 
 #include <components/files/conversion.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/pathhelpers.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/misc/strings/lower.hpp>
+#include <components/nifosg/nifloader.hpp>
 #include <components/resource/scenemanager.hpp>
 #include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
@@ -323,6 +325,13 @@ namespace MWRender
         mCanvases[frameId]->setTextureDepth(getTexture(Tex_OpaqueDepth, frameId));
         mCanvases[frameId]->setTextureDistortion(getTexture(Tex_Distortion, frameId));
 
+        // The fallback canvas only samples scene colour. Keep opaque colour
+        // and depth resolves for the scene, and omit only the later depth
+        // replay when there is no consumer. Snapshot this with the frame's
+        // attachments so toggling effects cannot affect the pending draw.
+        mTransparentDepthPostPass->mNeedsPostDepth[frameId] = !Misc::useCombinedPerformance()
+            || mUsePostProcessing || Stereo::getStereo() || mSamples > 0 || Settings::water().mShader
+            || NifOsg::Loader::getSoftEffectEnabled() || Settings::shaders().mSoftParticles;
         mTransparentDepthPostPass->mFbo[frameId] = mFbos[frameId][FBO_Primary];
         mTransparentDepthPostPass->mMsaaFbo[frameId] = mFbos[frameId][FBO_Multisample];
         mTransparentDepthPostPass->mOpaqueFbo[frameId] = mFbos[frameId][FBO_OpaqueDepth];

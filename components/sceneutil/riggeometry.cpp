@@ -357,7 +357,11 @@ namespace SceneUtil
                 ? new osg::StateSet(*source.getStateSet(), osg::CopyOp::SHALLOW_COPY)
                 : new osg::StateSet;
             state->addUniform(new osg::Uniform("openmwRigEnabled", true));
-            mPaletteUniform[i] = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "openmwRigPalette", SkinPaletteSize);
+            // Uniform::apply uploads the entire array. The shader can address
+            // only the bone indices validated above, including slot 0 for
+            // unused weight lanes. Keep the 64-bone shader and both buffers.
+            mPaletteUniform[i] = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "openmwRigPalette",
+                static_cast<unsigned int>(mData->mBones.size()));
             mTransformUniform[i] = new osg::Uniform("openmwRigTransform", osg::Matrixf());
             state->addUniform(mPaletteUniform[i]);
             state->addUniform(mTransformUniform[i]);
@@ -464,7 +468,8 @@ namespace SceneUtil
             mPoseTransform = mData->mTransform;
         ++mPoseGeneration;
         mNeedsPoseUpdate = false;
-        mGpuPose = getGpuSkinning() && affine && finiteAffine(mPoseTransform);
+        mGpuPose = getGpuSkinning() && affine && finiteAffine(mPoseTransform)
+            && mPoseMatrices.size() == mPaletteUniform[mCurrentBuffer]->getNumElements();
         if (mGpuPose)
         {
             const unsigned int buffer = mCurrentBuffer;
