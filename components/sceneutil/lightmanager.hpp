@@ -295,6 +295,18 @@ namespace SceneUtil
         const ViewLights::value_type* mRecentViewLights = nullptr;
         std::array<const LightStates::value_type*, 32> mRecentLightStates{};
 
+        // Reuse storage only, never the list of lights or their values. Keep
+        // a spare slot beyond the two OSG cull/draw graphs. A slot still
+        // referenced by a camera, state graph or uniform stack is skipped.
+        struct LightStateBucket
+        {
+            std::vector<osg::ref_ptr<osg::StateSet>> mStates;
+            osg::ref_ptr<osg::Uniform> mCount;
+            size_t mUsed = 0;
+        };
+        using LightStatePool = std::array<LightStateBucket, 16>;
+        std::array<LightStatePool, 3> mLightStatePools;
+
         size_t mLightingMask;
 
         std::shared_ptr<Light> mSun;

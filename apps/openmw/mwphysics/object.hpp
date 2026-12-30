@@ -2,6 +2,8 @@
 #define OPENMW_MWPHYSICS_OBJECT_H
 
 #include "ptrholder.hpp"
+#include <atomic>
+#include <cstdint>
 #include <memory>
 
 #include <LinearMath/btTransform.h>
@@ -62,7 +64,10 @@ namespace MWPhysics
         bool mTransformUpdatePending = false;
         mutable std::mutex mPositionMutex;
         PhysicsTaskScheduler* mTaskScheduler;
-        char mCollidedWith;
+        // A hit is visible only in the scheduler epoch that recorded it.
+        // An untouched object starts at zero, before the first epoch.
+        std::atomic<std::uint64_t> mActorCollisionEpoch{ 0 };
+        std::atomic<std::uint64_t> mPlayerCollisionEpoch{ 0 };
     };
 }
 

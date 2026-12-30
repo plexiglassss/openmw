@@ -713,8 +713,9 @@ namespace MWPhysics
                 changed = false;
             }
         }
-        for (auto& [_, object] : mObjects)
-            object->resetCollisions();
+        // Invalidate old scripted hits in constant time, including on
+        // skipped frames. Only objects actually touched need a write.
+        mTaskScheduler->advanceCollisionEpoch();
 
 #ifndef BT_NO_PROFILE
         CProfileManager::Reset();

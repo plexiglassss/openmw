@@ -52,6 +52,7 @@ file(GLOB UNITTEST_SRC_FILES
     misc/testbindingcapture.cpp
     misc/testdialoguetext.cpp
     misc/testendianness.cpp
+    misc/testframeratelimiter.cpp
     misc/testmathutil.cpp
     misc/testnativejobpool.cpp
     lua/testpureworker.cpp

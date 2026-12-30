@@ -22,22 +22,27 @@ namespace Misc
 
         void limit(std::chrono::steady_clock::time_point now = std::chrono::steady_clock::now())
         {
-            const auto passed = now - mLastMeasurement;
-            const auto left = mMaxFrameDuration - passed;
-            if (left > left.zero())
+            // The uncapped and already-late paths take no additional clock
+            // samples. A timer overshoot belongs to this frame, never the next.
+            if (mMaxFrameDuration > std::chrono::steady_clock::duration::zero()
+                && now - mLastMeasurement < mMaxFrameDuration)
             {
-                std::this_thread::sleep_for(left);
-                mLastMeasurement = now + left;
-                mLastFrameDuration = mMaxFrameDuration;
+                const auto deadline = mLastMeasurement + mMaxFrameDuration;
+#ifdef _WIN32
+                waitUntil(deadline);
+#else
+                std::this_thread::sleep_until(deadline);
+#endif
+                now = std::chrono::steady_clock::now();
             }
-            else
-            {
-                mLastMeasurement = now;
-                mLastFrameDuration = passed;
-            }
+            mLastFrameDuration = now - mLastMeasurement;
+            mLastMeasurement = now;
         }
 
     private:
+#ifdef _WIN32
+        static void waitUntil(std::chrono::steady_clock::time_point deadline);
+#endif
         std::chrono::steady_clock::duration mMaxFrameDuration;
         std::chrono::steady_clock::time_point mLastMeasurement;
         std::chrono::steady_clock::duration mLastFrameDuration;

@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "baseline": "53408344a36a4a9f2e8f5b38ff34cd7eff1b938c",
+  "scope": "P15 on P14. Reuse unreferenced per-object light state across buffered frames, invalidate scripted hits without per-object resets and use precise wait deadlines with real wake times for capped frames.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "7d6472bbbbe467789770015cf2a2970928f57195",
+    ".github/workflows/route-native-linux.yml": "d91223e03401cc30d34fd3c9472549851d763eea",
+    "apps/components_tests/CMakeLists.txt": "4c7ee23d1a7df6cfef6b6a58be8c0a66e2b241a6",
+    "apps/components_tests/misc/testframeratelimiter.cpp": "54ee534e93dcadbfcd5c175bebe3156c8be3cb50",
+    "apps/openmw/mwphysics/mtphysics.hpp": "3948d499c03cbec3b793cce7218d140e18abec37",
+    "apps/openmw/mwphysics/object.cpp": "8654dbc96a18725b5f4a2bb1f9b8a130746783d6",
+    "apps/openmw/mwphysics/object.hpp": "224ce446f3dbbaf214e5db1b77ebc2f00763b9df",
+    "apps/openmw/mwphysics/physicssystem.cpp": "29bcc5307953ae2fd96df635944e4035a4939f10",
+    "components/misc/frameratelimiter.cpp": "2b19fd9d0a78b778df56097b24138f869c67d28d",
+    "components/misc/frameratelimiter.hpp": "028e646bd10fb33b9a67c3fea72193c056dce4a5",
+    "components/sceneutil/lightmanager.cpp": "056414feee308e204ff6561e323e3220cfc9bead",
+    "components/sceneutil/lightmanager.hpp": "b48eb59b6be6c087534e074fb80d77859e5c1dd3",
+    "custom/rc2/verify-source.py": "e47b3bbed8a392d2f2f6664c465bdbb76ead5de8"
+  }
+}

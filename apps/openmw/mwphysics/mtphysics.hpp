@@ -3,6 +3,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <set>
@@ -46,6 +47,11 @@ namespace MWPhysics
             Misc::FrameClock::time_point statsEpoch, unsigned int frameNumber, Misc::FrameStats& stats);
 
         void resetSimulation(const ActorMap& actors);
+
+        // PhysicsSystem advances this at the same point where all scripted
+        // collision flags used to be cleared. Each world owns its own clock.
+        void advanceCollisionEpoch() { ++mCollisionEpoch; }
+        std::uint64_t getCollisionEpoch() const { return mCollisionEpoch.load(); }
 
         // Thread safe wrappers
         void rayTest(const btVector3& rayFromWorld, const btVector3& rayToWorld,
@@ -107,6 +113,7 @@ namespace MWPhysics
         unsigned mRemainingSteps;
         int mLOSCacheExpiry;
         bool mAdvanceSimulation;
+        std::atomic<std::uint64_t> mCollisionEpoch{ 1 };
         std::atomic<int> mNextJob;
         std::atomic<int> mNextLOS;
         std::vector<std::thread> mThreads;

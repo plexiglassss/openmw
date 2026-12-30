@@ -24,7 +24,6 @@ namespace MWPhysics
         , mPosition(ptr.getRefData().getPosition().asVec3())
         , mRotation(rotation)
         , mTaskScheduler(scheduler)
-        , mCollidedWith(ScriptedCollisionType_None)
     {
         mCollisionObject = BulletHelpers::makeCollisionObject(mShapeInstance->mCollisionShape.get(),
             Misc::Convert::toBullet(mPosition), Misc::Convert::toBullet(rotation));
@@ -171,17 +170,27 @@ namespace MWPhysics
 
     bool Object::collidedWith(ScriptedCollisionType type) const
     {
-        return mCollidedWith & type;
+        const auto epoch = mTaskScheduler->getCollisionEpoch();
+        return ((type & ScriptedCollisionType_Actor) && mActorCollisionEpoch.load() == epoch)
+            || ((type & ScriptedCollisionType_Player) && mPlayerCollisionEpoch.load() == epoch);
     }
 
     void Object::addCollision(ScriptedCollisionType type)
     {
         std::unique_lock<std::mutex> lock(mPositionMutex);
-        mCollidedWith |= type;
+        // Keep the existing writer lock so a late worker cannot overwrite
+        // a newer hit with an epoch sampled before the frame boundary.
+        const auto epoch = mTaskScheduler->getCollisionEpoch();
+        if (type & ScriptedCollisionType_Actor)
+            mActorCollisionEpoch.store(epoch);
+        if (type & ScriptedCollisionType_Player)
+            mPlayerCollisionEpoch.store(epoch);
     }
 
     void Object::resetCollisions()
     {
-        mCollidedWith = ScriptedCollisionType_None;
+        std::unique_lock<std::mutex> lock(mPositionMutex);
+        mActorCollisionEpoch.store(0);
+        mPlayerCollisionEpoch.store(0);
     }
 }

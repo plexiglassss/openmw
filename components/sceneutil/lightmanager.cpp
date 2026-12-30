@@ -518,6 +518,8 @@ namespace SceneUtil
         mLights.clear();
         mLightsInViewSpace.clear();
         mLightListStateSets.clear();
+        for (auto& bucket : mLightStatePools[frameNum % mLightStatePools.size()])
+            bucket.mUsed = 0;
     }
 
     void LightManager::addLight(LightSource* lightSource, const osg::Matrixf& worldMat, size_t frameNum)
@@ -577,17 +579,63 @@ namespace SceneUtil
         if (!inserted)
             return found->second;
 
-        osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
-        // Both object lighting stages read only [0, PointLightCount). This
-        // state belongs to a single ordered list. Longer lists always create
-        // or retrieve their own state, never resize a uniform in use by draw.
-        // Leave the root fallback and the shader array declaration unchanged.
         const int count = static_cast<int>(lightList.size());
+        osg::ref_ptr<osg::StateSet> stateset;
         osg::ref_ptr<osg::Uniform> data;
-        if (paced && count < getMaxLights())
-            data = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", count);
-        else
-            data = generateLightBufferUniform();
+        auto& pool = mLightStatePools[frameNum % mLightStatePools.size()];
+        LightStateBucket* bucket = nullptr;
+        if (paced && lightList.size() <= pool.size() && count <= getMaxLights())
+        {
+            bucket = &pool[lightList.size() - 1];
+            // Bound retained storage even after visiting a densely lit city.
+            // The cursor spans all cameras traversed during this update.
+            if (bucket->mUsed < 32)
+            {
+                const size_t index = bucket->mUsed++;
+                if (index == bucket->mStates.size())
+                    bucket->mStates.emplace_back();
+                auto& cached = bucket->mStates[index];
+                if (!cached)
+                    cached = new osg::StateSet;
+                // The manager must be the sole owner before any writes.
+                if (cached->referenceCount() == 1)
+                {
+                    osg::Uniform* buffer = cached->getUniform("LightBuffer");
+                    if (!buffer || buffer->referenceCount() == 1)
+                    {
+                        stateset = cached;
+                        data = buffer;
+                    }
+                }
+            }
+        }
+
+        if (!data)
+        {
+            if (!stateset)
+            {
+                stateset = new osg::StateSet;
+                // Limit each shared uniform's OSG parent list to pooled
+                // states. Overflow and busy slots get their own count.
+                bucket = nullptr;
+            }
+            if (paced && count < getMaxLights())
+                data = new osg::Uniform(osg::Uniform::FLOAT_MAT4, "LightBuffer", count);
+            else
+                data = generateLightBufferUniform();
+
+            stateset->addUniform(data);
+            // Share the immutable count so consecutive equal-size lists
+            // can keep the same count binding even when the lights differ.
+            if (bucket)
+            {
+                if (!bucket->mCount)
+                    bucket->mCount = new osg::Uniform("PointLightCount", count);
+                stateset->addUniform(bucket->mCount);
+            }
+            else
+                stateset->addUniform(new osg::Uniform("PointLightCount", count));
+        }
 
         for (size_t i = 0; i < lightList.size(); ++i)
         {
@@ -603,9 +651,6 @@ namespace SceneUtil
 
             data->setElement(static_cast<unsigned int>(i), lightMat);
         }
-
-        stateset->addUniform(data);
-        stateset->addUniform(new osg::Uniform("PointLightCount", count));
 
         found->second = stateset;
         if (paced)
