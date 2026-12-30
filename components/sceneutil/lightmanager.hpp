@@ -293,7 +293,18 @@ namespace SceneUtil
         // Non-owning hints into stable map nodes. Invalidated before the maps
         // are cleared on update. These hold no state from earlier frames.
         const ViewLights::value_type* mRecentViewLights = nullptr;
-        std::array<const LightStates::value_type*, 32> mRecentLightStates{};
+        struct RecentStates
+        {
+            const LightStates::value_type* mFirst = nullptr;
+            const LightStates::value_type* mSecond = nullptr;
+
+            void remember(const LightStates::value_type* entry)
+            {
+                mSecond = mFirst;
+                mFirst = entry;
+            }
+        };
+        std::array<RecentStates, 64> mRecentLightStates{};
 
         size_t mLightingMask;
 

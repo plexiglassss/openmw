@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "baseline": "420d46444c2b9f96ae336b98a4d31a5f9e20e345",
+  "scope": "Walking on P13. Refresh colliding ordered per-view light lists, reuse lookup storage, avoid empty ignore checks and restrict exploration arithmetic to affected fog pixels.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "a36e6721896a40eebb8ce29c88216864b3a742e6",
+    ".github/workflows/route-native-linux.yml": "cd2d96497d9efd142058937a345556408269c06f",
+    "apps/openmw/mwrender/localmap.cpp": "189b4b2cfef36859322cec631105d2576e001e54",
+    "components/sceneutil/lightmanager.cpp": "955deb7529f31ae0dc8d5b720f5fb6b2b8565515",
+    "components/sceneutil/lightmanager.hpp": "19c05282280d6fbef2107ab30c74effc06a36127",
+    "custom/rc2/verify-source.py": "66d918d39b3cfafd9d169d969b90fefe35978e53"
+  }
+}

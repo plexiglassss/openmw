@@ -602,23 +602,42 @@ namespace MWRender
 
                 std::uint32_t* data = reinterpret_cast<std::uint32_t*>(segment.mFogOfWarImage->data());
                 bool changed = false;
+                // Keep the same pixel coordinates and rounding. A row
+                // outside the circle can only lose legacy RGB bits. In the
+                // usual black fog mask these rows need no alpha calculations.
+                const int span = sFogOfWarResolution - 1;
+                const float centerU = u * span;
+                const float centerV = v * span;
                 for (int texV = 0; texV < sFogOfWarResolution; ++texV)
                 {
-                    for (int texU = 0; texU < sFogOfWarResolution; ++texU)
+                    const float dy2 = square((texV + my * span) - centerV);
+                    if (dy2 >= sqrExploreRadius)
                     {
-                        float sqrDist = square((texU + mx * (sFogOfWarResolution - 1)) - u * (sFogOfWarResolution - 1))
-                            + square((texV + my * (sFogOfWarResolution - 1)) - v * (sFogOfWarResolution - 1));
-
+                        for (int texU = 0; texU < sFogOfWarResolution; ++texU, ++data)
+                        {
+                            if ((*data & 0x00ffffffu) != 0)
+                            {
+                                *data &= 0xff000000u;
+                                changed = true;
+                            }
+                        }
+                        continue;
+                    }
+                    for (int texU = 0; texU < sFogOfWarResolution; ++texU, ++data)
+                    {
+                        if (*data == 0)
+                            continue;
+                        const float sqrDist = square((texU + mx * span) - centerU) + dy2;
+                        if (sqrDist >= sqrExploreRadius && (*data & 0x00ffffffu) == 0)
+                            continue;
                         const std::uint8_t alpha = std::min<std::uint8_t>(*data >> 24,
                             static_cast<std::uint8_t>(std::clamp(sqrDist / sqrExploreRadius, 0.f, 1.f) * 255));
-                        std::uint32_t val = static_cast<std::uint32_t>(alpha << 24);
+                        const std::uint32_t val = static_cast<std::uint32_t>(alpha) << 24;
                         if (*data != val)
                         {
                             *data = val;
                             changed = true;
                         }
-
-                        ++data;
                     }
                 }
 

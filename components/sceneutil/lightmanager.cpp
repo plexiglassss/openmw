@@ -514,7 +514,7 @@ namespace SceneUtil
             mPPLightBuffer->clear(frameNum);
 
         mRecentViewLights = nullptr;
-        mRecentLightStates.fill(nullptr);
+        mRecentLightStates.fill(RecentStates{});
         mLights.clear();
         mLightsInViewSpace.clear();
         mLightListStateSets.clear();
@@ -548,24 +548,33 @@ namespace SceneUtil
         // the full key before constructing a vector or walking the state map.
         // A collision only costs a normal lookup. Never reorder tied lights.
         const bool paced = Misc::usePacedLights() && !lightList.empty();
-        size_t slot = 0;
+        RecentStates* recent = nullptr;
         if (paced)
         {
-            slot = (static_cast<size_t>(lightList.front()->mLightSource->getId()) + lightList.size())
-                % mRecentLightStates.size();
-            const auto* entry = mRecentLightStates[slot];
-            if (entry && entry->first.first == viewMatrix)
-            {
+            // Multiple lists often share the same nearest light and length.
+            // Spread them by their last light too. Never accept a hash alone.
+            const size_t index = static_cast<size_t>(lightList.front()->mLightSource->getId()) * 17u
+                + static_cast<size_t>(lightList.back()->mLightSource->getId()) * 13u + lightList.size();
+            recent = &mRecentLightStates[index % mRecentLightStates.size()];
+            const auto matches = [&](const LightStates::value_type* entry) {
+                if (!entry || entry->first.first != viewMatrix)
+                    return false;
                 const auto& ids = entry->first.second;
-                if (ids.size() == lightList.size()
+                return ids.size() == lightList.size()
                     && std::equal(ids.begin(), ids.end(), lightList.begin(),
-                        [](int id, const LightSourceViewBound* bound) { return id == bound->mLightSource->getId(); }))
-                    return entry->second;
+                        [](int id, const LightSourceViewBound* bound) { return id == bound->mLightSource->getId(); });
+            };
+            if (matches(recent->mFirst))
+                return recent->mFirst->second;
+            if (matches(recent->mSecond))
+            {
+                std::swap(recent->mFirst, recent->mSecond);
+                return recent->mFirst->second;
             }
         }
 
         LightStateKey local;
-        LightStateKey& key = Misc::useFrameScene() ? getLightLookupKey() : local;
+        LightStateKey& key = (paced || Misc::useFrameScene()) ? getLightLookupKey() : local;
         key.first = viewMatrix;
         key.second.clear();
         key.second.reserve(lightList.size());
@@ -575,7 +584,13 @@ namespace SceneUtil
         auto [found, inserted] = mLightListStateSets.try_emplace(std::move(key));
         key.first = nullptr;
         if (!inserted)
+        {
+            // A collision evicts only a hint. Promote the exact map hit so
+            // subsequent nearby objects do not rebuild this key repeatedly.
+            if (recent)
+                recent->remember(&*found);
             return found->second;
+        }
 
         osg::ref_ptr<osg::StateSet> stateset = new osg::StateSet;
         // Both object lighting stages read only [0, PointLightCount). This
@@ -608,8 +623,8 @@ namespace SceneUtil
         stateset->addUniform(new osg::Uniform("PointLightCount", count));
 
         found->second = stateset;
-        if (paced)
-            mRecentLightStates[slot] = &*found;
+        if (recent)
+            recent->remember(&*found);
         return stateset;
     }
 
@@ -640,6 +655,8 @@ namespace SceneUtil
         {
             it = mLightsInViewSpace.insert(std::make_pair(camPtr, LightSourceViewBoundCollection())).first;
 
+            if (Misc::usePacedLights())
+                it->second.reserve(mLights.size());
             for (const auto& transform : mLights)
             {
                 osg::Matrixf worldViewMat = transform.mWorldMatrix * (*viewMatrix);
@@ -794,7 +811,7 @@ namespace SceneUtil
 
             transformBoundingSphere(*cv->getModelViewMatrix(), nodeBound);
 
-            if (Misc::useFrameScene() && mIgnoredLightSources.empty())
+            if (mIgnoredLightSources.empty() && (Misc::usePacedLights() || Misc::useFrameScene()))
             {
                 // The common case has no self-light exclusions. Keep the
                 // original iteration order, including equal-distance ties.
