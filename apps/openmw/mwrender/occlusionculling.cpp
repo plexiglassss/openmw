@@ -639,9 +639,11 @@ namespace MWRender
     void CellOcclusionCallback::operator()(osg::Group* node, osgUtil::CullVisitor* cv)
     {
         const auto bypassOcclusion = [](osg::Node* child) {
+            if (!child->isCullingActive() || (child->getNodeMask() & Mask_Actor) != 0)
+                return true;
             bool skipOcclusion = false;
             child->getUserValue("skipOcclusion", skipOcclusion);
-            return skipOcclusion || !child->isCullingActive() || (child->getNodeMask() & Mask_Actor) != 0;
+            return skipOcclusion;
         };
 
         // If occlusion is not active this frame (interior, shadow camera, etc.), traverse normally
@@ -690,13 +692,16 @@ namespace MWRender
         auto* earlyStats = mCuller->isEarlyPlaneFrame(cv)
             ? &mCuller->getEarlyPlaneStats(SceneUtil::PlaneOccluderSource::LiveStatic)
             : nullptr;
+        // Each early source also registers its group. A cell with no
+        // owners needs no per-object hash probes for this view.
+        const bool hasEarlyOwner = earlyStats && mCuller->isEarlyPlaneOwner(node, nullptr);
         const auto isEarlySource = [&](const osg::Node* child) {
-            return earlyStats && (child->getNodeMask() & Mask_Static) != 0 && mCuller->isEarlyPlaneOwner(node, child);
+            return hasEarlyOwner && (child->getNodeMask() & Mask_Static) != 0 && mCuller->isEarlyPlaneOwner(node, child);
         };
 
         // Test cell bounding box first — if fully occluded, skip entire cell
         const osg::BoundingSphere& cellBS = node->getBound();
-        if (earlyStats && mCuller->isEarlyPlaneOwner(node, nullptr))
+        if (hasEarlyOwner)
             ++earlyStats->mOwnAggregateBypasses;
         else if (cellBS.valid())
         {
@@ -744,7 +749,7 @@ namespace MWRender
         {
             osg::Node* child = node->getChild(i);
             const std::uint8_t flags = mChildFlags[i];
-            if (!(child->getNodeMask() & Mask_Static) || (flags & Hidden))
+            if ((flags & (Hidden | Bypass)) || !(child->getNodeMask() & Mask_Static))
                 continue;
             if (flags & EarlySource)
             {
@@ -752,7 +757,7 @@ namespace MWRender
                 continue;
             }
             const auto* transform = dynamic_cast<SceneUtil::PositionAttitudeTransform*>(child);
-            if (!transform || transform->getNumChildren() != 1 || (flags & Bypass))
+            if (!transform || transform->getNumChildren() != 1)
                 continue;
             const osg::Node* model = transform->getChild(0);
             const auto* planes = dynamic_cast<const SceneUtil::OcclusionPlaneSet*>(

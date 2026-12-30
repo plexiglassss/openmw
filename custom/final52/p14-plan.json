@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "baseline": "420d46444c2b9f96ae336b98a4d31a5f9e20e345",
+  "scope": "P14 on P13. Stream small MyGUI batches, skip redundant occlusion owner lookups in live cells and paged chunks, and collect resources in one compile preparation pass with bounded queue matching.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "14d808f0f4804783da44dad1d16d6915fbd05337",
+    ".github/workflows/route-native-linux.yml": "57abaff1afd290cc3fb82dfc2401787d70ac7907",
+    "apps/openmw/mwrender/objectpaging.cpp": "9919d4e1756135c76909b78a011f49ccb9ea50d4",
+    "apps/openmw/mwrender/occlusionculling.cpp": "f76134ad10151f7471ba5fc38c2db95c3af76870",
+    "components/myguiplatform/myguirendermanager.cpp": "837a7b16e348cee72e2a1fc717dc6e004fc4121b",
+    "components/sceneutil/compilepriority.cpp": "f2135b46e036eb42e37d47d42f3f6b68e05fbadb",
+    "custom/rc2/verify-source.py": "589dfc7083de143c22074b36674942635b252424"
+  }
+}

@@ -290,10 +290,12 @@ namespace MWRender
                         = mCuller->isEarlyPlaneFrame(cv) && path.size() >= 2 && path.back() == chunk
                         ? path[path.size() - 2]
                         : nullptr;
+                    // Owner groups include the wrapper, so other placements of this chunk stay independent.
+                    const bool hasEarlyOwner = earlyWrapper && mCuller->isEarlyPlaneOwner(chunk, nullptr, earlyWrapper);
                     // Skip only the aggregate whose own source actually seeded this prepared view.
                     if (testChunk && mChunkBounds.valid())
                     {
-                        if (earlyWrapper && mCuller->isEarlyPlaneOwner(chunk, nullptr, earlyWrapper))
+                        if (hasEarlyOwner)
                             ++mCuller->getEarlyPlaneStats(paged).mOwnAggregateBypasses;
                         else
                         {
@@ -312,7 +314,7 @@ namespace MWRender
                         {
                             if (!mCuller->canRasterizePlanes(paged))
                                 break;
-                            if (earlyWrapper && mCuller->isEarlyPlaneOwner(chunk, source.key(), earlyWrapper))
+                            if (hasEarlyOwner && mCuller->isEarlyPlaneOwner(chunk, source.key(), earlyWrapper))
                             {
                                 ++mCuller->getEarlyPlaneStats(paged).mDuplicateSkips;
                                 continue;

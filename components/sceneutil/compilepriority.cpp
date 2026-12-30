@@ -24,6 +24,27 @@ namespace SceneUtil
     {
         using Operation = osgUtil::IncrementalCompileOperation;
 
+        // Visit the same slots in the same order as Geometry::getArrayList.
+        // The geometry owns them throughout preparation, so there is no need
+        // to build a temporary vector of ref_ptrs for every drawable.
+        template <class Geometry, class Visitor>
+        void visitGeometryArrays(Geometry& geometry, const Visitor& visit)
+        {
+            const auto add = [&](auto* array) {
+                if (array)
+                    visit(array);
+            };
+            add(geometry.getVertexArray());
+            add(geometry.getNormalArray());
+            add(geometry.getColorArray());
+            add(geometry.getSecondaryColorArray());
+            add(geometry.getFogCoordArray());
+            for (const auto& array : geometry.getTexCoordArrayList())
+                add(array.get());
+            for (const auto& array : geometry.getVertexAttribArrayList())
+                add(array.get());
+        }
+
         class CompileShader final : public Operation::CompileOp
         {
             osg::ref_ptr<osg::Shader> mShader;
@@ -147,36 +168,39 @@ namespace SceneUtil
     {
         for (auto& [context, list] : _compileMap)
         {
-            Operation::CompileList::CompileOps split;
+            // Insert prerequisites before the current std::list node. This
+            // keeps the original node and skips the newly inserted operations.
+            auto& ops = list._compileOps;
+            if (mResources.empty() && !ops.empty())
+                mResources.reserve(ops.size());
             std::unordered_set<osg::BufferObject*> buffers;
             std::unordered_set<osg::Shader*> shaders;
-            for (const auto& operation : list._compileOps)
+            for (auto it = ops.begin(); it != ops.end(); ++it)
             {
+                auto* operation = it->get();
                 const char* stage = "other";
-                if (const auto* drawable = dynamic_cast<const Operation::CompileDrawableOp*>(operation.get()))
+                if (const auto* drawable = dynamic_cast<const Operation::CompileDrawableOp*>(operation))
                 {
+                    mResources.insert(drawable->_drawable.get());
                     stage = "drawable finalization";
-                    const auto* geometry = drawable->_drawable->asGeometry();
+                    auto* geometry = drawable->_drawable->asGeometry();
                     if (geometry && typeid(*geometry) == typeid(osg::Geometry)
                         && geometry->getUseVertexBufferObjects()
                         && geometry->getDataVariance() != osg::Object::DYNAMIC)
                     {
                         const auto add = [&](osg::BufferObject* buffer) {
                             if (buffer && buffers.insert(buffer).second)
-                                split.emplace_back(new CompileBuffer(buffer));
+                                ops.emplace(it, new CompileBuffer(buffer));
                         };
-                        osg::Geometry::ArrayList arrays;
-                        geometry->getArrayList(arrays);
-                        for (const auto& array : arrays)
-                            if (array)
-                                add(array->getBufferObject());
+                        visitGeometryArrays(*geometry, [&](osg::Array* array) { add(array->getBufferObject()); });
                         for (const auto& primitive : geometry->getPrimitiveSetList())
                             if (primitive)
                                 add(primitive->getBufferObject());
                     }
                 }
-                else if (const auto* program = dynamic_cast<const Operation::CompileProgramOp*>(operation.get()))
+                else if (const auto* program = dynamic_cast<const Operation::CompileProgramOp*>(operation))
                 {
+                    mResources.insert(program->_program.get());
                     stage = "program finalization";
                     const auto& value = *program->_program;
                     if (!value.getProgramBinary() && (typeid(value) == typeid(osg::Program)
@@ -185,16 +209,18 @@ namespace SceneUtil
                         {
                             auto* shader = program->_program->getShader(i);
                             if (shader && shaders.insert(shader).second)
-                                split.emplace_back(new CompileShader(shader));
+                                ops.emplace(it, new CompileShader(shader));
                         }
                 }
-                else if (dynamic_cast<const Operation::CompileTextureOp*>(operation.get()))
+                else if (const auto* texture = dynamic_cast<const Operation::CompileTextureOp*>(operation))
+                {
+                    mResources.insert(texture->_texture.get());
                     stage = "texture";
+                }
                 // VAO setup, custom drawables, program reflection and texture
                 // behavior remain owned by OSG, including on repeated requests.
-                split.emplace_back(new MeasuredCompile(operation, stage));
+                *it = new MeasuredCompile(operation, stage);
             }
-            list._compileOps.swap(split);
         }
     }
 
@@ -223,9 +249,10 @@ namespace SceneUtil
             result->buildCompileMap(operation.getContextSet(), *state);
         else
             result->buildCompileMap(operation.getContextSet());
-        result->captureResources();
         if (Misc::useGranularCompile())
             result->splitCompileOperations();
+        else
+            result->captureResources();
         return result;
     }
 
@@ -268,21 +295,19 @@ namespace SceneUtil
         node->accept(state);
         result.mSet = new ResourceCompileSet(node);
         result.mSet->buildCompileMap(contexts, state);
-        result.mSet->captureResources();
         if (Misc::useGranularCompile())
             result.mSet->splitCompileOperations();
+        else
+            result.mSet->captureResources();
         result.mSet->_compileCompletedCallback = complete;
         result.mEstimatedBytes = state._drawablesHandled.size() * 512 + state._statesetsHandled.size() * 512;
         std::unordered_set<const osg::BufferData*> counted;
         for (const auto* drawable : state._drawables)
             if (const auto* geometry = drawable->asGeometry())
-            {
-                osg::Geometry::ArrayList arrays;
-                geometry->getArrayList(arrays);
-                for (const auto& array : arrays)
-                    if (array && counted.insert(array.get()).second)
+                visitGeometryArrays(*geometry, [&](const osg::Array* array) {
+                    if (counted.insert(array).second)
                         result.mEstimatedBytes += array->getTotalDataSize();
-            }
+                });
         // Shared textures may already be applying on the graphics thread and
         // unref their images. Never inspect their mutable image slots here.
         // Use an admission estimate, not a claim of measured RAM/VRAM usage.
@@ -362,12 +387,16 @@ namespace SceneUtil
             bool needed = mResources.contains((*current)->_subgraphToCompile.get());
             if (!needed)
                 if (const auto* set = dynamic_cast<const ResourceCompileSet*>(current->get()))
-                    for (const auto* resource : set->resources())
-                        if (mResources.contains(resource))
-                        {
-                            needed = true;
-                            break;
-                        }
+                {
+                    // A small visible object may be waiting on a large queued
+                    // cell. Bound probes under the queue lock by the smaller set.
+                    const auto& resources = set->resources();
+                    const bool scanQueued = resources.size() <= mResources.size();
+                    const auto& scan = scanQueued ? resources : mResources;
+                    const auto& lookup = scanQueued ? mResources : resources;
+                    needed = std::any_of(scan.begin(), scan.end(),
+                        [&](const auto* resource) { return lookup.contains(resource); });
+                }
             if (needed)
                 priority.splice(priority.end(), pending, current);
         }

@@ -2,6 +2,8 @@
 
 #include <MyGUI_Timer.h>
 
+#include <cstring>
+
 #include <osg/Drawable>
 #include <osg/Texture2D>
 
@@ -99,6 +101,7 @@ namespace MyGUIPlatform
 
             mReadFrom = (mReadFrom + 1) % sNumBuffers;
             const std::vector<Batch>& vec = mBatchVector[mReadFrom];
+            const osg::VertexBufferObject* boundStream = nullptr;
             for (std::vector<Batch>::const_iterator it = vec.begin(); it != vec.end(); ++it)
             {
                 const Batch& batch = *it;
@@ -119,28 +122,35 @@ namespace MyGUIPlatform
                 else
                     state->applyTextureAttribute(0, mDummyTexture);
 
-                osg::GLBufferObject* bufferobject = state->isVertexBufferObjectSupported()
-                    ? vbo->getOrCreateGLBufferObject(state->getContextID())
-                    : nullptr;
-                if (bufferobject)
+                // Adjacent ordinary GUI batches can share the same vertex
+                // array even when their textures differ. State injections
+                // and non-streamed draws always go through the full setup.
+                if (!batch.mStreamed || boundStream != vbo)
                 {
-                    state->bindVertexBufferObject(bufferobject);
+                    osg::GLBufferObject* bufferobject = state->isVertexBufferObjectSupported()
+                        ? vbo->getOrCreateGLBufferObject(state->getContextID())
+                        : nullptr;
+                    if (bufferobject)
+                    {
+                        state->bindVertexBufferObject(bufferobject);
 
-                    glVertexPointer(3, GL_FLOAT, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(0));
-                    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(12));
-                    glTexCoordPointer(2, GL_FLOAT, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(16));
-                }
-                else
-                {
-                    glVertexPointer(3, GL_FLOAT, sizeof(MyGUI::Vertex),
-                        reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()));
-                    glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MyGUI::Vertex),
-                        reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()) + 12);
-                    glTexCoordPointer(2, GL_FLOAT, sizeof(MyGUI::Vertex),
-                        reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()) + 16);
+                        glVertexPointer(3, GL_FLOAT, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(0));
+                        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(12));
+                        glTexCoordPointer(2, GL_FLOAT, sizeof(MyGUI::Vertex), reinterpret_cast<char*>(16));
+                    }
+                    else
+                    {
+                        glVertexPointer(3, GL_FLOAT, sizeof(MyGUI::Vertex),
+                            reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()));
+                        glColorPointer(4, GL_UNSIGNED_BYTE, sizeof(MyGUI::Vertex),
+                            reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()) + 12);
+                        glTexCoordPointer(2, GL_FLOAT, sizeof(MyGUI::Vertex),
+                            reinterpret_cast<const char*>(vbo->getArray(0)->getDataPointer()) + 16);
+                    }
+                    boundStream = batch.mStreamed ? vbo : nullptr;
                 }
 
-                glDrawArrays(GL_TRIANGLES, 0, static_cast<GLsizei>(batch.mVertexCount));
+                glDrawArrays(GL_TRIANGLES, batch.mFirstVertex, static_cast<GLsizei>(batch.mVertexCount));
 
                 if (batch.mStateSet)
                 {
@@ -210,6 +220,8 @@ namespace MyGUIPlatform
             osg::ref_ptr<osg::StateSet> mStateSet;
 
             size_t mVertexCount;
+            GLint mFirstVertex = 0;
+            bool mStreamed = false;
         };
 
         void addBatch(const Batch& batch) { mBatchVector[mWriteTo].push_back(batch); }
@@ -218,6 +230,80 @@ namespace MyGUIPlatform
         {
             mWriteTo = (mWriteTo + 1) % sNumBuffers;
             mBatchVector[mWriteTo].clear();
+        }
+
+        // The four cull/draw slots have independent storage, including
+        // stereo. Never modify a submitted MyGUI array or a previous slot.
+        void prepareStream()
+        {
+            auto& batches = mBatchVector[mWriteTo];
+            if (batches.size() < 4)
+                return;
+
+            constexpr size_t maxVertices = 4096;
+            constexpr size_t stride = sizeof(MyGUI::Vertex);
+            auto& stream = mStreams[mWriteTo];
+            size_t used = 0;
+            size_t output = 0;
+            bool changed = false;
+            for (Batch& batch : batches)
+            {
+                const size_t count = batch.mVertexCount;
+                if (!batch.mStateSet && batch.mTexture && batch.mTexture->getDataVariance() != osg::Object::DYNAMIC
+                    && count > 0 && count <= 384 && count % 3 == 0 && used + count <= maxVertices && batch.mArray
+                    && batch.mArray->getTotalDataSize() >= count * stride)
+                {
+                    if (!stream.mArray)
+                    {
+                        stream.mArray = new osg::UByteArray(static_cast<unsigned int>(384 * stride));
+                        stream.mBuffer = new osg::VertexBufferObject;
+                        stream.mBuffer->setDataVariance(osg::Object::DYNAMIC);
+                        stream.mBuffer->setUsage(GL_DYNAMIC_DRAW);
+                        stream.mBuffer->setArray(0, stream.mArray.get());
+                        changed = true;
+                    }
+                    if ((used + count) * stride > stream.mArray->size())
+                    {
+                        // Keep a per-slot high-water mark. A short HUD should
+                        // not transfer the full vertex budget on every edit.
+                        const size_t larger = stream.mArray->size() * 2;
+                        stream.mArray->resize(larger < maxVertices * stride ? larger : maxVertices * stride);
+                        changed = true;
+                    }
+
+                    auto* dst = &(*stream.mArray)[used * stride];
+                    const auto* src = batch.mArray->getDataPointer();
+                    if (changed || std::memcmp(dst, src, count * stride) != 0)
+                    {
+                        std::memcpy(dst, src, count * stride);
+                        changed = true;
+                    }
+
+                    // Only adjacent, complete triangles with identical
+                    // texture and no state override can be drawn together.
+                    const size_t first = used;
+                    used += count;
+                    if (output && batches[output - 1].mStreamed
+                        && batches[output - 1].mTexture.get() == batch.mTexture.get())
+                    {
+                        batches[output - 1].mVertexCount += count;
+                        continue;
+                    }
+                    batch.mVertexBuffer = stream.mBuffer;
+                    batch.mArray = stream.mArray;
+                    batch.mFirstVertex = static_cast<GLint>(first);
+                    batch.mStreamed = true;
+                }
+                if (&batches[output] != &batch)
+                    batches[output] = batch;
+                ++output;
+            }
+            batches.resize(output);
+            if (changed)
+            {
+                stream.mArray->dirty();
+                stream.mBuffer->dirty();
+            }
         }
 
         osg::StateSet* getDrawableStateSet() { return mStateSet; }
@@ -230,6 +316,13 @@ namespace MyGUIPlatform
 
         // double buffering approach, to avoid the need for synchronization with the draw thread
         std::vector<Batch> mBatchVector[sNumBuffers];
+
+        struct VertexStream
+        {
+            osg::ref_ptr<osg::VertexBufferObject> mBuffer;
+            osg::ref_ptr<osg::UByteArray> mArray;
+        };
+        VertexStream mStreams[sNumBuffers];
 
         int mWriteTo;
         mutable int mReadFrom;
@@ -478,6 +571,7 @@ namespace MyGUIPlatform
     {
         begin();
         onRenderToTarget(this, mUpdate);
+        mDrawable->prepareStream();
         end();
 
         mUpdate = false;
