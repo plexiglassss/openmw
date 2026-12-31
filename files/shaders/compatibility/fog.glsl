@@ -34,42 +34,33 @@ void computeFog(vec3 pos, float euclideanDist, float linearDist, float near, flo
     float dist = abs(linearDist);
 #endif
 
-    bool cameraBelowWater = false;
-    bool useWaterDepthFog = false;
-    float underwaterFogFactor = 1.0;
-    float waterDepth = 0.0;
-
-    if (waterEnabled) {
-        vec3 cameraPos = osg_ViewMatrixInverse[3].xyz;
-        cameraBelowWater = cameraPos.z < waterHeight;
-        if (!cameraBelowWater && !isReflection && !waterSurface) {
-            vec3 worldPos = (osg_ViewMatrixInverse * vec4(pos, 1)).xyz;
-
-            if (worldPos.z < waterHeight) {
-                useWaterDepthFog = true;
-                const float visibility = 2500.0;
-                const float depthFade = 0.25;
-                waterDepth = dist * clamp((waterHeight - worldPos.z) / (cameraPos.z - worldPos.z), 0.0, 1.0);
-                float depthCorrection = sqrt(1.0 + 4.0 * depthFade * depthFade);
-                underwaterFogFactor = depthFade * depthFade
-                    / (-0.5 * depthCorrection + 0.5 - waterDepth / visibility) + 0.5 * depthCorrection + 0.5;
-                underwaterFogFactor = clamp(underwaterFogFactor, 0.0, 1.0);
-            }
-        }
-    }
-
+    float cameraZ = osg_ViewMatrixInverse[3].z;
+    bool cameraBelowWater = waterEnabled && cameraZ < waterHeight;
     vec4 fogColor = cameraBelowWater ? fog.underwaterColor : fog.color;
     float start = cameraBelowWater ? fog.underwaterStart : fog.start;
     float end = cameraBelowWater ? fog.underwaterEnd : fog.end;
+    float underwaterFogFactor = 0.0;
 
-    if (fog.depth >= 0.0) {
+    bool overrideRange = fog.depth >= 0.0;
+    if (overrideRange) {
         start = near * fog.depth + far * (1.0 - fog.depth);
         end = far;
-        useWaterDepthFog = false;
     }
 
-    if (useWaterDepthFog)
+    // Only a ray crossing the surface from above can have two fog segments.
+    float worldZ = (osg_ViewMatrixInverse * vec4(pos, 1.0)).z;
+    bool useWaterDepthFog = waterEnabled && !cameraBelowWater && !isReflection
+        && !waterSurface && !overrideRange && worldZ < waterHeight;
+    if (useWaterDepthFog) {
+        const float visibility = 2500.0;
+        const float depthFade = 0.25;
+        float waterDepth = dist * clamp((waterHeight - worldZ) / (cameraZ - worldZ), 0.0, 1.0);
+        float depthCorrection = sqrt(1.0 + 4.0 * depthFade * depthFade);
+        underwaterFogFactor = depthFade * depthFade
+            / (-0.5 * depthCorrection + 0.5 - waterDepth / visibility) + 0.5 * depthCorrection + 0.5;
+        underwaterFogFactor = clamp(underwaterFogFactor, 0.0, 1.0);
         dist -= waterDepth;
+    }
 
 #if @exponentialFog
     float fogValue = 1.0 - exp(-2.0 * max(0.0, dist - start / 2.0) / (end - start / 2.0));

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "baseline": "2af3b2225b7d49eee2c511fb041fe4753d95a878",
+  "scope": "P24 directly on P19. Simplify the shared fog fragment function by resolving the depth override first, combining the conditions for a submerged ray and adjusting distance when computing the water segment. Retain shared object programs, water shading, transitions and content.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "a649b64c03ac97a6910abf82c9c507825bfc77e8",
+    ".github/workflows/route-native-linux.yml": "fcaa91b45fc825ebfc9eb301e96eb6779a2bc88a",
+    "custom/rc2/verify-source.py": "c7da37123382e57ed2fd1c310b495ec59fd00ada",
+    "custom/rc2/verify-startup-package.py": "3d8968dd1e5441d8e0a012c54b80bba790ce7d5c",
+    "files/shaders/compatibility/fog.glsl": "af146514067aa7de9c27b28060f4a2580bb5a1d7"
+  }
+}
