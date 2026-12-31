@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "baseline": "2af3b2225b7d49eee2c511fb041fe4753d95a878",
+  "scope": "P21 directly on P19. Reuse the four P20 shader and rig C++ files exactly. Retain P19 terrain batching and engine resources.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "4ac34790c2e8f6ca76f988c25d8256f2f2a44320",
+    ".github/workflows/route-native-linux.yml": "2ec53f6a187b147ffdbd7a5e7048c1705d40d921",
+    "components/sceneutil/riggeometry.cpp": "f90191d1e28179366257ca5a43aeafd9574f7555",
+    "components/shader/shadermanager.cpp": "6c825d7e8731a432d8a32289f4136c09458074d4",
+    "components/shader/shadermanager.hpp": "a7104740b2c62b0ba5eba6fa56112289cf6f4436",
+    "components/shader/shadervisitor.cpp": "bbcd80a9e6b101b68a9559152bbe4e2a0b62f637",
+    "custom/rc2/verify-source.py": "c1757fae04a87c4093aafdd0b763a7de887df37f"
+  }
+}
