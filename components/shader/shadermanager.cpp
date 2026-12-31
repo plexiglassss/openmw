@@ -253,7 +253,6 @@ namespace Shader
                         ShaderManager::TemplateMap::iterator templateIt = manager.mShaderTemplates.find(
                             templateName); // Can't be Null, if we're here it means the template was added
                         assert(templateIt != manager.mShaderTemplates.end());
-                        std::string& shaderSource = templateIt->second;
                         std::set<std::filesystem::path> insertedPaths;
                         std::filesystem::path path = (std::filesystem::path(manager.mPath) / templateName);
                         std::ifstream stream;
@@ -276,7 +275,9 @@ namespace Shader
                         {
                             break;
                         }
-                        shaderSource = std::move(source);
+                        // Expand defines in a private copy. Future permutations still need the template.
+                        templateIt->second = std::move(source);
+                        std::string shaderSource = templateIt->second;
 
                         std::vector<std::string> linkedShaderNames;
                         if (!manager.createSourceFromTemplate(

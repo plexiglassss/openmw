@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "baseline": "2af3b2225b7d49eee2c511fb041fe4753d95a878",
+  "scope": "P23 starts directly from P19. Use an object shader without the skeletal palette only for a plain geometry with its own single-owner state or a sole-child geometry with an unshared parent state at initial template creation. Keep the normal paths for animated drawables, mixed owners, live recreation, override programs and disabled GPU skinning. Preserve P19 assets and all transition and game logic. On shader hot reload preserve the include-expanded template and substitute each variant in a separate copy.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "1650952556a655e932893225cb9d973bf0a497e8",
+    ".github/workflows/route-native-linux.yml": "5725c09c4a714a9e0bed6656a02ad5379606e960",
+    "components/shader/shadermanager.cpp": "87655837b8b9350c0c3ce187be45f62e3ce3427b",
+    "components/shader/shadervisitor.cpp": "ede2295d9bc0f8eaab07c94275fef629f42a39cc",
+    "components/shader/shadervisitor.hpp": "5a5cb73fcfdf189d016ee81db4ca085c9704e9b3",
+    "custom/rc2/verify-source.py": "60bff4d9de7d076002877b49c950b00b108ee886"
+  }
+}

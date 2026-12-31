@@ -1,6 +1,7 @@
 #include "shadervisitor.hpp"
 
 #include <set>
+#include <typeinfo>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -9,6 +10,7 @@
 #include <osg/ColorMaski>
 #include <osg/GLExtensions>
 #include <osg/Geometry>
+#include <osg/Group>
 #include <osg/Multisample>
 #include <osg/Texture>
 #include <osg/ValueObject>
@@ -18,6 +20,7 @@
 #include <osgUtil/TangentSpaceGenerator>
 
 #include <components/debug/debuglog.hpp>
+#include <components/misc/combinedperformance.hpp>
 #include <components/misc/osguservalues.hpp>
 #include <components/misc/strings/algorithm.hpp>
 #include <components/resource/imagemanager.hpp>
@@ -593,7 +596,22 @@ namespace Shader
         mRequirements.pop_back();
     }
 
-    void ShaderVisitor::createProgram(ShaderRequirements& reqs)
+    namespace
+    {
+        // A state inherited by a rig must retain the palette and the two weight inputs.
+        // Only specialise a plain geometry or the state of its immediate, sole-child owner.
+        bool rigidObjectState(const osg::Node& owner, const osg::StateSet& state, const osg::Geometry& geometry)
+        {
+            if (state.getNumParents() != 1 || typeid(geometry) != typeid(osg::Geometry))
+                return false;
+            if (&owner == &geometry)
+                return true;
+            const auto* group = owner.asGroup();
+            return group && group->getNumChildren() == 1 && group->getChild(0) == &geometry;
+        }
+    }
+
+    void ShaderVisitor::createProgram(ShaderRequirements& reqs, const osg::Geometry* geometry)
     {
         // Several drawables without their own state can inherit this exact owner.
         // Geometry still needs its own UVs/tangents; the owner's shader state is applied once.
@@ -831,6 +849,16 @@ namespace Shader
         for (const auto& [unit, name] : reqs.mTextures)
             samplers[name] = unit;
 
+        // Local defines are part of the shader cache key. Never edit the global setting,
+        // or use the rigid variant when rebuilding a live graph or an override pass.
+        static const bool specialiseRigid = Misc::useCombinedPerformance()
+            && Misc::enabledUnlessZero("OPENMW_RIGID_OBJECT_SHADER")
+            && Misc::enabledUnlessZero("OPENMW_GPU_SKINNING");
+        if (geometry && specialiseRigid && mAllowedToModifyStateSets && !mProgramTemplate
+            && shaderPrefix == "objects" && SceneUtil::supportsGpuSkinning()
+            && rigidObjectState(node, *writableStateSet, *geometry))
+            defineMap["gpuSkinning"] = "0";
+
         auto program = mShaderManager.getProgram(shaderPrefix, defineMap, mProgramTemplate, samplers);
         // Static/morph/CPU-skinned siblings must reset this after any GPU rig, including override depth passes.
         writableStateSet->addUniform(new osg::Uniform("openmwRigEnabled", false));
@@ -948,7 +976,7 @@ namespace Shader
 
             adjustGeometry(geometry, reqs);
 
-            createProgram(reqs);
+            createProgram(reqs, &geometry);
         }
 
         if (needPop)
