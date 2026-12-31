@@ -1,7 +1,7 @@
-name: P19 - native Linux gameplay tests
+name: P22 - native Linux gameplay tests
 on:
   push:
-    branches: [perf/0.52-route-20261229, perf/0.52-pacing-20261230, perf/0.52-p14-20261230, perf/0.52-p15-20261230, perf/0.52-p16-20261230, perf/0.52-p19-20261230]
+    branches: [perf/0.52-route-20261229, perf/0.52-pacing-20261230, perf/0.52-p14-20261230, perf/0.52-p15-20261230, perf/0.52-p16-20261230, perf/0.52-p19-20261230, perf/0.52-p22-20261231]
   workflow_dispatch:
 permissions:
   contents: read
@@ -51,14 +51,14 @@ jobs:
           if test -d build-hud-linux/resources; then cp -a build-hud-linux/resources hud-engine-package/; fi
           if test ! -d hud-engine-package/resources; then cp -a files/data hud-engine-package/resources; fi
           printf '%s\n' "$(git rev-parse HEAD)" > hud-engine-package/CUSTOM_ENGINE_COMMIT.txt
-          printf '%s\n' 'perf/0.52-p19-20261230 (fork; not official/stock)' > hud-engine-package/CUSTOM_ENGINE_BRANCH.txt
+          printf '%s\n' 'perf/0.52-p22-20261231 (fork; not official/stock)' > hud-engine-package/CUSTOM_ENGINE_BRANCH.txt
           sha256sum hud-engine-package/openmw > hud-engine-package/SHA256SUMS
           file hud-engine-package/openmw
           ./hud-engine-package/openmw --version
       - name: Archive native Linux custom engine
         uses: actions/upload-artifact@v4
         with:
-          name: openmw-p19-linux-${{ github.sha }}
+          name: openmw-p22-linux-${{ github.sha }}
           path: hud-engine-package/
           if-no-files-found: error
           retention-days: 7

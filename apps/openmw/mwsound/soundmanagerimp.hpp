@@ -16,6 +16,7 @@
 
 #include "regionsoundselector.hpp"
 #include "soundbuffer.hpp"
+#include "sounddecoder.hpp"
 #include "type.hpp"
 #include "watersoundupdater.hpp"
 
@@ -54,6 +55,10 @@ namespace MWSound
 
         std::unique_ptr<HeadCache> mHeadCache;
         std::unique_ptr<WarmQueue> mWarmQueue;
+        struct PendingCellSound;
+        std::weak_ptr<PendingCellSound> mPendingCellSound;
+        bool takeCellSound(VFS::Path::NormalizedView name, std::vector<char>& data, int& rate,
+            ChannelConfig& channels, SampleType& type);
         const MWWorld::Cell* mLastWarmedCell = nullptr;
 
         std::unique_ptr<SoundOutput> mOutput;
@@ -170,6 +175,8 @@ namespace MWSound
     public:
         SoundManager(const VFS::Manager* vfs, bool useSound);
         ~SoundManager() override;
+
+        std::shared_ptr<CellSoundPreparation> prepareCellSound(const MWWorld::CellStore& cell) override;
 
         void warmStoreSounds();
 

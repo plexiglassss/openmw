@@ -898,6 +898,11 @@ namespace MWWorld
         // This also covers direct teleports which had no nearby door to predict.
         // Use the existing bounded preloader; all CellStore access remains on the
         // main thread and workers only prepare the existing resource snapshots.
+        std::shared_ptr<MWBase::SoundManager::CellSoundPreparation> cellSound;
+        auto* soundManager = MWBase::Environment::get().getSoundManager();
+        const bool prepareSound = landing && mPreloadEnabled && Misc::useInsertion() && soundManager
+            && soundManager->isEnabled() && Misc::enabledUnlessZero("OPENMW_CELL_SOUND_PREPARATION");
+        unsigned int soundCellsLeft = 25;
         if (mPreloadEnabled)
         {
             // Admit nearest cells first if cache capacity is tight.
@@ -905,6 +910,11 @@ namespace MWWorld
             {
                 CellStore& cell = mWorld.getWorldModel().getExterior(
                     ESM::ExteriorCellLocation(x, y, playerCellIndex.mWorldspace));
+                if (prepareSound && !cellSound && soundCellsLeft > 0)
+                {
+                    --soundCellsLeft;
+                    cellSound = soundManager->prepareCellSound(cell);
+                }
                 mPreloader->preload(cell, mRendering.getReferenceTime(), SceneUtil::PreloadPriority::Required);
             }
             // Front promotions are performed farthest first. Activation order is unchanged.
@@ -953,6 +963,8 @@ namespace MWWorld
             }
         }
 
+        // Join an unused job here, including its cost in the insertion measurement.
+        cellSound.reset();
         // Include the final delivery in the grid timer before navigation.
         progress.flush();
         transition.phase("insert destination cells");

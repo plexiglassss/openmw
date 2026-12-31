@@ -67,6 +67,11 @@ if combat_plan.is_file():
     custom_updates[target] = replacement
 # Bind each P16 lighting change to both the P15 bytes and the current
 # source plan. Earlier RC2 and 0.52 release checks still run independently.
+p22_updates = {}
+p22_plan = final_plan_path.with_name("p22-plan.json")
+p22_anchor = "2af3b2225b7d49eee2c511fb041fe4753d95a878"
+p22_vertex = "files/shaders/lib/core/lighting_vertex_impl.glsl"
+p22_digest = "65c8432675d84f01052e06d07eeb93fe81103bb5e1db5a4e0ef6e6237815d88a"
 p16_updates = {}
 p19_updates = {}
 p19_plan = final_plan_path.with_name("p19-plan.json")
@@ -90,7 +95,8 @@ if p16_plan.is_file():
         old = subprocess.check_output(["git", "show", p16_anchor + ":" + source], cwd=source_root)
         # P16 owns the inherited shader bytes. P19 replaces only the object vertex stage.
         updated = p19_plan.is_file() and source == p19_object
-        revision = p19_anchor if updated else "HEAD"
+        changed_vertex = p22_plan.is_file() and source == p22_vertex
+        revision = p19_anchor if updated else (p22_anchor if changed_vertex else "HEAD")
         new = subprocess.check_output(["git", "show", revision + ":" + source], cwd=source_root)
         blob = subprocess.check_output(["git", "rev-parse", revision + ":" + source], cwd=source_root, text=True).strip()
         prior = reviewed_updates.get(target, baseline["stable_sha256"][target])
@@ -107,6 +113,15 @@ if p16_plan.is_file():
                     or plan19["candidate_blobs"][source] != current_blob or installed != current):
                 raise SystemExit("P19 object shader mismatch: " + target)
             p19_updates[target] = p19_digest
+        elif changed_vertex:
+            plan22 = json.loads(p22_plan.read_bytes())
+            current = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+            current_blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+            if (plan22["baseline"] != p22_anchor or (root / "P22-SOURCE-PLAN.json").read_bytes() != p22_plan.read_bytes()
+                    or hashlib.sha256(current).hexdigest() != p22_digest
+                    or plan22["candidate_blobs"][source] != current_blob or installed != current):
+                raise SystemExit("P22 point-light shader mismatch: " + target)
+            p22_updates[target] = p22_digest
         elif installed != new:
             raise SystemExit("P16 installed shader mismatch: " + target)
         p16_updates[target] = digest
@@ -116,6 +131,7 @@ for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
     expected = p19_updates.get(name, expected)
+    expected = p22_updates.get(name, expected)
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -131,6 +147,7 @@ report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_art
           "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates) - len(p16_updates),
           "p16_resources_verified": p16_updates,
           "p19_resources_verified": p19_updates,
+          "p22_resources_verified": p22_updates,
           "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),
