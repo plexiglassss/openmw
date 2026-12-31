@@ -691,13 +691,27 @@ namespace Shader
         const osg::Program* programTemplate, const SamplerBindingMap& samplers)
     {
         std::lock_guard lock(mMutex);
+        // The named overload uses the same defines for both stages. Check
+        // the full key once before creating paths and looking up both shaders.
+        const bool local = !programTemplate && Misc::useShaderLocality();
+        if (local && mRecentProgram && mRecentProgramName == templateName && *mRecentProgramDefines == defines
+            && static_cast<const SamplerProgram*>(mRecentProgram)->hasSamplers(samplers))
+            return mRecentProgram;
+
         auto vert = getShaderInternal(templateName + ".vert", defines);
         auto frag = getShaderInternal(templateName + ".frag", defines);
 
         if (!vert || !frag)
             throw std::runtime_error("failed initializing shader: " + templateName);
 
-        return getProgramInternal(std::move(vert), std::move(frag), programTemplate, samplers);
+        auto program = getProgramInternal(vert, std::move(frag), programTemplate, samplers);
+        if (local && mRecentShaders[0] && mRecentShaders[0]->second == vert)
+        {
+            mRecentProgramName = templateName;
+            mRecentProgramDefines = &mRecentShaders[0]->first.second;
+            mRecentProgram = program.get();
+        }
+        return program;
     }
 
     osg::ref_ptr<osg::Program> ShaderManager::getProgram(osg::ref_ptr<osg::Shader> vertexShader,
@@ -763,6 +777,11 @@ namespace Shader
         std::lock_guard<std::mutex> lock(mMutex);
         ++mCompileRevision;
         mGlobalDefines = globalDefines;
+        // A rig needs exactly one flag. Avoid copying every shader define
+        // during model preparation, including on background threads.
+        const auto skinning = mGlobalDefines.find("gpuSkinning");
+        mGpuSkinningEnabled.store(
+            skinning != mGlobalDefines.end() && skinning->second == "1", std::memory_order_relaxed);
         // clear out linked dependencies - changing defines may make them obsolete
         for (const auto& [pair, program] : mPrograms)
         {

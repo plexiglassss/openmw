@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "baseline": "2af3b2225b7d49eee2c511fb041fe4753d95a878",
+  "scope": "P20 directly on P19. Batch cold near terrain after the first group, reuse exact adjacent shader program lookups, and avoid repeated define copies and skinned draw name allocations.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "6ff84601f359740dbb9cc763502f439122acc7e7",
+    ".github/workflows/route-native-linux.yml": "86d0bb81224d5dc45f623ddc2025a09cdd0b159d",
+    "components/sceneutil/riggeometry.cpp": "f90191d1e28179366257ca5a43aeafd9574f7555",
+    "components/shader/shadermanager.cpp": "6c825d7e8731a432d8a32289f4136c09458074d4",
+    "components/shader/shadermanager.hpp": "a7104740b2c62b0ba5eba6fa56112289cf6f4436",
+    "components/shader/shadervisitor.cpp": "bbcd80a9e6b101b68a9559152bbe4e2a0b62f637",
+    "components/terrain/quadtreeworld.cpp": "9654f6cc4f77025832e045a88ce35d25e3766673",
+    "custom/rc2/verify-source.py": "c66efbc1374eaa7379b875d9391259d79f99a624"
+  }
+}

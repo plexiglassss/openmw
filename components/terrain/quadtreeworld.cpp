@@ -1024,16 +1024,23 @@ namespace Terrain
         std::size_t nearCompileSets = 0;
         const auto build = [&](std::size_t first, std::size_t last) {
             constexpr std::size_t groupSize = 4;
+            constexpr std::size_t arrivalGroupSize = 4 * groupSize;
             const bool batch = mBatchChunkManager && mBatchChunkManager->canPreloadBatches();
             const bool terrainBatch = mChunkManager && mTerrainJobPool && mTerrainJobPool->workerCount()
                 && Misc::useTerrainPreparation() && Misc::useNativeJobs() && Settings::general().mNativeJobsEnabled;
             for (auto i = first; i < last && !abort;)
             {
                 const auto begin = i;
-                std::array<ViewDataEntry*, groupSize> entries;
-                std::array<ChunkRequest, groupSize> chunks;
+                // Publish the first near group promptly. For the rest of an
+                // arrival's active grid, amortize worker joins and compile-queue
+                // scans. The model loader still caps cold drafts per group.
+                // Keep ordinary streaming, distant chunks and serial paths unchanged.
+                const bool coalesce = arrival && begin > 0 && begin < near && batch && terrainBatch;
+                const auto limit = coalesce ? arrivalGroupSize : ((batch || terrainBatch) ? groupSize : 1);
+                std::array<ViewDataEntry*, arrivalGroupSize> entries;
+                std::array<ChunkRequest, arrivalGroupSize> chunks;
                 std::size_t count = 0;
-                while (i < last && i - begin < ((batch || terrainBatch) ? groupSize : 1) && !abort)
+                while (i < last && i - begin < limit && !abort)
                 {
                     auto& entry = vd->getEntry(ordered[i++]);
                     updateRenderingLod(entry, vd);
@@ -1070,6 +1077,7 @@ namespace Terrain
                 if (arrival && !abort)
                 {
                     std::vector<ArrivalView::Entry> ready;
+                    ready.reserve(i - begin);
                     for (auto j = begin; j < i; ++j)
                     {
                         const auto& entry = vd->getEntry(ordered[j]);

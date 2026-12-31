@@ -15,6 +15,7 @@
 
 #include <cmath>
 #include <mutex>
+#include <string>
 
 namespace SceneUtil
 {
@@ -53,11 +54,16 @@ namespace SceneUtil
         void drawImplementation(osg::RenderInfo& info, const osg::Drawable* drawable) const override
         {
             const auto* program = info.getState()->getLastAppliedProgramObject();
-            static const unsigned int enabledId = osg::Uniform::getNameID("openmwRigEnabled");
+            // OSG takes std::string keys. Retain just the names, since the active program
+            // and its attribute locations can change between draws, even after culling.
+            static const std::string enabledName("openmwRigEnabled");
+            static const std::string weightsName("openmwRigWeights");
+            static const std::string indicesName("openmwRigIndices");
+            static const unsigned int enabledId = osg::Uniform::getNameID(enabledName);
             static const unsigned int transformId = osg::Uniform::getNameID("openmwRigTransform");
             static const unsigned int paletteId = osg::Uniform::getNameID("openmwRigPalette");
             const auto& uniforms = info.getState()->getUniformMap();
-            const auto enabled = uniforms.find("openmwRigEnabled");
+            const auto enabled = uniforms.find(enabledName);
             const osg::Uniform* effective = enabled != uniforms.end() && !enabled->second.uniformVec.empty()
                 ? enabled->second.uniformVec.back().first
                 : mDisabled.get();
@@ -72,8 +78,8 @@ namespace SceneUtil
             };
             if (enabledValue && hasUniform(enabledId, GL_BOOL, 1) && hasUniform(transformId, GL_FLOAT_MAT4, 1)
                 && hasUniform(paletteId, GL_FLOAT_MAT4, static_cast<GLint>(mMatrices.size()))
-                && program->getAttribLocation("openmwRigWeights") == SkinWeightsAttribute
-                && program->getAttribLocation("openmwRigIndices") == SkinIndicesAttribute)
+                && program->getAttribLocation(weightsName) == SkinWeightsAttribute
+                && program->getAttribLocation(indicesName) == SkinIndicesAttribute)
             {
                 drawable->drawImplementation(info);
                 return;

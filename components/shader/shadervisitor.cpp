@@ -980,13 +980,11 @@ namespace Shader
             osg::ref_ptr<osg::Geometry> sourceGeometry = rig->getSourceGeometry();
             if (sourceGeometry && adjustGeometry(*sourceGeometry, reqs))
                 rig->setSourceGeometry(std::move(sourceGeometry));
-            const auto defines = mShaderManager.getGlobalDefines();
-            const auto enabled = defines.find("gpuSkinning");
             std::string prefix;
             if (!reqs.mNode->getUserValue("shaderPrefix", prefix))
                 prefix = mDefaultShaderPrefix;
             rig->setGpuSkinning(
-                enabled != defines.end() && enabled->second == "1" && prefix == "objects" && !mProgramTemplate);
+                mShaderManager.isGpuSkinningEnabled() && prefix == "objects" && !mProgramTemplate);
         }
         else if (auto morph = dynamic_cast<SceneUtil::MorphGeometry*>(&drawable))
         {

@@ -75,6 +75,7 @@ namespace Shader
 
         /// Get (a copy of) the DefineMap used to construct all shaders
         DefineMap getGlobalDefines();
+        bool isGpuSkinningEnabled() const { return mGpuSkinningEnabled.load(std::memory_order_relaxed); }
 
         /// Set the DefineMap used to construct all shaders
         /// @param defines The DefineMap to use
@@ -120,6 +121,7 @@ namespace Shader
         std::filesystem::path mPath;
 
         DefineMap mGlobalDefines;
+        std::atomic_bool mGpuSkinningEnabled{ false };
 
         // <name, code>
         typedef std::map<std::string, std::string> TemplateMap;
@@ -146,6 +148,12 @@ namespace Shader
         typedef std::map<std::pair<osg::ref_ptr<osg::Shader>, osg::ref_ptr<osg::Shader>>, osg::ref_ptr<osg::Program>>
             ProgramMap;
         ProgramMap mPrograms;
+
+        // Single-entry hint for adjacent materials. mShaders and mPrograms own
+        // the stable nodes, including during in-place reload. Protected by mMutex.
+        std::string mRecentProgramName;
+        const DefineMap* mRecentProgramDefines = nullptr;
+        osg::Program* mRecentProgram = nullptr;
 
         typedef std::vector<osg::ref_ptr<osg::Shader>> ShaderList;
         typedef std::map<osg::ref_ptr<osg::Shader>, ShaderList> LinkedShadersMap;
