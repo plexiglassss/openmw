@@ -134,7 +134,7 @@ namespace Shader
 
         std::string mDefaultShaderPrefix;
 
-        void createProgram(ShaderRequirements& reqs);
+        void createProgram(ShaderRequirements& reqs, const osg::Geometry* geometry = nullptr);
         bool adjustGeometry(osg::Geometry& sourceGeometry, const ShaderRequirements& reqs);
 
         osg::ref_ptr<const osg::Program> mProgramTemplate;
