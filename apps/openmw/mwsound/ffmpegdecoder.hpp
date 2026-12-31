@@ -39,6 +39,7 @@ namespace MWSound
 {
     bool hasAudioExtension(VFS::Path::NormalizedView fname);
 
+    struct HeadBuffer;
     class HeadCache;
 
     struct AVIOContextDeleter
@@ -129,6 +130,7 @@ namespace MWSound
         size_t readAVAudioData(void* data, size_t length);
 
         void open(VFS::Path::NormalizedView fname) override;
+        void open(VFS::Path::NormalizedView fname, std::shared_ptr<const HeadBuffer> buffer);
         void close() override;
 
         std::string getName() override;
@@ -136,6 +138,7 @@ namespace MWSound
 
         size_t read(char* buffer, size_t bytes) override;
         void readAll(std::vector<char>& output) override;
+        bool readUntil(std::vector<char>& output, std::size_t limit);
         size_t getSampleOffset() override;
 
         FFmpegDecoder& operator=(const FFmpegDecoder& rhs);

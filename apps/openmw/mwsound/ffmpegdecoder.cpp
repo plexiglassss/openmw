@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <utility>
@@ -397,9 +398,13 @@ namespace MWSound
 
     void FFmpegDecoder::open(VFS::Path::NormalizedView fname)
     {
+        open(fname, {});
+    }
+
+    void FFmpegDecoder::open(VFS::Path::NormalizedView fname, std::shared_ptr<const HeadBuffer> buffer)
+    {
         close();
-        std::shared_ptr<const HeadBuffer> buffer;
-        if (mHeadCache != nullptr)
+        if (!buffer && mHeadCache != nullptr)
             buffer = mHeadCache->lookup(fname);
 
         const bool record = mHeadCache != nullptr && buffer == nullptr && mRecordHead;
@@ -640,14 +645,22 @@ namespace MWSound
 
     void FFmpegDecoder::readAll(std::vector<char>& output)
     {
+        readUntil(output, std::numeric_limits<std::size_t>::max());
+    }
+
+    // Stop only between complete frames. The same decoder can resume on demand.
+    bool FFmpegDecoder::readUntil(std::vector<char>& output, std::size_t limit)
+    {
         if (!mStream)
         {
             Log(Debug::Error) << "No audio stream";
-            return;
+            return true;
         }
 
-        while (getAVAudioData())
+        while (output.size() < limit)
         {
+            if (!getAVAudioData())
+                return true;
 #if OPENMW_FFMPEG_5_OR_GREATER
             size_t got = mFrame->nb_samples * mOutputChannelLayout.nb_channels
 #else
@@ -657,6 +670,7 @@ namespace MWSound
             const char* inbuf = reinterpret_cast<char*>(mFrameData[0]);
             output.insert(output.end(), inbuf, inbuf + got);
         }
+        return false;
     }
 
     size_t FFmpegDecoder::getSampleOffset()

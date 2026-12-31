@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "baseline": "2af3b2225b7d49eee2c511fb041fe4753d95a878",
+  "scope": "P22 directly on P19. Use fixed uniform slots for the first three vertex point lights. Prepare a bounded destination sound in parallel with an exterior arrival. Preserve P19 terrain batching, rendering manager, rig drawing and game content.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "8f2530ed2cecadee47a80500b61df04a3caad40f",
+    ".github/workflows/route-native-linux.yml": "6cc1ecbf150d1a22c6f3faf6392c26f2e7f63b45",
+    "apps/openmw/mwbase/soundmanager.hpp": "334e70f0a7cfd98886a47a7ab1686e51a4ee0bf7",
+    "apps/openmw/mwsound/ffmpegdecoder.cpp": "f58495af6aa3cbb7b815ad3929dd2429be25ba54",
+    "apps/openmw/mwsound/ffmpegdecoder.hpp": "b395327330d25fabf9fdd8fe30fe9689a4db46be",
+    "apps/openmw/mwsound/openaloutput.cpp": "07af096970950d4dc3d78bf0f2cc239728d98815",
+    "apps/openmw/mwsound/soundmanagerimp.cpp": "7e250496876993d22cf92ffadfd45ac0b9c14ff1",
+    "apps/openmw/mwsound/soundmanagerimp.hpp": "e925982b0ce93911562d2f10fdd62a7fcf8072ca",
+    "apps/openmw/mwworld/scene.cpp": "04e1e043c6bd0888e95a1490e8741221f0bdfde3",
+    "custom/rc2/verify-source.py": "d307a0005204b6a2cbd4af0528d8d918c8a5f819",
+    "custom/rc2/verify-startup-package.py": "f5ba44c08a980f24816fa3c39067fb27dc90ab46",
+    "files/shaders/lib/core/lighting_vertex_impl.glsl": "4060bbb373fdf8f290148647333b8602c42cb240"
+  }
+}

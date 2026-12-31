@@ -1044,7 +1044,16 @@ namespace MWSound
         try
         {
             const auto resource = Misc::ResourceHelpers::correctSoundPath(fname, *mManager.mVFS);
-            if (Misc::useDirectPcm() && resource.extension() == VFS::Path::ExtensionView("wav"))
+            ChannelConfig chans;
+            SampleType type;
+            const bool prepared = mManager.takeCellSound(resource, data, srate, chans, type);
+            if (prepared)
+            {
+                format = getALFormat(chans, type);
+                if (!format)
+                    data.clear();
+            }
+            else if (Misc::useDirectPcm() && resource.extension() == VFS::Path::ExtensionView("wav"))
             {
                 Diagnostics::Scope pcmTimer("audio", fname.value(), "readPcm");
                 try
@@ -1063,7 +1072,7 @@ namespace MWSound
                     // standard decoder and its original reporting below.
                 }
             }
-            if (format == AL_NONE)
+            if (!prepared && format == AL_NONE)
             {
                 DecoderPtr decoder = mManager.getDecoder();
                 {
@@ -1071,8 +1080,6 @@ namespace MWSound
                     decoder->open(resource);
                 }
                 Diagnostics::Scope decodeTimer("audio", fname.value(), "decode");
-                ChannelConfig chans;
-                SampleType type;
                 decoder->getInfo(&srate, &chans, &type);
                 format = getALFormat(chans, type);
                 if (format)

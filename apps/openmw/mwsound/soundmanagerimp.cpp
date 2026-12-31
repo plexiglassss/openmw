@@ -1,6 +1,8 @@
 #include "soundmanagerimp.hpp"
 
 #include <algorithm>
+#include <cstdint>
+#include <future>
 #include <map>
 #include <numeric>
 #include <set>
@@ -10,9 +12,11 @@
 #include <osg/Matrixf>
 
 #include <components/debug/debuglog.hpp>
+#include <components/diagnostics/timing.hpp>
 #include <components/esm3/loadcrea.hpp>
 #include <components/esm3/loaddial.hpp>
 #include <components/esm3/loadinfo.hpp>
+#include <components/esm3/loadligh.hpp>
 #include <components/esm3/loadregn.hpp>
 #include <components/esm3/loadsndg.hpp>
 #include <components/esm3/loadsoun.hpp>
@@ -862,6 +866,101 @@ namespace MWSound
         mOutput->resumeActiveDevice();
     }
 
+    struct SoundManager::PendingCellSound final : CellSoundPreparation
+    {
+        struct Result
+        {
+            std::vector<char> mData;
+            DecoderPtr mRemaining;
+            int mRate;
+            ChannelConfig mChannels;
+            SampleType mType;
+        };
+
+        VFS::Path::Normalized mName;
+        std::uint64_t mRevision;
+        std::future<Result> mJob;
+    };
+
+    std::shared_ptr<SoundManager::CellSoundPreparation> SoundManager::prepareCellSound(const MWWorld::CellStore& cell)
+    {
+        if (!mWarmQueue || !mPendingCellSound.expired())
+            return {};
+
+        std::shared_ptr<PendingCellSound> pending;
+        unsigned int lightsLeft = 64;
+        try
+        {
+            cell.forEachTypeConst<ESM::Light>([&](const MWWorld::ConstPtr& ptr) {
+                const auto* light = ptr.get<ESM::Light>()->mBase;
+                const bool more = --lightsLeft != 0;
+                if (!light || !ptr.getRefData().isEnabled() || ptr.mRef->isDeleted() || light->mSound.empty()
+                    || (light->mData.mFlags & ESM::Light::OffDefault) || mSoundBuffers.lookup(light->mSound))
+                    return more;
+                const auto* sound = MWBase::Environment::get().getESMStore()->get<ESM::Sound>().search(light->mSound);
+                if (!sound)
+                    return more;
+                const auto path = resolveSoundPath(sound->mSound, *mVFS);
+                const auto head = mHeadCache->lookup(path);
+                // Complete snapshots never enter HeadStream's VFS fallback. Ogg content
+                // may have a .wav extension but cannot use the direct PCM reader.
+                if (!head || head->mFileSize != static_cast<std::streamoff>(head->mHead.size())
+                    || head->mHead.size() < 64 * 1024 || head->mHead.size() > 1024 * 1024
+                    || std::string_view(head->mHead.data(), 4) != "OggS")
+                    return more;
+
+                auto decoder = std::make_shared<FFmpegDecoder>(mVFS, nullptr, false);
+                pending = std::make_shared<PendingCellSound>();
+                pending->mName = path;
+                pending->mRevision = mVFS->getIndexRevision();
+                pending->mJob = std::async(std::launch::async, [head, decoder] {
+                    PendingCellSound::Result result;
+                    decoder->open(head->mName, head);
+                    decoder->getInfo(&result.mRate, &result.mChannels, &result.mType);
+                    if (!decoder->readUntil(result.mData, 12 * 1024 * 1024))
+                        result.mRemaining = decoder;
+                    return result;
+                });
+                return false;
+            });
+        }
+        catch (const std::exception&)
+        {
+            // Scheduling is optional. Keep the original synchronous load path.
+            return {};
+        }
+        mPendingCellSound = pending;
+        return pending;
+    }
+
+    bool SoundManager::takeCellSound(VFS::Path::NormalizedView name, std::vector<char>& data, int& rate,
+        ChannelConfig& channels, SampleType& type)
+    {
+        const auto pending = mPendingCellSound.lock();
+        if (!pending || !pending->mJob.valid() || pending->mName != name)
+            return false;
+
+        Diagnostics::Scope wait("audio", name.value(), "cellDecodeWait");
+        try
+        {
+            auto result = pending->mJob.get();
+            if (pending->mRevision != mVFS->getIndexRevision() || result.mData.empty())
+                return false;
+            if (result.mRemaining)
+                result.mRemaining->readAll(result.mData);
+            rate = result.mRate;
+            channels = result.mChannels;
+            type = result.mType;
+            data = std::move(result.mData);
+            Log(Debug::Info) << "Prepared cell sound: " << name << " bytes=" << data.size();
+            return true;
+        }
+        catch (const std::exception&)
+        {
+            return false;
+        }
+    }
+
     void SoundManager::warmStoreSounds()
     {
         if (mWarmQueue == nullptr)
@@ -1413,6 +1512,9 @@ namespace MWSound
 
     void SoundManager::clear()
     {
+        if (const auto pending = mPendingCellSound.lock())
+            pending->mJob = {};
+        mPendingCellSound.reset();
         stopMusic();
         mMusicType = MusicType::Normal;
 

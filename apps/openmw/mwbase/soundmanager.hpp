@@ -112,6 +112,14 @@ namespace MWBase
         virtual bool isEnabled() const = 0;
         ///< Returns true if sound system is enabled
 
+        // Keep any speculative decode alive only through the current grid insertion.
+        struct CellSoundPreparation
+        {
+            virtual ~CellSoundPreparation() = default;
+        };
+
+        virtual std::shared_ptr<CellSoundPreparation> prepareCellSound(const MWWorld::CellStore&) { return {}; }
+
         virtual void stopMusic() = 0;
         ///< Stops music if it's playing
 
