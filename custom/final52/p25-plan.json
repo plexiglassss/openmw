@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "baseline": "347820bbaf45a5730e404a49b908a22be10aee0e",
+  "scope": "P25 on P24. Use the existing lighting overloads to skip specular work for terrain vertices whose effective specular RGB is exactly zero. Keep other materials, pixel lighting, P24 fog, object programs and the loading path unchanged.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "c569820ea9feb07e9d5cef9b318dd76fd5d152f4",
+    ".github/workflows/route-native-linux.yml": "20d382deafed2ab8cd25e72954197f8b728a93c5",
+    "custom/rc2/verify-source.py": "48766402e13e87ed69e9651fbfaa4c905a4624b0",
+    "custom/rc2/verify-startup-package.py": "9693bef477a6fe4e19e5025d559a7baa884d9b41",
+    "files/shaders/compatibility/terrain.vert": "d3f91ba2743c1a683a701040e471c9d9af1a2d4a"
+  }
+}

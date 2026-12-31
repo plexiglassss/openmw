@@ -64,9 +64,12 @@ void main(void)
     vec3 emissionColor = getEmissionColor(material, passColor).rgb;
     vec3 specularColor = getSpecularColor(material, passColor).rgb;
 
+    // A vertex colour can replace the material specular colour. Test the
+    // effective RGB so only vertices with no specular contribution skip it.
+    bool needsSpecular = specularColor != vec3(0.0);
     vec3 sunDiffuse, sunAmbient, sunSpecular, pointDiffuse, pointAmbient, pointSpecular;
-    directionalLighting(viewDir, viewNormal, shininess, sunDiffuse, sunAmbient, sunSpecular);
-    pointLighting(clipToScreen(gl_Position), viewDir, passViewPos, viewNormal, shininess, pointDiffuse, pointAmbient, pointSpecular);
+    directionalLighting(viewDir, viewNormal, shininess, needsSpecular, sunDiffuse, sunAmbient, sunSpecular);
+    pointLighting(clipToScreen(gl_Position), viewDir, passViewPos, viewNormal, shininess, needsSpecular, pointDiffuse, pointAmbient, pointSpecular);
     shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor;
     shadedSpecular = specularColor * pointSpecular;
     passLighting = shadedLighting + diffuseColor * sunDiffuse;

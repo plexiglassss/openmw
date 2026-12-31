@@ -59,6 +59,28 @@ def verify_final52(head_tree):
                   "Merged source mode changed: " + p)
     check((ROOT / "custom/rc2/source-plan.json").read_bytes()
           == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    p25_receipt = {}
+    p25_plan = "custom/final52/p25-plan.json"
+    p25_path = ROOT / p25_plan
+    if p25_path.exists():
+        p25 = json.loads(p25_path.read_text())
+        anchor = "347820bbaf45a5730e404a49b908a22be10aee0e"
+        check(p25["baseline"] == anchor, "Unexpected p25 baseline")
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected = p25["candidate_blobs"]
+        changed = {p for p in set(previous) | set(head_tree) if previous.get(p) != head_tree.get(p)}
+        check(not any(p.startswith("custom/final52/") and p.endswith("-plan.json") for p in expected),
+              "P25 layer must preserve all earlier plans")
+        check(changed == set(expected) | {p25_plan},
+              "Unexpected p25 delta: " + repr(sorted(changed ^ (set(expected) | {p25_plan}))))
+        for p, sha in expected.items():
+            check(head_tree.get(p) == (previous.get(p, ("100644", ""))[0], sha),
+                  "P25 reviewed blob differs: " + p)
+        p25_receipt = {"p25_baseline": anchor,
+            "p25_source_plan_sha256": hashlib.sha256(p25_path.read_bytes()).hexdigest(),
+            "p25_changed_paths": len(changed)}
+        head_tree = previous
     p24_receipt = {}
     p24_plan = "custom/final52/p24-plan.json"
     p24_path = ROOT / p24_plan
@@ -527,7 +549,7 @@ def verify_final52(head_tree):
               "Post-merge reviewed source differs: " + p)
     return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
             "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt, **insertion_receipt, **handoff_receipt, **route_receipt, **routepackage_receipt, **pacing_receipt, **p14_receipt, **p15_receipt, **p16_receipt, **p19_receipt, **p24_receipt}, ours
+            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt, **insertion_receipt, **handoff_receipt, **route_receipt, **routepackage_receipt, **pacing_receipt, **p14_receipt, **p15_receipt, **p16_receipt, **p19_receipt, **p24_receipt, **p25_receipt}, ours
 
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())

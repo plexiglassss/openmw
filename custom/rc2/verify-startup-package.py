@@ -129,11 +129,29 @@ if p24_plan.is_file():
             or (root / target).read_bytes() != new):
         raise SystemExit("P24 fog shader, base, or packaged plan mismatch")
     p24_updates[target] = "9c223a604ac37413ebcc84b2cc196abf76bd8ef62ffd458e85debb31acf4191f"
+# P25 changes the terrain vertex stage alone, keeping P24 fog.
+p25_updates = {}
+p25_plan = final_plan_path.with_name("p25-plan.json")
+if p25_plan.is_file():
+    p25 = json.loads(p25_plan.read_bytes())
+    source = "files/shaders/compatibility/terrain.vert"
+    target = "resources/shaders/compatibility/terrain.vert"
+    anchor = "347820bbaf45a5730e404a49b908a22be10aee0e"
+    old = subprocess.check_output(["git", "show", anchor + ":" + source], cwd=source_root)
+    new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+    blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+    if (p25["baseline"] != anchor or (root / "P25-SOURCE-PLAN.json").read_bytes() != p25_plan.read_bytes()
+            or baseline["stable_sha256"][target] != "db4ed1bc8fab9b889df8e0e7f104819eb93487ddb820983be73b873dd06983f0" or hashlib.sha256(old).hexdigest() != "db4ed1bc8fab9b889df8e0e7f104819eb93487ddb820983be73b873dd06983f0"
+            or p25["candidate_blobs"][source] != blob or hashlib.sha256(new).hexdigest() != "9fe77a7a7cc06d39bffc9d1054750ceb311b3cd3442b3b66a7f8917c5146e820"
+            or (root / target).read_bytes() != new):
+        raise SystemExit("P25 terrain shader, base, or packaged plan mismatch")
+    p25_updates[target] = "9fe77a7a7cc06d39bffc9d1054750ceb311b3cd3442b3b66a7f8917c5146e820"
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
     expected = p19_updates.get(name, expected)
     expected = p24_updates.get(name, expected)
+    expected = p25_updates.get(name, expected)
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -146,10 +164,11 @@ for name, expected in baseline["adapter_manifests"].items():
         raise SystemExit("Adapter manifest changed beyond new revision registration: " + name)
 report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_artifact": baseline["artifact"],
           "baseline_archive_sha256": baseline["archive_sha256"], "candidate_commit": commit,
-          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates) - len(p16_updates) - len(p24_updates),
+          "previous_paths_present": len(required), "stable_files_byte_identical": len(baseline["stable_sha256"]) - len(reviewed_updates) - len(custom_updates) - len(p16_updates) - len(p24_updates) - len(p25_updates),
           "p16_resources_verified": p16_updates,
           "p19_resources_verified": p19_updates,
           "p24_resources_verified": p24_updates,
+          "p25_resources_verified": p25_updates,
           "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),
