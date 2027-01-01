@@ -61,6 +61,11 @@ namespace MWGui
 
         double mLastWallpaperChangeTime;
         double mLastRenderTime;
+        double mLastDrawCost = 0.0;
+        double mLastPollTime = 0.0;
+        bool mPendingCaptionOrRange = true;
+        size_t mCoalesced = 0;
+        size_t mProgressPolls = 0;
         osg::Timer mTimer;
         double mLoadingOnTime;
 
@@ -90,7 +95,7 @@ namespace MWGui
 
         void changeWallpaper();
 
-        void draw(bool force = false);
+        void draw(bool force = false, bool progressOnly = false);
     };
 
 }

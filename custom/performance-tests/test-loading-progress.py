@@ -35,10 +35,14 @@ def main():
         'void LoadingScreen::increaseProgress(size_t increase)',
         'bool LoadingScreen::needToDrawLoadingScreen()',
         'void LoadingScreen::refresh(bool force)',
-        'void LoadingScreen::draw(bool force)',
+        'void LoadingScreen::draw(bool force, bool progressOnly)',
     ]
     production = '\n'.join(signature + '\n' + body(source, signature) for signature in signatures)
     preamble = r'''
+#ifndef _CRT_SECURE_NO_WARNINGS
+#define _CRT_SECURE_NO_WARNINGS
+#endif
+#include <cstdlib>
 #include <components/diagnostics/loading.hpp>
 #include <algorithm>
 #include <cstddef>
@@ -117,6 +121,9 @@ struct LoadingScreen {
     Timer mTimer;
     double mLastRenderTime = 0, mLoadingOnTime = 1, mLastWallpaperChangeTime = 0;
     size_t mProgress = 0;
+    double mLastDrawCost = 0, mLastPollTime = 0;
+    size_t mCoalesced = 0, mProgressPolls = 0;
+    bool mPendingCaptionOrRange = true;
     bool mShowWallpaper = false;
     int mNestedLoadingCount = 1, copies = 0, wallpapers = 0;
     double getTargetFrameRate() const { return 120; }
@@ -127,7 +134,7 @@ struct LoadingScreen {
     void increaseProgress(size_t increase = 1);
     bool needToDrawLoadingScreen();
     void refresh(bool force = false);
-    void draw(bool force = false);
+    void draw(bool force = false, bool progressOnly = false);
 };
 '''
     tests = r'''
@@ -223,6 +230,39 @@ int main() {
     captured.mNestedLoadingCount = 1;
     captured.refresh(true);
     require(metrics.calls[stage(Stage::LoadingDraw)] == 2, "uncaptured draw altered completed metrics");
+    LoadingScreen paced;
+    paced.setProgressRange(500);
+    paced.mTimer.now = 200;
+    paced.increaseProgress();
+    require(paced.viewer.graphics == 1, "first eligible paint was suppressed");
+    paced.mLastDrawCost = 40;
+    const int priorInput = MWBase::Environment::get().input.calls;
+    paced.mTimer.now = 209;
+    paced.increaseProgress();
+    require(paced.viewer.graphics == 1 && paced.mProgress == 2 && paced.mCoalesced == 1
+        && paced.mProgressPolls == 1 && MWBase::Environment::get().input.calls == priorInput + 1,
+        "costly progress frame did not combine updates or poll input");
+    paced.mTimer.now = 210;
+    paced.increaseProgress();
+    require(paced.mProgress == 3 && paced.mProgressPolls == 1, "poll throttle or progress accounting");
+    paced.mTimer.now = 250;
+    paced.increaseProgress();
+    require(paced.viewer.graphics == 2 && paced.viewer.presentedTracks.back() == static_cast<int>(4 / 501.f * 10000),
+        "redraw did not present latest counter after 50 ms");
+    paced.mLastDrawCost = 60;
+    paced.mTimer.now = 259;
+    paced.setProgress(500);
+    require(paced.viewer.graphics == 3 && paced.mProgress == 500, "end of range missed");
+    paced.mLastDrawCost = 60;
+    paced.setProgressRange(501);
+    paced.mTimer.now = 268;
+    paced.increaseProgress();
+    require(paced.viewer.graphics == 4, "range change missed");
+    paced.mLastDrawCost = 60;
+    paced.mTimer.now = 277;
+    paced.refresh();
+    paced.refresh(true);
+    require(paced.viewer.graphics == 6 && paced.viewer.advances == 6, "explicit refresh suppressed");
     LoadingScreen failing;
     failing.viewer.failRendering = true;
     Metrics failure;
@@ -237,6 +277,7 @@ int main() {
             && failure.calls[stage(Stage::LoadingAdvance)] == 0,
         "failed rendering reported an advance or lost measured stages");
     for (auto depth : failure.depth) require(depth == 0, "failed draw leaked timing depth");
+    std::cout << "PASS: adaptive progress preserves latest counters, polling, first and last eligible frames, range changes and explicit refreshes\n";
     std::cout << "PASS: 12000 object increments -> two admitted progress-widget writes; exact counters, forced/reset/decreasing/empty progress, zero-width/subpixel admission, nested refresh and unchanged graphics service/budget\n";
     std::cout << "PASS: actual draw diagnostic scopes count only admitted frames, preserve uncaptured execution, "
                  "measure every viewer stage and unwind rendering exceptions without changing control flow\n";

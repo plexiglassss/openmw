@@ -1,6 +1,8 @@
 #include "buffercache.hpp"
 
+#include <algorithm>
 #include <cassert>
+#include <cstdlib>
 
 #include <osg/PrimitiveSet>
 
@@ -39,30 +41,43 @@ namespace
             rowEnd -= increment;
             rowStart += increment;
         }
-        for (size_t row = rowStart; row < rowEnd; row += increment)
+        // A vertex index advances by one along a column. Traverse short
+        // contiguous runs, keeping two neighbouring columns of seven vertices
+        // within a small post-transform cache. Only change the order of quads.
+        // Leave small grids, per-quad diagonals and all seam fans alone.
+        static const bool strips = [] {
+            const char* value = std::getenv("OPENMW_TERRAIN_STRIPS");
+            return !value || value[0] != '0' || value[1] != '\0';
+        }();
+        const size_t stripHeight = (strips && verts >= 17 ? 6 : 1) * increment;
+        for (size_t first = rowStart; first < rowEnd; first += stripHeight)
         {
+            const size_t end = std::min(rowEnd, first + stripHeight);
             for (size_t col = colStart; col < colEnd; col += increment)
             {
-                // diamond pattern
-                if ((row + col % 2) % 2 == 1)
+                for (size_t row = first; row < end; row += increment)
                 {
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
-                    indices->push_back(static_cast<IndexType>(verts * col + row + increment));
+                    // diamond pattern
+                    if ((row + col % 2) % 2 == 1)
+                    {
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
+                        indices->push_back(static_cast<IndexType>(verts * col + row + increment));
 
-                    indices->push_back(static_cast<IndexType>(verts * col + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col) + row + increment));
-                }
-                else
-                {
-                    indices->push_back(static_cast<IndexType>(verts * col + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
-                    indices->push_back(static_cast<IndexType>(verts * col + row + increment));
+                        indices->push_back(static_cast<IndexType>(verts * col + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col) + row + increment));
+                    }
+                    else
+                    {
+                        indices->push_back(static_cast<IndexType>(verts * col + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
+                        indices->push_back(static_cast<IndexType>(verts * col + row + increment));
 
-                    indices->push_back(static_cast<IndexType>(verts * col + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
-                    indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
+                        indices->push_back(static_cast<IndexType>(verts * col + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row));
+                        indices->push_back(static_cast<IndexType>(verts * (col + increment) + row + increment));
+                    }
                 }
             }
         }

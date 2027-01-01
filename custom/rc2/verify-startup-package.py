@@ -137,6 +137,14 @@ if p28_plan.is_file():
             or (root / "P28-SOURCE-PLAN.json").read_bytes() != p28_plan.read_bytes()
             or not p24_updates or any(k.startswith("files/") for k in p28["candidate_blobs"])):
         raise SystemExit("P28 parent, resource or packaged plan mismatch")
+# P29 changes progress painting and terrain index order.
+p29_plan = final_plan_path.with_name("p29-plan.json")
+if p29_plan.is_file():
+    p29 = json.loads(p29_plan.read_bytes())
+    if (p29["baseline"] != "4b96a8bc87da094d538edc299a0ff15bec4d3a89"
+            or (root / "P29-SOURCE-PLAN.json").read_bytes() != p29_plan.read_bytes()
+            or not p28_plan.is_file() or any(k.startswith("files/") for k in p29["candidate_blobs"])):
+        raise SystemExit("P29 parent, resource or packaged plan mismatch")
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))

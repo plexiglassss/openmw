@@ -1,5 +1,7 @@
 #include "loadingscreen.hpp"
 
+#include <algorithm>
+#include <cstdlib>
 #include <array>
 #include <atomic>
 #include <limits>
@@ -83,6 +85,7 @@ namespace MWGui
 
     void LoadingScreen::setLabel(const std::string& label, bool important)
     {
+        mPendingCaptionOrRange = true;
         mImportantLabel = important;
 
         mLoadingText->setCaptionWithReplacing(label);
@@ -171,6 +174,10 @@ namespace MWGui
             return;
 
         mLoadingOnTime = mTimer.time_m();
+        mLastDrawCost = 0.0;
+        mLastPollTime = mLoadingOnTime;
+        mPendingCaptionOrRange = true;
+        mCoalesced = mProgressPolls = 0;
 
         // Assign dummy bounding sphere callback to avoid the bounding sphere of the entire scene being recomputed after
         // each frame of loading We are already using node masks to avoid the scene from being updated/rendered, but
@@ -215,6 +222,9 @@ namespace MWGui
         else
             mImportantLabel = false; // label was already shown on loading screen
 
+        if (mCoalesced)
+            Log(Debug::Info) << "Adaptive progress: coalesced=" << mCoalesced << " polls=" << mProgressPolls;
+
         mViewer->getSceneData()->setComputeBoundingSphereCallback(nullptr);
         mViewer->getSceneData()->dirtyBound();
 
@@ -250,6 +260,7 @@ namespace MWGui
 
     void LoadingScreen::setProgressRange(size_t range)
     {
+        mPendingCaptionOrRange = true;
         mProgressBar->setScrollRange(range + 1);
         mProgress = 0;
     }
@@ -262,7 +273,7 @@ namespace MWGui
             return;
         value = std::min(value, mProgressBar->getScrollRange() - 1);
         mProgress = value;
-        draw();
+        draw(false, true);
     }
 
     void LoadingScreen::increaseProgress(size_t increase)
@@ -270,7 +281,7 @@ namespace MWGui
         size_t value = mProgress + increase;
         value = std::min(value, mProgressBar->getScrollRange() - 1);
         mProgress = value;
-        draw();
+        draw(false, true);
     }
 
     bool LoadingScreen::needToDrawLoadingScreen()
@@ -328,17 +339,43 @@ namespace MWGui
             draw(force);
     }
 
-    void LoadingScreen::draw(bool force)
+    void LoadingScreen::draw(bool force, bool progressOnly)
     {
         if (!force && !needToDrawLoadingScreen())
             return;
 
-        Diagnostics::Loading::Timer drawTiming(Diagnostics::Loading::Stage::LoadingDraw);
+        // Preserve the first eligible paint, caption and range changes, completion,
+        // wallpaper changes and explicit refreshes. Only pace intermediate progress
+        // if the previous draw cost more than a full frame. Do not sleep.
+        static const bool adaptive = [] {
+            const char* value = std::getenv("OPENMW_ADAPTIVE_PROGRESS");
+            return !value || value[0] != '0' || value[1] != '\0';
+        }();
+        const double start = mTimer.time_m();
+        if (adaptive && progressOnly && !force && mNestedLoadingCount > 0
+            && !mPendingCaptionOrRange && mLastRenderTime > mLoadingOnTime
+            && mProgress > 0 && mProgress + 1 < mProgressBar->getScrollRange()
+            && (!mShowWallpaper || start <= mLastWallpaperChangeTime + 5000.0))
+        {
+            const double interval = 1000.0 / getTargetFrameRate();
+            if (mLastDrawCost > interval && start - mLastRenderTime < std::min(50.0, 1.5 * mLastDrawCost))
+            {
+                ++mCoalesced;
+                if (start - mLastPollTime > interval)
+                {
+                    Diagnostics::Loading::Timer timing(Diagnostics::Loading::Stage::LoadingInput);
+                    mLastPollTime = start;
+                    ++mProgressPolls;
+                    MWBase::Environment::get().getInputManager()->update(0, true, true);
+                    mLastPollTime = mTimer.time_m();
+                }
+                return;
+            }
+        }
 
-        // Object insertion can report thousands of increments between two draws.
-        // Keep the counter current, but change the widgets only for a frame that
-        // will actually be presented. Graphics compilation and draw admission are
-        // unchanged, including forced progress before blocking save/load work.
+        Diagnostics::Loading::Timer drawTiming(Diagnostics::Loading::Stage::LoadingDraw);
+        mPendingCaptionOrRange = false;
+        // The widget gets the latest counter value on the next presented frame.
         mProgressBar->setScrollPosition(0);
         mProgressBar->setTrackSize(static_cast<int>(
             mProgress / static_cast<float>(mProgressBar->getScrollRange()) * mProgressBar->getLineSize()));
@@ -392,6 +429,8 @@ namespace MWGui
         }
 
         mLastRenderTime = mTimer.time_m();
+        mLastDrawCost = mLastRenderTime - start;
+        mLastPollTime = mLastRenderTime;
     }
 
 }
