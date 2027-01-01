@@ -123,12 +123,17 @@ void main(void)
     // inside the draw-wide branch so those vertices pass through directly.
     if (openmwRigEnabled)
     {
-        mat4 rigMatrix = openmwRigMatrix();
-        modelPosition = rigMatrix * modelPosition;
-        passNormal = mat3(rigMatrix) * passNormal;
+        // Empty influences use the identity matrix. Keep zero-weight vertices
+        // with valid indices on the normal skinning path for root translation.
+        if (openmwRigIndices.x >= 0.0)
+        {
+            mat4 rigMatrix = openmwRigMatrix();
+            modelPosition = rigMatrix * modelPosition;
+            passNormal = mat3(rigMatrix) * passNormal;
 #if @normalMap || @fallbackNormalMap || @diffuseParallax
-        passTangent.xyz = mat3(rigMatrix) * passTangent.xyz;
+            passTangent.xyz = mat3(rigMatrix) * passTangent.xyz;
 #endif
+        }
     }
 #endif
 
@@ -207,10 +212,11 @@ void main(void)
     // Do not run the vertex light loops when the ordinary per-pixel path is selected.
     if (!useObjectPerPixelLighting())
     {
-        vec3 emissionColor = getEmissionColor(material, passColor).rgb;
+        // Both lighting paths use the same scaled emission.
+        vec3 emissionColor = getEmissionColor(material, passColor).rgb * material.emissiveMult;
         if (skipLighting(material, passColor))
         {
-            shadedLighting = passLighting = emissionColor * material.emissiveMult;
+            shadedLighting = passLighting = emissionColor;
             shadedSpecular = passSpecular = vec3(0.0);
         }
         else
@@ -230,7 +236,7 @@ void main(void)
             directionalLighting(viewDir, viewNormal, shininess, needsSpecular, sunDiffuse, sunAmbient, sunSpecular);
             pointLighting(screenCoord, viewDir, passViewPos, viewNormal, shininess, needsSpecular,
                 pointDiffuse, pointAmbient, pointSpecular);
-            shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor * material.emissiveMult;
+            shadedLighting = diffuseColor * pointDiffuse + ambientColor * (pointAmbient + sunAmbient) + emissionColor;
             shadedSpecular = specularColor * pointSpecular * material.specStrength;
             passLighting = shadedLighting + diffuseColor * sunDiffuse;
             passSpecular = shadedSpecular + specularColor * sunSpecular * material.specStrength;

@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "baseline": "347820bbaf45a5730e404a49b908a22be10aee0e",
+  "scope": "P26 on P24. In the shared object vertex program, compute scaled emission before the lighting branch. Skip identity operations on uninfluenced vertices without skipping vertices with valid indices and zero weights. Retain P24 fog, all terrain, pixel and travel code and the rig switch.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "d6626a37a0109db1e196c69bcc56dd4cc3e0bd62",
+    ".github/workflows/route-native-linux.yml": "6021922f8d6e19337aafcb2ed2c789cfc8411e66",
+    "custom/rc2/verify-source.py": "7a024d0ad588f412bf7d54f60959d23ad9c6f408",
+    "custom/rc2/verify-startup-package.py": "7301e5d8cd1d585d256715aac3d736b8702fa177",
+    "files/shaders/compatibility/objects.vert": "11929986b3c04cdf4d9f5f86e0a9863c0f794901"
+  }
+}

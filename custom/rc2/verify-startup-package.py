@@ -68,6 +68,8 @@ if combat_plan.is_file():
 # Bind each P16 lighting change to both the P15 bytes and the current
 # source plan. Earlier RC2 and 0.52 release checks still run independently.
 p16_updates = {}
+p26_plan = final_plan_path.with_name("p26-plan.json")
+p26_anchor = "347820bbaf45a5730e404a49b908a22be10aee0e"
 p19_updates = {}
 p19_plan = final_plan_path.with_name("p19-plan.json")
 p19_anchor = "9ccd6ca1d2e35906e4d5a56c580380571cb150a6"
@@ -100,11 +102,14 @@ if p16_plan.is_file():
         installed = (root / target).read_bytes()
         if updated:
             plan19 = json.loads(p19_plan.read_bytes())
-            current = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
-            current_blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+            # P26 supersedes this stage only. Verify the exact P19 bytes in the P24 parent first.
+            revision19 = p26_anchor if p26_plan.is_file() else "HEAD"
+            current = subprocess.check_output(["git", "show", revision19 + ":" + source], cwd=source_root)
+            current_blob = subprocess.check_output(["git", "rev-parse", revision19 + ":" + source], cwd=source_root, text=True).strip()
             if (plan19["baseline"] != p19_anchor or (root / "P19-SOURCE-PLAN.json").read_bytes() != p19_plan.read_bytes()
                     or hashlib.sha256(current).hexdigest() != p19_digest
-                    or plan19["candidate_blobs"][source] != current_blob or installed != current):
+                    or plan19["candidate_blobs"][source] != current_blob
+                    or (not p26_plan.is_file() and installed != current)):
                 raise SystemExit("P19 object shader mismatch: " + target)
             p19_updates[target] = p19_digest
         elif installed != new:
@@ -129,11 +134,27 @@ if p24_plan.is_file():
             or (root / target).read_bytes() != new):
         raise SystemExit("P24 fog shader, base, or packaged plan mismatch")
     p24_updates[target] = "9c223a604ac37413ebcc84b2cc196abf76bd8ef62ffd458e85debb31acf4191f"
+# P26 keeps the P24 fog shader and changes only the shared object vertex stage.
+p26_updates = {}
+if p26_plan.is_file():
+    p26 = json.loads(p26_plan.read_bytes())
+    source = p19_object
+    target = "resources/shaders/compatibility/objects.vert"
+    old = subprocess.check_output(["git", "show", p26_anchor + ":" + source], cwd=source_root)
+    new = subprocess.check_output(["git", "show", "HEAD:" + source], cwd=source_root)
+    blob = subprocess.check_output(["git", "rev-parse", "HEAD:" + source], cwd=source_root, text=True).strip()
+    if (p26["baseline"] != p26_anchor or (root / "P26-SOURCE-PLAN.json").read_bytes() != p26_plan.read_bytes()
+            or p19_updates.get(target) != p19_digest or hashlib.sha256(old).hexdigest() != p19_digest
+            or p26["candidate_blobs"][source] != blob or hashlib.sha256(new).hexdigest() != "68e441e545a335ced70ef72c86cd2ffedf54536c79ffa2450cec813cc88176f8"
+            or (root / target).read_bytes() != new):
+        raise SystemExit("P26 object vertex shader, parent or packaged plan mismatch")
+    p26_updates[target] = "68e441e545a335ced70ef72c86cd2ffedf54536c79ffa2450cec813cc88176f8"
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
     expected = p19_updates.get(name, expected)
     expected = p24_updates.get(name, expected)
+    expected = p26_updates.get(name, expected)
     if file.is_file() and hashlib.sha256(file.read_bytes()).hexdigest() != expected:
         changed.append(name)
 if missing or changed:
@@ -150,6 +171,7 @@ report = {"result": "PASS", "baseline_commit": baseline["commit"], "baseline_art
           "p16_resources_verified": p16_updates,
           "p19_resources_verified": p19_updates,
           "p24_resources_verified": p24_updates,
+          "p26_resources_verified": p26_updates,
           "combat_resources_verified": custom_updates,
           "official_final_resources_verified": reviewed_updates,
           "adapter_manifests_verified": len(baseline["adapter_manifests"]),
