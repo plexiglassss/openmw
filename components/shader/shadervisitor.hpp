@@ -29,6 +29,9 @@ namespace Shader
         ShaderVisitor(
             ShaderManager& shaderManager, Resource::ImageManager& imageManager, const std::string& defaultShaderPrefix);
 
+        // Conservative for the whole process, including templates prepared on worker threads.
+        static bool observedDestinationAlpha();
+
         void setProgramTemplate(const osg::Program* programTemplate) { mProgramTemplate = programTemplate; }
 
         /// Set if we are allowed to modify StateSets encountered in the graph (default true).

@@ -1,6 +1,8 @@
 #include "localmap.hpp"
 
 #include <cstdint>
+#include <cstdlib>
+#include <string_view>
 
 #include <osg/ComputeBoundsVisitor>
 #include <osg/Fog>
@@ -16,7 +18,9 @@
 #include <components/files/memorystream.hpp>
 #include <components/misc/constants.hpp>
 #include <components/myguiplatform/myguitexture.hpp>
+#include <components/sceneutil/color.hpp>
 #include <components/sceneutil/depth.hpp>
+#include <components/sceneutil/glextensions.hpp>
 #include <components/sceneutil/fog.hpp>
 #include <components/sceneutil/lightmanager.hpp>
 #include <components/sceneutil/nodecallback.hpp>
@@ -24,6 +28,7 @@
 #include <components/sceneutil/shadow.hpp>
 #include <components/sceneutil/visitor.hpp>
 #include <components/settings/values.hpp>
+#include <components/shader/shadervisitor.hpp>
 #include <components/stereo/multiview.hpp>
 
 #include "../mwbase/environment.hpp"
@@ -36,6 +41,22 @@
 
 namespace
 {
+    bool canMatchSceneTargets(int resolution)
+    {
+        // Avoid extra storage on large maps. At 512 square the two attachments add at most
+        // 1.25 MiB of nominal storage. Only the colour texture survives the camera.
+        const char* enabled = std::getenv("OPENMW_MATCH_LOCAL_MAP_TARGETS");
+        if (enabled && std::string_view(enabled) == "0")
+            return false;
+
+        const GLenum color = SceneUtil::Color::colorInternalFormat();
+        return resolution > 0 && resolution <= 512 && (color == GL_RGB || color == GL_RGB8)
+            && SceneUtil::AutoDepth::isReversed() && SceneUtil::AutoDepth::depthInternalFormat() == GL_DEPTH32F_STENCIL8
+            && Settings::video().mAntialiasing <= 1 && !Stereo::getMultiview()
+            && SceneUtil::glExtensionsReady() && SceneUtil::getGLExtensions().isTextureSwizzleSupported
+            && !Shader::ShaderVisitor::observedDestinationAlpha();
+    }
+
     float square(float val)
     {
         return val * val;
@@ -180,11 +201,30 @@ namespace MWRender
         mLocalMapRTTs.emplace_back(
             new LocalMapRenderToTexture(mSceneRoot, mMapResolution, mMapWorldSize, left, top, upVector, zmin, zmax));
 
+        // The map draws the same terrain and object programs as the world. Matching both
+        // attachment formats lets the driver reuse compiled variants across those passes.
+        auto& camera = *mLocalMapRTTs.back();
+        const bool matchScene = canMatchSceneTargets(mMapResolution);
+        if (matchScene)
+        {
+            camera.setColorBufferInternalFormat(GL_RGBA8);
+            camera.setDepthBufferInternalFormat(GL_DEPTH32F_STENCIL8);
+        }
+        auto* texture = static_cast<osg::Texture2D*>(camera.getColorTexture(nullptr));
+        if (matchScene)
+        {
+            // The local UI and global overlay must continue sampling an opaque RGB tile.
+            texture->setSwizzle(osg::Vec4i(GL_RED, GL_GREEN, GL_BLUE, GL_ONE));
+            [[maybe_unused]] static const bool logged = [] {
+                Log(Debug::Info) << "Local map: matching scene targets, opaque sampling";
+                return true;
+            }();
+        }
         mRoot->addChild(mLocalMapRTTs.back());
 
         MapSegment& segment = mInterior ? mInteriorSegments[std::make_pair(segmentX, segmentY)]
                                         : mExteriorSegments[std::make_pair(segmentX, segmentY)];
-        segment.mMapTexture = static_cast<osg::Texture2D*>(mLocalMapRTTs.back()->getColorTexture(nullptr));
+        segment.mMapTexture = texture;
     }
 
     void LocalMap::requestMap(const MWWorld::CellStore* cell)

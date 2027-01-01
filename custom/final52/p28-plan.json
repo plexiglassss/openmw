@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "baseline": "347820bbaf45a5730e404a49b908a22be10aee0e",
+  "scope": "P28 directly on P24. Apply the P27 local map target change and destination alpha guard unchanged. Keep all P24 shader resources and gameplay behaviour. Measure both arrival times and all protected P26 improvements against fresh controls.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "18f9bc139eab14dcffb9d899606e3ccf87d052f8",
+    ".github/workflows/route-native-linux.yml": "6bf8ec0734ff83a1b1490e8f0d804ca350e39354",
+    "apps/openmw/mwrender/localmap.cpp": "7e6d434032844958381ce5247d415c76ffb7ee09",
+    "components/shader/shadervisitor.cpp": "a6afa5f48e39e8270593d47e917382aabfd285bf",
+    "components/shader/shadervisitor.hpp": "96c61826d83d50fdda7b094907945d533a9f6da2",
+    "custom/rc2/verify-source.py": "4bdc496d1f4032dc224828da549e39be302fa785",
+    "custom/rc2/verify-startup-package.py": "384fbdb3220a5af3d3716d3f0bd13a45341db5aa"
+  }
+}

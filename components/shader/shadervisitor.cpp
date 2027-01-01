@@ -1,5 +1,6 @@
 #include "shadervisitor.hpp"
 
+#include <atomic>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,6 +39,21 @@
 
 namespace Shader
 {
+    namespace
+    {
+        std::atomic_bool sDestinationAlphaObserved{ false };
+
+        bool readsDestinationAlpha(GLenum factor)
+        {
+            return factor == GL_DST_ALPHA || factor == GL_ONE_MINUS_DST_ALPHA || factor == GL_SRC_ALPHA_SATURATE;
+        }
+    }
+
+    bool ShaderVisitor::observedDestinationAlpha()
+    {
+        return sDestinationAlphaObserved.load(std::memory_order_acquire);
+    }
+
     /**
      * Miniature version of osg::StateSet used to track state added by the shader visitor which should be ignored when
      * it's applied a second time, and removed when shaders are removed.
@@ -553,13 +569,18 @@ namespace Shader
                 }
                 else if (it->first.first == osg::StateAttribute::BLENDFUNC)
                 {
+                    // An RGB target implicitly supplies one as destination alpha. Texture swizzles
+                    // only affect later sampling, so remember any material that needs this during blending.
+                    const auto* blend = static_cast<const osg::BlendFunc*>(it->second.first.get());
+                    if (readsDestinationAlpha(blend->getSourceRGB()) || readsDestinationAlpha(blend->getDestinationRGB()))
+                        sDestinationAlphaObserved.store(true, std::memory_order_release);
+
                     if (!mRequirements.back().mBlendFuncOverridden
                         || it->second.second & osg::StateAttribute::PROTECTED)
                     {
                         if (it->second.second & osg::StateAttribute::OVERRIDE)
                             mRequirements.back().mBlendFuncOverridden = true;
 
-                        const osg::BlendFunc* blend = static_cast<const osg::BlendFunc*>(it->second.first.get());
                         mRequirements.back().mAdditiveBlending = blend->getSource() == osg::BlendFunc::SRC_ALPHA
                             && blend->getDestination() == osg::BlendFunc::ONE;
                     }

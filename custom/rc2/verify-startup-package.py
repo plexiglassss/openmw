@@ -129,6 +129,14 @@ if p24_plan.is_file():
             or (root / target).read_bytes() != new):
         raise SystemExit("P24 fog shader, base, or packaged plan mismatch")
     p24_updates[target] = "9c223a604ac37413ebcc84b2cc196abf76bd8ef62ffd458e85debb31acf4191f"
+# P28 only changes the local map camera and its blend safety check.
+p28_plan = final_plan_path.with_name("p28-plan.json")
+if p28_plan.is_file():
+    p28 = json.loads(p28_plan.read_bytes())
+    if (p28["baseline"] != "347820bbaf45a5730e404a49b908a22be10aee0e"
+            or (root / "P28-SOURCE-PLAN.json").read_bytes() != p28_plan.read_bytes()
+            or not p24_updates or any(k.startswith("files/") for k in p28["candidate_blobs"])):
+        raise SystemExit("P28 parent, resource or packaged plan mismatch")
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))
