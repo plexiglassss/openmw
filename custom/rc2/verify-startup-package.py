@@ -149,6 +149,14 @@ if p26_plan.is_file():
             or (root / target).read_bytes() != new):
         raise SystemExit("P26 object vertex shader, parent or packaged plan mismatch")
     p26_updates[target] = "68e441e545a335ced70ef72c86cd2ffedf54536c79ffa2450cec813cc88176f8"
+# P27 changes camera setup only. Every P26 shader and all earlier plan checks still apply.
+p27_plan = final_plan_path.with_name("p27-plan.json")
+if p27_plan.is_file():
+    p27 = json.loads(p27_plan.read_bytes())
+    if (p27["baseline"] != "d86bea8f7fe62d52b478fc865a5117961f89a626"
+            or (root / "P27-SOURCE-PLAN.json").read_bytes() != p27_plan.read_bytes()
+            or not p26_updates or any(k.startswith("files/") for k in p27["candidate_blobs"])):
+        raise SystemExit("P27 parent, resource or packaged plan mismatch")
 for name, digest in baseline["stable_sha256"].items():
     file = root / name
     expected = p16_updates.get(name, custom_updates.get(name, reviewed_updates.get(name, digest)))

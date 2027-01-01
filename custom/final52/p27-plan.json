@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "baseline": "d86bea8f7fe62d52b478fc865a5117961f89a626",
+  "scope": "P27 on P26. Share the scene colour and depth formats on eligible local map targets. Keep opaque sampling and the old path for incompatible modes or materials. Preserve all P26 shader and gameplay resources.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "6965198b4ad59eb76cbaf0647f06ca1cc1ff8f84",
+    ".github/workflows/route-native-linux.yml": "24df96bf0e184f81eaa5e33941fbe301e73f237e",
+    "apps/openmw/mwrender/localmap.cpp": "7e6d434032844958381ce5247d415c76ffb7ee09",
+    "components/shader/shadervisitor.cpp": "a6afa5f48e39e8270593d47e917382aabfd285bf",
+    "components/shader/shadervisitor.hpp": "96c61826d83d50fdda7b094907945d533a9f6da2",
+    "custom/rc2/verify-source.py": "32f14961298f4a2e72efae1f6f6fa96fab72d43f",
+    "custom/rc2/verify-startup-package.py": "e7bd70936149ca4a6528086ce47ac6e58ee1f323"
+  }
+}
