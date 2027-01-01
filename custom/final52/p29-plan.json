@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "baseline": "4b96a8bc87da094d538edc299a0ff15bec4d3a89",
+  "scope": "P29 on P28. Pace expensive progress-only paints and traverse contiguous terrain strips. Keep P28 map targets, P24 shaders, all geometry, settings and gameplay. Check first interior load and northbound pacing as well as previous protections.",
+  "candidate_blobs": {
+    ".github/workflows/push.yml": "cda82ffede9494979f16ccf8304f42f1b9c5d7a4",
+    ".github/workflows/route-native-linux.yml": "a2a6fbaff83b0428633ea62f0efc4d8a6fc1887c",
+    "apps/openmw/mwgui/loadingscreen.cpp": "de0716d7baa55fd2af18a5ae089089e5f0965f7e",
+    "apps/openmw/mwgui/loadingscreen.hpp": "c37b42a47b35ecf5a9326f1b5b77969a646a531f",
+    "components/terrain/buffercache.cpp": "29d87f56b16c47354dd2a68557d9b80d9fd21a8b",
+    "custom/rc2/verify-source.py": "225891c055f6a4ae7792c02a29b21dcff18005c5",
+    "custom/rc2/verify-startup-package.py": "be2d39ca04f0bb22db523238fd25cc61dd9b37a0"
+  }
+}
