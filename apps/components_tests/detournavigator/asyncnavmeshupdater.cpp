@@ -122,6 +122,50 @@ namespace
         updater.wait(WaitConditionType::allJobsDone, &mListener);
     }
 
+    TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, required_wait_publishes_all_near_tiles_before_return)
+    {
+        struct UnlockOnLoad : Loading::Listener
+        {
+            ScopedUpdateGuard mGuard;
+
+            void loadingOn() override { mGuard.reset(); }
+        };
+
+        mSettings.mWaitUntilMinDistanceToPlayer = 5;
+        mSettings.mMaxNavMeshTilesCacheSize = 0;
+        mRecastMeshManager.setWorldspace(mWorldspace, nullptr);
+        for (int x = -1; x <= 1; ++x)
+            for (int y = -1; y <= 1; ++y)
+                addHeightFieldPlane(mRecastMeshManager, osg::Vec2i(x, y));
+
+        AsyncNavMeshUpdater updater(mSettings, mRecastMeshManager, mOffMeshConnectionsManager,
+            std::make_unique<NavMeshDb>(":memory:", std::numeric_limits<std::uint64_t>::max()));
+        const auto item = std::make_shared<GuardedNavMeshCacheItem>(1, mSettings);
+        for (int center : { 0, 4 })
+        {
+            std::map<TilePosition, ChangeType> tiles;
+            for (int x = center - 1; x <= center + 1; ++x)
+                for (int y = -1; y <= 1; ++y)
+                    tiles.emplace(TilePosition(x, y), ChangeType::add);
+
+            // Force the real wait without assuming anything about thread scheduling.
+            UnlockOnLoad listener;
+            listener.mGuard = mRecastMeshManager.makeUpdateGuard();
+            updater.post(mAgentBounds, item, TilePosition(center, 0), mWorldspace, tiles);
+            updater.wait(WaitConditionType::requiredTilesPresent, &listener);
+            ASSERT_FALSE(listener.mGuard);
+            for (const auto& tile : tiles)
+                EXPECT_NE(item->lockConst()->getImpl().getTileRefAt(tile.first.x(), tile.first.y(), 0), 0u);
+            updater.wait(WaitConditionType::allJobsDone, &mListener);
+        }
+        const auto stats = updater.getStats();
+        EXPECT_EQ(stats.mPosted, 18u);
+        EXPECT_EQ(stats.mJobs, 0u);
+        EXPECT_EQ(stats.mProcessing, 0u);
+        ASSERT_TRUE(stats.mDb.has_value());
+        EXPECT_EQ(stats.mDb->mGetTileCount, 18u);
+    }
+
     TEST_F(DetourNavigatorAsyncNavMeshUpdaterTest, repeated_post_should_lead_to_cache_hit)
     {
         mRecastMeshManager.setWorldspace(mWorldspace, nullptr);

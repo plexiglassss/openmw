@@ -352,6 +352,14 @@ namespace DetourNavigator
             try
             {
                 mThreads.emplace_back([this] { process(true); });
+                // Give a blocked arrival one more worker only with the default worker count.
+                // Both helpers sleep outside required waits and share the existing tile claims.
+                if (settings.mAsyncNavMeshUpdaterThreads == 1 && std::thread::hardware_concurrency() >= 6
+                    && Misc::enabledUnlessZero("OPENMW_NAV_SECOND_ASSIST"))
+                {
+                    mThreads.emplace_back([this] { process(true); });
+                    Log(Debug::Info) << "Navigation: second required-tile helper online";
+                }
             }
             catch (const std::exception& e)
             {
@@ -491,7 +499,7 @@ namespace DetourNavigator
             // All changes to the waiter count are made under mMutex, and only
             // around the timed wait. No listener or draw can leak an active request.
             ++mRequiredWaiters;
-            mRequiredReady.notify_one();
+            mRequiredReady.notify_all();
             const bool done = mDone.wait_for(held, std::chrono::milliseconds(20), isDone);
             --mRequiredWaiters;
             return done;
@@ -556,7 +564,7 @@ namespace DetourNavigator
     void AsyncNavMeshUpdater::process(bool requiredOnly) noexcept
     {
         Log(Debug::Debug) << "Start process navigator jobs by thread=" << std::this_thread::get_id();
-        // Only the worker serving a blocked load runs at ordinary priority.
+        // Only workers serving a blocked load run at ordinary priority.
         if (!requiredOnly)
             Misc::setCurrentThreadIdlePriority();
         while (!mShouldStop)

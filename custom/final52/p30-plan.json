@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "baseline": "347820bbaf45a5730e404a49b908a22be10aee0e",
+  "scope": "P30 on P24. On systems reporting at least six logical CPUs with one configured normal navigation worker, allow one additional near-tile helper while required navigation tiles block arrival. Keep wait predicates, navigation data, gameplay, shaders and graphics settings unchanged. Set OPENMW_NAV_SECOND_ASSIST=0 to revert the extra worker. Require the normal component suite and focused navigation tests with both switch values. Performance evaluation pending the same six fresh sessions on the same GPU host.",
+  "candidate_blobs": {
+    "components/detournavigator/asyncnavmeshupdater.cpp": "a36d571c715547a6b2a79769ae28e2c53f9d4323",
+    "apps/components_tests/detournavigator/asyncnavmeshupdater.cpp": "dd177f45036c393e82c3666d154a513cc87bf00c",
+    ".github/workflows/push.yml": "21695a32c163482b52f97d2bf0d085bdcf94000d",
+    ".github/workflows/route-native-linux.yml": "d0368d0a99a1067021dc235874673b2f8f784d11",
+    "custom/rc2/verify-source.py": "2463e301c5764fe63365b664c02701567b963d00",
+    "custom/rc2/verify-startup-package.py": "bf42baec4b963d9d96c6c2e643d3c16c93993cf7"
+  }
+}

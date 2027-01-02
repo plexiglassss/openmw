@@ -59,6 +59,34 @@ def verify_final52(head_tree):
                   "Merged source mode changed: " + p)
     check((ROOT / "custom/rc2/source-plan.json").read_bytes()
           == git("show", custom + ":custom/rc2/source-plan.json"), "Prior RC2 plan changed")
+    p30_receipt = {}
+    p30_plan = "custom/final52/p30-plan.json"
+    p30_path = ROOT / p30_plan
+    if p30_path.exists():
+        p30 = json.loads(p30_path.read_bytes())
+        anchor = "347820bbaf45a5730e404a49b908a22be10aee0e"
+        check(p30["baseline"] == anchor, "Unexpected P30 parent")
+        subprocess.run(["git", "merge-base", "--is-ancestor", anchor, "HEAD"], cwd=ROOT, check=True)
+        previous = tree(anchor)
+        expected = p30["candidate_blobs"]
+        permitted = {
+            ".github/workflows/push.yml",
+            ".github/workflows/route-native-linux.yml",
+            "apps/components_tests/detournavigator/asyncnavmeshupdater.cpp",
+            "components/detournavigator/asyncnavmeshupdater.cpp",
+            "custom/rc2/verify-source.py",
+            "custom/rc2/verify-startup-package.py",
+        }
+        check(set(expected) == permitted, "Unexpected P30 file set")
+        changed = {p for p in set(previous) | set(head_tree) if previous.get(p) != head_tree.get(p)}
+        check(changed == permitted | {p30_plan}, "Unexpected P30 changes")
+        for p, digest in expected.items():
+            check(head_tree.get(p) == (previous[p][0], digest), "P30 blob mismatch: " + p)
+        check(json.loads(git("show", "HEAD:" + p30_plan)) == p30, "P30 plan mismatch")
+        p30_receipt = {"p30_baseline": anchor,
+            "p30_source_plan_sha256": hashlib.sha256(p30_path.read_bytes()).hexdigest(),
+            "p30_changed_paths": len(changed)}
+        head_tree = previous
     p24_receipt = {}
     p24_plan = "custom/final52/p24-plan.json"
     p24_path = ROOT / p24_plan
@@ -527,7 +555,7 @@ def verify_final52(head_tree):
               "Post-merge reviewed source differs: " + p)
     return {"upstream_final": upstream, "final_merge": merge, "previous_custom": custom,
             "final_upstream_paths": len(upstream_paths), "final_source_plan_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
-            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt, **insertion_receipt, **handoff_receipt, **route_receipt, **routepackage_receipt, **pacing_receipt, **p14_receipt, **p15_receipt, **p16_receipt, **p19_receipt, **p24_receipt}, ours
+            "post_merge_paths": len(delta), **moc_receipt, **launcher_receipt, **cache_receipt, **scene_receipt, **effects_receipt, **streaming_receipt, **combat_receipt, **arrival_receipt, **gameplay_receipt, **travel_receipt, **movement_receipt, **insertion_receipt, **handoff_receipt, **route_receipt, **routepackage_receipt, **pacing_receipt, **p14_receipt, **p15_receipt, **p16_receipt, **p19_receipt, **p24_receipt, **p30_receipt}, ours
 
 def run(phase):
     plan = json.loads(PLAN_PATH.read_text())
